@@ -80,3 +80,20 @@ async def test_expiry_reminders_once_per_threshold(app, bot, session, mock_sessi
     assert rows[later.id].reminders_sent == []
     reset_reminders(rows[soon.id])
     assert rows[soon.id].reminders_sent == []
+
+
+async def test_qr_brand_name_setting(app, bot, monkeypatch):
+    captured = {}
+
+    def fake_render(data, *, title, subtitle, lines, background):
+        captured.update(title=title, subtitle=subtitle)
+        return b"\x89PNG-fake"
+
+    monkeypatch.setattr("app.services.qr.render_qr_card", fake_render)
+    await app.settings.set(K.SHOP_NAME, "فروشگاه من")
+    await subscription_qr(app, bot, "https://sub.example.com/sub/abc")
+    assert captured["title"] == "فروشگاه من"
+    await app.settings.set(K.QR_BRAND_NAME, "Speed VIP ⚡")
+    await app.settings.set(K.QR_SUBTITLE, "با یک اسکن وصل شوید")
+    await subscription_qr(app, bot, "https://sub.example.com/sub/abc")
+    assert captured == {"title": "Speed VIP ⚡", "subtitle": "با یک اسکن وصل شوید"}
