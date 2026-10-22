@@ -176,21 +176,13 @@ class MockSession(BaseSession):
             if status == "left":
                 return ChatMemberLeft(user=user)
             if status == "administrator":
-                return ChatMemberAdministrator(
-                    user=user,
-                    can_be_edited=False,
-                    is_anonymous=False,
-                    can_manage_chat=True,
-                    can_delete_messages=True,
-                    can_manage_video_chats=True,
-                    can_restrict_members=True,
-                    can_promote_members=False,
-                    can_change_info=True,
-                    can_invite_users=True,
-                    can_post_stories=False,
-                    can_edit_stories=False,
-                    can_delete_stories=False,
-                )
+                flags = {
+                    name: True
+                    for name, info in ChatMemberAdministrator.model_fields.items()
+                    if info.is_required() and name not in ("user", "status")
+                }
+                flags.update(can_be_edited=False, is_anonymous=False)
+                return ChatMemberAdministrator(user=user, **flags)
             return ChatMemberMember(user=user)
         if isinstance(method, GetFile):
             return File(file_id=method.file_id, file_unique_id=method.file_id, file_path=method.file_id)
