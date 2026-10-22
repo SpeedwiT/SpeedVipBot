@@ -65,9 +65,10 @@ class K:
     TEST_DATA_GB = "test_data_gb"
     TEST_DAYS = "test_days"
 
-    # ---- VPS / domains ----
+    # ---- VPS / domains / reseller ----
     VPS_OS_VERSIONS = "vps_os_versions"
     DOMAIN_ENABLED = "domain_enabled"
+    RESELLER_INFO = "reseller_info"  # "توضیحات" text on the reseller-panel screen
 
     # ---- AI support ----
     AI_ENABLED = "ai_enabled"
@@ -118,6 +119,10 @@ DEFAULTS: dict[str, Any] = {
     K.TEST_DAYS: 1,
     K.VPS_OS_VERSIONS: ["22.04", "24.04", "26.04"],
     K.DOMAIN_ENABLED: True,
+    K.RESELLER_INFO: (
+        "💎 با خرید پنل نمایندگی، یک اکانت ادمین روی پنل اختصاصی دریافت می‌کنید و می‌توانید "
+        "برای مشتریان خود کانفیگ بسازید، حجم و زمان تعیین کنید و لینک اشتراک تحویل دهید."
+    ),
     K.AI_ENABLED: True,
     K.AI_DAILY_LIMIT: 30,
     K.AI_EXTRA_PROMPT: "",
