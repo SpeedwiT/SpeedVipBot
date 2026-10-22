@@ -46,6 +46,7 @@ from aiogram.methods import (
 from aiogram.types import (
     CallbackQuery,
     Chat,
+    ChatMemberAdministrator,
     ChatMemberLeft,
     ChatMemberMember,
     Document,
@@ -99,7 +100,7 @@ class MockSession(BaseSession):
         self.order: list[tuple[int, int]] = []
         self._ids = itertools.count(1000)
         self.files: dict[str, bytes] = {}
-        self.member_status: dict[tuple[int, int], str] = {}  # (chat_id, user_id) -> status
+        self.member_status: dict[tuple[int, int], str] = {}  # (chat_id, user_id) -> left|member|administrator
         self.fail_with: dict[type, Exception] = {}  # method type -> exception to raise once
 
     async def close(self) -> None:
@@ -171,8 +172,26 @@ class MockSession(BaseSession):
             return User(id=BOT_ID, is_bot=True, first_name="SpeedVipBot", username="SpeedVipBot")
         if isinstance(method, GetChatMember):
             status = self.member_status.get((int(method.chat_id), method.user_id), "member")
-            user = User(id=method.user_id, is_bot=False, first_name="u")
-            return ChatMemberLeft(user=user) if status == "left" else ChatMemberMember(user=user)
+            user = User(id=method.user_id, is_bot=method.user_id == BOT_ID, first_name="u")
+            if status == "left":
+                return ChatMemberLeft(user=user)
+            if status == "administrator":
+                return ChatMemberAdministrator(
+                    user=user,
+                    can_be_edited=False,
+                    is_anonymous=False,
+                    can_manage_chat=True,
+                    can_delete_messages=True,
+                    can_manage_video_chats=True,
+                    can_restrict_members=True,
+                    can_promote_members=False,
+                    can_change_info=True,
+                    can_invite_users=True,
+                    can_post_stories=False,
+                    can_edit_stories=False,
+                    can_delete_stories=False,
+                )
+            return ChatMemberMember(user=user)
         if isinstance(method, GetFile):
             return File(file_id=method.file_id, file_unique_id=method.file_id, file_path=method.file_id)
         if isinstance(method, GetChat):
