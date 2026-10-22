@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import io
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
@@ -33,9 +34,15 @@ def _font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(io.BytesIO(data), size, layout_engine=ImageFont.Layout.BASIC)
 
 
+def _printable(text: str) -> str:
+    """Drop emoji/pictographs (the card font has no glyphs for them) and tidy spaces."""
+    kept = "".join(ch for ch in text if unicodedata.category(ch) not in ("So", "Cs", "Co") and ch != "\ufe0f")
+    return " ".join(kept.split())
+
+
 def _rtl(text: str) -> str:
     """Shape Persian/Arabic letters and reorder for left-to-right drawing."""
-    return get_display(arabic_reshaper.reshape(text))
+    return get_display(arabic_reshaper.reshape(_printable(text)))
 
 
 def _gradient(size: tuple[int, int], top: tuple[int, int, int], bottom: tuple[int, int, int]) -> Image.Image:
