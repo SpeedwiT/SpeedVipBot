@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 from functools import lru_cache
 from pathlib import Path
@@ -19,11 +20,17 @@ WIDTH, HEIGHT = 1080, 1350
 QR_BOX = 640
 
 
+@lru_cache(maxsize=2)
+def _font_bytes(name: str) -> bytes:
+    """Fonts ship base64-encoded (text files keep the repository text-only)."""
+    return base64.b64decode((FONTS / f"{name}.ttf.b64").read_text(encoding="ascii"))
+
+
 @lru_cache(maxsize=16)
 def _font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont:
-    name = "Vazirmatn-Bold.ttf" if bold else "Vazirmatn-Regular.ttf"
+    data = _font_bytes("Vazirmatn-Bold" if bold else "Vazirmatn-Regular")
     # BASIC layout + our own shaping/bidi gives the same result whether or not Pillow has libraqm.
-    return ImageFont.truetype(str(FONTS / name), size, layout_engine=ImageFont.Layout.BASIC)
+    return ImageFont.truetype(io.BytesIO(data), size, layout_engine=ImageFont.Layout.BASIC)
 
 
 def _rtl(text: str) -> str:
