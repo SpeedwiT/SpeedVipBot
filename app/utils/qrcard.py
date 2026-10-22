@@ -109,8 +109,10 @@ def render_qr_card(
     image = _background(background).convert("RGBA")
     draw = ImageDraw.Draw(image)
 
-    _centered(draw, 70, title, _font(64), "#ffffff")
-    _centered(draw, 165, subtitle, _font(34, bold=False), "#cbd5f5")
+    title_font = _font(64 if len(title) <= 20 else 48)
+    _centered(draw, 70, title[:40], title_font, "#ffffff")
+    if subtitle:
+        _centered(draw, 165, subtitle[:60], _font(34, bold=False), "#cbd5f5")
 
     card_size = QR_BOX + 80
     card_x, card_y = (WIDTH - card_size) // 2, 250

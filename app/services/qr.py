@@ -38,10 +38,13 @@ async def subscription_qr(app: App, bot: Bot, data: str, lines: list[str] | None
     """PNG bytes for a subscription link / config URI. Rendering runs in a thread (CPU work)."""
     if not await app.settings.get(K.QR_CARD_ENABLED):
         return qr_png(data)
-    title = await app.settings.get(K.SHOP_NAME)
+    title = (await app.settings.get(K.QR_BRAND_NAME)) or await app.settings.get(K.SHOP_NAME)
+    subtitle = await app.settings.get(K.QR_SUBTITLE) or ""
     background = await _background(app, bot)
     try:
-        return await asyncio.to_thread(render_qr_card, data, title=title, lines=lines or [], background=background)
+        return await asyncio.to_thread(
+            render_qr_card, data, title=title, subtitle=subtitle, lines=lines or [], background=background
+        )
     except Exception:
         logger.exception("QR card rendering failed; sending a plain QR code")
         return qr_png(data)

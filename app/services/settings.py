@@ -34,6 +34,8 @@ class K:
     BUTTON_THEME = "button_theme"
     QR_CARD_ENABLED = "qr_card_enabled"  # deliver subscription QR codes on the designed card
     QR_BACKGROUND_FILE_ID = "qr_background_file_id"  # optional custom background photo for QR cards
+    QR_BRAND_NAME = "qr_brand_name"  # brand name printed at the top of QR cards; None = shop name
+    QR_SUBTITLE = "qr_subtitle"  # line under the brand name on QR cards
     EXPIRY_REMINDER_DAYS = "expiry_reminder_days"  # remind users N days before a service expires
     SUPPORT_CHAT_ID = "support_chat_id"  # group that receives tickets/receipts; None = admins' PMs
     SUPPORT_USERNAME = "support_username"  # shown to users, e.g. "@SpeedSupport"
@@ -97,6 +99,8 @@ DEFAULTS: dict[str, Any] = {
     K.BUTTON_THEME: {},
     K.QR_CARD_ENABLED: True,
     K.QR_BACKGROUND_FILE_ID: None,
+    K.QR_BRAND_NAME: None,
+    K.QR_SUBTITLE: "اسکن کنید و متصل شوید",
     K.EXPIRY_REMINDER_DAYS: [3, 1],
     K.SUPPORT_CHAT_ID: None,
     K.SUPPORT_USERNAME: None,
