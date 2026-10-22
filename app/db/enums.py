@@ -1,0 +1,102 @@
+"""String enums stored in the database (as plain VARCHAR columns)."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+
+class ProductKind(StrEnum):
+    VPN = "vpn"
+    VPS = "vps"
+    DOMAIN = "domain"
+    RESELLER = "reseller"
+
+
+class PanelType(StrEnum):
+    MARZBAN = "marzban"
+    XUI = "xui"  # 3x-ui and compatible forks (HMPanel / Sanaei)
+    PASARGUARD = "pasarguard"
+
+
+class InvoiceKind(StrEnum):
+    TOPUP = "topup"  # wallet charge
+    PURCHASE = "purchase"  # product bought with wallet balance
+    RENEWAL = "renewal"
+    REFUND = "refund"
+    ADMIN = "admin"  # manual balance change by an admin
+    REFERRAL = "referral"  # commission for an invited user's purchase
+
+
+class InvoiceStatus(StrEnum):
+    PENDING = "pending"  # created, waiting for payment / receipt
+    REVIEW = "review"  # card-to-card receipt uploaded, waiting for an admin
+    PAID = "paid"
+    REJECTED = "rejected"
+    CANCELLED = "cancelled"
+    EXPIRED = "expired"
+
+
+class PaymentMethod(StrEnum):
+    CARD = "card"
+    ZARINPAL = "zarinpal"
+    NOWPAYMENTS = "nowpayments"
+    WALLET = "wallet"
+    ADMIN = "admin"
+    SYSTEM = "system"
+
+
+class ServiceStatus(StrEnum):
+    PENDING = "pending"  # paid, waiting for delivery (automatic or by an admin)
+    ACTIVE = "active"
+    EXPIRED = "expired"
+    SUSPENDED = "suspended"
+    CANCELLED = "cancelled"
+    FAILED = "failed"  # automatic delivery failed; admins are notified
+
+
+class DomainStatus(StrEnum):
+    AWAITING_ADMIN = "awaiting_admin"  # paid; admin registers the domain
+    AWAITING_NS = "awaiting_ns"  # registered; waiting for the user's nameservers
+    NS_REVIEW = "ns_review"  # nameservers submitted; admin applies them
+    ACTIVE = "active"
+    REJECTED = "rejected"
+
+
+class VpsAction(StrEnum):
+    REBUILD = "rebuild"
+    SHUTDOWN = "shutdown"
+    RESTART = "restart"
+    START = "start"
+
+
+class RequestStatus(StrEnum):
+    PENDING = "pending"
+    DONE = "done"
+    REJECTED = "rejected"
+
+
+class TicketPriority(StrEnum):
+    URGENT = "urgent"
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+
+
+class TicketStatus(StrEnum):
+    OPEN = "open"  # waiting for support
+    ANSWERED = "answered"  # support replied, waiting for the user
+    CLOSED = "closed"
+
+
+class Sender(StrEnum):
+    USER = "user"
+    ADMIN = "admin"
+    AI = "ai"
+    SYSTEM = "system"
+
+
+class BroadcastStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    DONE = "done"
+    CANCELLED = "cancelled"

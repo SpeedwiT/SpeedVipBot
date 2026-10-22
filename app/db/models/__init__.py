@@ -1,0 +1,38 @@
+"""SQLAlchemy models. Every model module is imported here so Alembic and create_all see all tables."""
+
+from app.db.models.catalog import Category, DomainTld, Panel, Product
+from app.db.models.finance import DiscountCode, DiscountUsage, Invoice, PaymentCard, WalletTransaction
+from app.db.models.service import DomainOrder, ResellerAccount, Service, VpnAccount, VpsRequest, VpsServer
+from app.db.models.support import AiChat, AiMessage, Broadcast, Ticket, TicketLink, TicketMessage
+from app.db.models.system import EmojiReplacement, ForceJoinChannel, Setting, Tutorial
+from app.db.models.user import Admin, User
+
+__all__ = [
+    "Admin",
+    "AiChat",
+    "AiMessage",
+    "Broadcast",
+    "Category",
+    "DiscountCode",
+    "DiscountUsage",
+    "DomainOrder",
+    "DomainTld",
+    "EmojiReplacement",
+    "ForceJoinChannel",
+    "Invoice",
+    "Panel",
+    "PaymentCard",
+    "Product",
+    "ResellerAccount",
+    "Service",
+    "Setting",
+    "Ticket",
+    "TicketLink",
+    "TicketMessage",
+    "Tutorial",
+    "User",
+    "VpnAccount",
+    "VpsRequest",
+    "VpsServer",
+    "WalletTransaction",
+]

@@ -1,0 +1,193 @@
+"""Business settings stored in the `settings` table, editable from the admin panel.
+
+Every key has a default here, so a fresh database works out of the box. Secret values (gateway
+keys) are stored Fernet-encrypted. Values are cached per process for a short time; `set()` clears
+the local cache immediately (other processes pick the change up within CACHE_TTL seconds).
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.core.security import Cipher
+from app.db.models import Setting
+
+CACHE_TTL = 20.0
+
+
+class K:
+    """Setting keys (use these constants, never raw strings)."""
+
+    # ---- general / UI ----
+    SHOP_NAME = "shop_name"
+    WELCOME_TEXT = "welcome_text"
+    MAINTENANCE = "maintenance"  # only admins can use the bot
+    BUTTON_COLOR_MODE = "button_color_mode"  # native | emoji | both
+    SUPPORT_CHAT_ID = "support_chat_id"  # group that receives tickets/receipts; None = admins' PMs
+    SUPPORT_USERNAME = "support_username"  # shown to users, e.g. "@SpeedSupport"
+    FORCE_JOIN_ENABLED = "force_join_enabled"
+    TUTORIAL_CHANNEL = "tutorial_channel"  # e.g. "@speed_teach"; shown on the tutorials screen
+
+    # ---- wallet / payments ----
+    TOPUP_MIN = "topup_min"
+    TOPUP_MAX = "topup_max"
+    TOPUP_PRESETS = "topup_presets"
+    CARD_ENABLED = "card_enabled"
+    ZARINPAL_ENABLED = "zarinpal_enabled"
+    ZARINPAL_MERCHANT = "zarinpal_merchant"  # secret
+    ZARINPAL_SANDBOX = "zarinpal_sandbox"
+    NOWPAYMENTS_ENABLED = "nowpayments_enabled"
+    NOWPAYMENTS_API_KEY = "nowpayments_api_key"  # secret
+    NOWPAYMENTS_CURRENCIES = "nowpayments_currencies"
+    USD_RATE = "usd_rate"  # Toman per 1 USD, used for crypto payments
+    INVOICE_TTL_MINUTES = "invoice_ttl_minutes"
+
+    # ---- referral ----
+    REFERRAL_ENABLED = "referral_enabled"
+    REFERRAL_PERCENT = "referral_percent"  # % of every purchase by an invited user, paid to the inviter
+
+    # ---- VPN ----
+    VPN_CUSTOM_ENABLED = "vpn_custom_enabled"
+    VPN_PRICE_PER_GB = "vpn_price_per_gb"
+    VPN_PRICE_PER_DAY = "vpn_price_per_day"
+    VPN_CUSTOM_MIN_GB = "vpn_custom_min_gb"
+    VPN_CUSTOM_MAX_GB = "vpn_custom_max_gb"
+    VPN_CUSTOM_MIN_DAYS = "vpn_custom_min_days"
+    VPN_CUSTOM_MAX_DAYS = "vpn_custom_max_days"
+    VPN_CUSTOM_PANEL_ID = "vpn_custom_panel_id"
+    TEST_ENABLED = "test_enabled"
+    TEST_DATA_GB = "test_data_gb"
+    TEST_DAYS = "test_days"
+
+    # ---- VPS / domains ----
+    VPS_OS_VERSIONS = "vps_os_versions"
+    DOMAIN_ENABLED = "domain_enabled"
+
+    # ---- AI support ----
+    AI_ENABLED = "ai_enabled"
+    AI_DAILY_LIMIT = "ai_daily_limit"
+    AI_EXTRA_PROMPT = "ai_extra_prompt"  # extra knowledge/instructions written by the admin
+
+
+DEFAULT_WELCOME = (
+    "🚀 بهترین سرویس‌های VPN، سرور مجازی و دامنه\n"
+    "💰 قیمت‌های مناسب و تحویل آنی\n"
+    "🔒 امنیت و پایداری بالا\n\n"
+    "برای شروع از منوی زیر استفاده کنید 👇"
+)
+
+DEFAULTS: dict[str, Any] = {
+    K.SHOP_NAME: "SpeedVipBot",
+    K.WELCOME_TEXT: DEFAULT_WELCOME,
+    K.MAINTENANCE: False,
+    K.BUTTON_COLOR_MODE: "native",
+    K.SUPPORT_CHAT_ID: None,
+    K.SUPPORT_USERNAME: None,
+    K.FORCE_JOIN_ENABLED: True,
+    K.TUTORIAL_CHANNEL: None,
+    K.TOPUP_MIN: 50_000,
+    K.TOPUP_MAX: 10_000_000,
+    K.TOPUP_PRESETS: [50_000, 100_000, 200_000, 500_000],
+    K.CARD_ENABLED: True,
+    K.ZARINPAL_ENABLED: False,
+    K.ZARINPAL_MERCHANT: None,
+    K.ZARINPAL_SANDBOX: False,
+    K.NOWPAYMENTS_ENABLED: False,
+    K.NOWPAYMENTS_API_KEY: None,
+    K.NOWPAYMENTS_CURRENCIES: ["usdttrc20", "trx", "ton"],
+    K.USD_RATE: 100_000,
+    K.INVOICE_TTL_MINUTES: 60,
+    K.REFERRAL_ENABLED: True,
+    K.REFERRAL_PERCENT: 10,
+    K.VPN_CUSTOM_ENABLED: True,
+    K.VPN_PRICE_PER_GB: 3_000,
+    K.VPN_PRICE_PER_DAY: 500,
+    K.VPN_CUSTOM_MIN_GB: 5,
+    K.VPN_CUSTOM_MAX_GB: 1000,
+    K.VPN_CUSTOM_MIN_DAYS: 7,
+    K.VPN_CUSTOM_MAX_DAYS: 365,
+    K.VPN_CUSTOM_PANEL_ID: None,
+    K.TEST_ENABLED: True,
+    K.TEST_DATA_GB: 1,
+    K.TEST_DAYS: 1,
+    K.VPS_OS_VERSIONS: ["22.04", "24.04", "26.04"],
+    K.DOMAIN_ENABLED: True,
+    K.AI_ENABLED: True,
+    K.AI_DAILY_LIMIT: 30,
+    K.AI_EXTRA_PROMPT: "",
+}
+
+SECRET_KEYS = frozenset({K.ZARINPAL_MERCHANT, K.NOWPAYMENTS_API_KEY})
+
+
+@dataclass
+class _Cached:
+    value: Any
+    at: float
+
+
+class SettingsService:
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession], cipher: Cipher) -> None:
+        self._session_factory = session_factory
+        self._cipher = cipher
+        self._cache: dict[str, _Cached] = {}
+
+    async def get(self, key: str) -> Any:
+        if key not in DEFAULTS:
+            raise KeyError(f"unknown setting {key!r}")
+        cached = self._cache.get(key)
+        if cached is not None and time.monotonic() - cached.at < CACHE_TTL:
+            return cached.value
+        async with self._session_factory() as session:
+            row = await session.get(Setting, key)
+        value = DEFAULTS[key] if row is None else self._decode(key, row.value)
+        self._cache[key] = _Cached(value, time.monotonic())
+        return value
+
+    async def get_many(self, *keys: str) -> dict[str, Any]:
+        return {key: await self.get(key) for key in keys}
+
+    async def set(self, key: str, value: Any) -> None:
+        if key not in DEFAULTS:
+            raise KeyError(f"unknown setting {key!r}")
+        stored = self._encode(key, value)
+        async with self._session_factory() as session:
+            stmt = pg_insert(Setting).values(key=key, value=stored)
+            stmt = stmt.on_conflict_do_update(index_elements=[Setting.key], set_={"value": stmt.excluded.value})
+            await session.execute(stmt)
+            await session.commit()
+        self._cache[key] = _Cached(value, time.monotonic())
+
+    async def reset(self, key: str) -> None:
+        async with self._session_factory() as session:
+            row = await session.get(Setting, key)
+            if row is not None:
+                await session.delete(row)
+                await session.commit()
+        self._cache.pop(key, None)
+
+    async def all(self) -> dict[str, Any]:
+        async with self._session_factory() as session:
+            rows = (await session.execute(select(Setting))).scalars().all()
+        values = dict(DEFAULTS)
+        values.update({row.key: self._decode(row.key, row.value) for row in rows if row.key in DEFAULTS})
+        return values
+
+    def clear_cache(self) -> None:
+        self._cache.clear()
+
+    def _encode(self, key: str, value: Any) -> Any:
+        if key in SECRET_KEYS and value:
+            return {"enc": self._cipher.encrypt(str(value))}
+        return value
+
+    def _decode(self, key: str, value: Any) -> Any:
+        if key in SECRET_KEYS and isinstance(value, dict) and "enc" in value:
+            return self._cipher.decrypt(value["enc"])
+        return value

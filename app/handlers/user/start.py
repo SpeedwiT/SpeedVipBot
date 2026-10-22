@@ -1,0 +1,205 @@
+"""/start, the main menu, account info, the "my services" list and the force-join check."""
+
+from __future__ import annotations
+
+import contextlib
+
+from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramAPIError
+from aiogram.filters import Command, CommandObject, CommandStart
+from aiogram.fsm.context import FSMContext
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import __version__
+from app.core.context import App
+from app.db.enums import ServiceStatus
+from app.db.models import Category, Service, User
+from app.filters import IsPrivate
+from app.keyboards.common import AdminCB, ForceJoinCB, MenuCB, ServiceCB
+from app.middlewares.base import force_join_keyboard, missing_channels
+from app.services.notify import safe_send
+from app.services.settings import K
+from app.texts import common
+from app.ui.buttons import Kb, blue, green, red
+from app.ui.screen import render
+from app.utils.jalali import jdate
+from app.utils.text import esc, fit, money
+
+router = Router(name="user.start")
+router.message.filter(IsPrivate())
+router.callback_query.filter(IsPrivate())
+
+SERVICES_PAGE = 10
+
+
+async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> InlineKeyboardMarkup:
+    test_enabled, domain_enabled, referral_enabled = (
+        await app.settings.get(K.TEST_ENABLED),
+        await app.settings.get(K.DOMAIN_ENABLED),
+        await app.settings.get(K.REFERRAL_ENABLED),
+    )
+    featured = (
+        await session.execute(
+            select(Category)
+            .where(Category.is_featured.is_(True), Category.is_active.is_(True))
+            .order_by(Category.sort_order, Category.id)
+        )
+    ).scalars().all()
+
+    kb = Kb()
+    for category in featured:
+        kb.row(green(f"خرید {category.title} {category.icon or '⭐️'}", MenuCB(action="cat", arg=category.id)))
+    kb.row(
+        green(common.BTN_BUY_VPN, MenuCB(action="buy")),
+        green(common.BTN_TEST, MenuCB(action="test")) if test_enabled else None,
+    )
+    kb.row(
+        green(common.BTN_BUY_VPS, MenuCB(action="vps")),
+        green(common.BTN_BUY_DOMAIN, MenuCB(action="domain")) if domain_enabled else None,
+    )
+    kb.row(green(common.BTN_BUY_RESELLER, MenuCB(action="reseller")))
+    kb.row(red(common.BTN_MY_SERVICES, MenuCB(action="services")))
+    kb.row(blue(common.BTN_RENEW, MenuCB(action="renew")), blue(common.BTN_WALLET, MenuCB(action="wallet")))
+    kb.row(
+        blue(common.BTN_REFERRAL, MenuCB(action="referral")) if referral_enabled else None,
+        blue(common.BTN_ACCOUNT, MenuCB(action="account")),
+    )
+    kb.row(green(common.BTN_TUTORIALS, MenuCB(action="tutorials")), green(common.BTN_SUPPORT, MenuCB(action="support")))
+    if is_admin:
+        kb.row(blue(common.BTN_ADMIN, AdminCB(section="home")))
+    return kb.markup()
+
+
+async def main_menu_text(app: App) -> str:
+    welcome, shop = await app.settings.get(K.WELCOME_TEXT), await app.settings.get(K.SHOP_NAME)
+    return welcome + common.MAIN_MENU_FOOTER.format(shop=esc(shop), version=__version__)
+
+
+async def show_main_menu(
+    event: Message | CallbackQuery, app: App, session: AsyncSession, is_admin: bool
+) -> None:
+    await render(event, app, await main_menu_text(app), await main_menu_markup(app, session, is_admin))
+
+
+async def _attach_referrer(bot: Bot, session: AsyncSession, user: User, payload: str) -> None:
+    try:
+        referrer_id = int(payload.removeprefix("ref_"))
+    except ValueError:
+        return
+    if referrer_id == user.id or user.referred_by is not None:
+        return
+    referrer = await session.get(User, referrer_id)
+    if referrer is None:
+        return
+    user.referred_by = referrer_id
+    await session.flush()
+    await safe_send(
+        bot,
+        referrer_id,
+        f"🎉 کاربر جدید <b>{esc(user.full_name or user.id)}</b> با لینک دعوت شما عضو ربات شد.\n"
+        "از هر خرید این کاربر، پورسانت به کیف پول شما اضافه می‌شود.",
+    )
+
+
+@router.message(CommandStart())
+async def cmd_start(
+    message: Message,
+    command: CommandObject,
+    state: FSMContext,
+    app: App,
+    session: AsyncSession,
+    user: User,
+    is_admin: bool,
+    is_new_user: bool = False,
+) -> None:
+    await state.clear()
+    payload = (command.args or "").strip()
+    if is_new_user and payload.startswith("ref_") and await app.settings.get(K.REFERRAL_ENABLED):
+        await _attach_referrer(message.bot, session, user, payload)
+    await show_main_menu(message, app, session, is_admin)
+
+
+@router.message(Command("menu"))
+async def cmd_menu(message: Message, state: FSMContext, app: App, session: AsyncSession, is_admin: bool) -> None:
+    await state.clear()
+    await show_main_menu(message, app, session, is_admin)
+
+
+@router.callback_query(MenuCB.filter(F.action == "home"))
+async def cb_home(call: CallbackQuery, state: FSMContext, app: App, session: AsyncSession, is_admin: bool) -> None:
+    await state.clear()
+    await show_main_menu(call, app, session, is_admin)
+
+
+@router.callback_query(MenuCB.filter(F.action == "account"))
+async def cb_account(call: CallbackQuery, app: App, session: AsyncSession, user: User) -> None:
+    total, active = (
+        await session.execute(
+            select(
+                func.count(Service.id),
+                func.count(Service.id).filter(Service.status == ServiceStatus.ACTIVE.value),
+            ).where(Service.user_id == user.id)
+        )
+    ).one()
+    referrals = (await session.execute(select(func.count()).where(User.referred_by == user.id))).scalar_one()
+    text = common.ACCOUNT.format(
+        user_id=user.id,
+        name=esc(user.full_name or "—"),
+        balance=money(user.balance),
+        active=active,
+        total=total,
+        referrals=referrals,
+        joined=jdate(user.created_at, app.config.tz),
+    )
+    kb = Kb().row(blue(common.BTN_WALLET, MenuCB(action="wallet"))).back(MenuCB(action="home"))
+    await render(call, app, text, kb.markup())
+
+
+def _service_label(service: Service) -> str:
+    icon = common.SERVICE_KIND.get(service.kind, "•")
+    status = common.SERVICE_STATUS.get(service.status, service.status).split(" ")[0]
+    return fit(f"{status} {service.title} {icon}", 32)
+
+
+@router.callback_query(MenuCB.filter(F.action == "services"))
+async def cb_services(call: CallbackQuery, callback_data: MenuCB, app: App, session: AsyncSession, user: User) -> None:
+    page = max(0, callback_data.arg)
+    query = (
+        select(Service)
+        .where(Service.user_id == user.id, Service.status != ServiceStatus.CANCELLED.value)
+        .order_by(Service.id.desc())
+    )
+    services = (await session.execute(query.offset(page * SERVICES_PAGE).limit(SERVICES_PAGE + 1))).scalars().all()
+    if not services and page == 0:
+        kb = Kb().row(green(common.BTN_BUY_VPN, MenuCB(action="buy"))).back(MenuCB(action="home"))
+        await render(call, app, common.NO_SERVICES, kb.markup())
+        return
+    kb = Kb()
+    for service in services[:SERVICES_PAGE]:
+        kb.row(blue(_service_label(service), ServiceCB(kind=service.kind, id=service.id)))
+    kb.row(
+        blue(common.BTN_PREV, MenuCB(action="services", arg=page - 1)) if page > 0 else None,
+        blue(common.BTN_NEXT, MenuCB(action="services", arg=page + 1)) if len(services) > SERVICES_PAGE else None,
+    )
+    kb.back(MenuCB(action="home"))
+    await render(call, app, common.MY_SERVICES_TITLE, kb.markup())
+
+
+@router.callback_query(ForceJoinCB.filter())
+async def cb_force_join_check(
+    call: CallbackQuery, bot: Bot, app: App, session: AsyncSession, user: User, is_admin: bool
+) -> None:
+    missing = await missing_channels(app, bot, session, user.id)
+    if missing:
+        await call.answer(common.NOT_JOINED_YET, show_alert=True)
+        if isinstance(call.message, Message):
+            with contextlib.suppress(TelegramAPIError):
+                await call.message.edit_text(common.FORCE_JOIN, reply_markup=force_join_keyboard(missing))
+        return
+    user.is_joined = True
+    await show_main_menu(call, app, session, is_admin)
+
+
+__all__ = ["main_menu_markup", "main_menu_text", "router", "show_main_menu"]
