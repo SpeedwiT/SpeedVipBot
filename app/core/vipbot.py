@@ -14,7 +14,7 @@ from aiogram.methods import TelegramMethod
 from aiogram.methods.base import Response, TelegramType
 
 from app.services.emoji import EmojiService
-from app.ui.emoji import EMPTY, EmojiMap, apply_to_html, apply_to_markup
+from app.ui.emoji import EMPTY, UiStyle, apply_to_html, apply_to_markup
 
 logger = logging.getLogger(__name__)
 
@@ -27,8 +27,11 @@ def _resolve_parse_mode(bot: Bot, value: Any) -> str | None:
     return value
 
 
-def transform_method(bot: Bot, method: TelegramMethod[Any], emojis: EmojiMap, color_mode: str) -> TelegramMethod[Any]:
-    """Return a copy of `method` with premium emojis and color markers applied (or `method` itself)."""
+def transform_method(bot: Bot, method: TelegramMethod[Any], style: UiStyle) -> TelegramMethod[Any]:
+    """Return a copy of `method` with premium emojis, button theme and color markers applied."""
+    if style.is_noop:
+        return method
+    emojis = style.emojis
     update: dict[str, Any] = {}
     fields = type(method).model_fields
     html_mode = "parse_mode" in fields and (
@@ -44,10 +47,14 @@ def transform_method(bot: Bot, method: TelegramMethod[Any], emojis: EmojiMap, co
     if "reply_markup" in fields:
         markup = getattr(method, "reply_markup", None)
         if markup is not None:
-            new_markup = apply_to_markup(markup, emojis, color_mode)
+            new_markup = apply_to_markup(markup, emojis, style.color_mode, style.theme)
             if new_markup is not markup:
                 update["reply_markup"] = new_markup
     return method.model_copy(update=update) if update else method
+
+
+def _without_icons(theme: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {k: {kk: vv for kk, vv in v.items() if kk != "icon"} for k, v in theme.items()}
 
 
 class PremiumEmojiMiddleware(BaseRequestMiddleware):
@@ -61,22 +68,23 @@ class PremiumEmojiMiddleware(BaseRequestMiddleware):
         self, make_request: NextRequestMiddlewareType[TelegramType], bot: Bot, method: TelegramMethod[TelegramType]
     ) -> Response[TelegramType]:
         try:
-            emojis, color_mode = await self.emoji_service.current()
+            style = await self.emoji_service.current()
         except Exception:  # the database is down: send the message untouched rather than failing
             logger.exception("Could not load premium emoji settings")
             return await make_request(bot, method)
         if time.monotonic() < self._disabled_until:
-            emojis = EMPTY
-        transformed = transform_method(bot, method, emojis, color_mode)
+            style = UiStyle(EMPTY, style.color_mode, _without_icons(style.theme))
+        transformed = transform_method(bot, method, style)
         if transformed is method:
             return await make_request(bot, method)
         try:
             return await make_request(bot, transformed)
         except TelegramBadRequest as exc:
-            if not emojis or "not modified" in str(exc).lower():
+            uses_premium = bool(style.emojis) or any(v.get("icon") for v in style.theme.values())
+            if not uses_premium or "not modified" in str(exc).lower():
                 raise
             # Telegram may reject custom emojis (e.g. the bot owner has no Premium). Retry without them.
-            plain = transform_method(bot, method, EMPTY, color_mode)
+            plain = transform_method(bot, method, UiStyle(EMPTY, style.color_mode, _without_icons(style.theme)))
             response = await make_request(bot, plain)
             self._disabled_until = time.monotonic() + EMOJI_COOLDOWN
             logger.warning("Premium emojis rejected by Telegram (%s); disabled for %ss", exc, EMOJI_COOLDOWN)

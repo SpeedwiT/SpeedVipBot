@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.models import EmojiReplacement
 from app.services.settings import K, SettingsService
-from app.ui.emoji import COLOR_MODES, EMPTY, EmojiMap, normalize_emoji
+from app.ui.emoji import COLOR_MODES, EMPTY, EmojiMap, UiStyle, normalize_emoji
 
 CACHE_TTL = 30.0
 
@@ -22,14 +22,15 @@ class EmojiService:
         self._loaded_at = 0.0
         self.enabled = True  # turned off automatically if Telegram rejects custom emojis
 
-    async def current(self) -> tuple[EmojiMap, str]:
-        """(emoji map, color mode) for the transform; reloads at most every CACHE_TTL seconds."""
+    async def current(self) -> UiStyle:
+        """Premium emojis, color mode and button theme for the transform (cached)."""
         if time.monotonic() - self._loaded_at > CACHE_TTL:
             await self.reload()
         mode = await self._settings.get(K.BUTTON_COLOR_MODE)
         if mode not in COLOR_MODES:
             mode = "native"
-        return (self._map if self.enabled else EMPTY), mode
+        theme = await self._settings.get(K.BUTTON_THEME) or {}
+        return UiStyle(emojis=self._map if self.enabled else EMPTY, color_mode=mode, theme=dict(theme))
 
     async def reload(self) -> None:
         async with self._session_factory() as session:

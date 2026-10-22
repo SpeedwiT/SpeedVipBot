@@ -6,9 +6,9 @@ from typing import Any
 
 
 def collect() -> tuple[list[Any], list[Any]]:
-    from app.jobs import broadcast, payments, vpn
+    from app.jobs import broadcast, expiry, payments, vpn
 
-    modules = (payments, vpn, broadcast)
+    modules = (payments, vpn, broadcast, expiry)
     functions = [f for m in modules for f in m.FUNCTIONS]
     cron_jobs = [c for m in modules for c in m.CRON_JOBS]
     return functions, cron_jobs

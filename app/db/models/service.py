@@ -26,8 +26,11 @@ class Service(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(16), index=True)  # ServiceStatus
     price: Mapped[int] = mapped_column(default=0, server_default="0")  # what the user paid (Toman)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
-    notified_expiry: Mapped[bool] = bool_column(False)
-    notified_usage: Mapped[bool] = bool_column(False)
+    # Expiry reminders already sent for the current period, as day thresholds (e.g. [3, 1], 0 = expired).
+    # Cleared on renewal by app.services.expiry.reset_reminders().
+    reminders_sent: Mapped[list[int]] = mapped_column(JSONType, default=list)
+    notified_usage: Mapped[bool] = bool_column(False)  # VPN: low-traffic warning sent
+    admin_note: Mapped[str | None] = mapped_column(Text)  # internal note shown to admins only
 
     vpn: Mapped[VpnAccount | None] = relationship(back_populates="service", uselist=False, lazy="selectin")
     vps: Mapped[VpsServer | None] = relationship(back_populates="service", uselist=False, lazy="selectin")
@@ -74,7 +77,11 @@ class VpsServer(TimestampMixin, Base):
 
 
 class VpsRequest(TimestampMixin, Base):
-    """Rebuild / shutdown / restart request a user sends; an admin carries it out."""
+    """A request a user sends about a server (rebuild, reboot, power, settings change, problem report).
+
+    Admins review it, can move it to "in progress", reply, and finish or reject it; the user is
+    notified at every step and sees the history under the server's management menu.
+    """
 
     __tablename__ = "vps_requests"
 
@@ -83,8 +90,10 @@ class VpsRequest(TimestampMixin, Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     action: Mapped[str] = mapped_column(String(16))  # VpsAction
     os_version: Mapped[str | None] = mapped_column(String(16))  # for rebuild
+    details: Mapped[str | None] = mapped_column(Text)  # the user's description (settings change / problem)
+    file_id: Mapped[str | None] = mapped_column(String(256))  # optional screenshot from the user
     status: Mapped[str] = mapped_column(String(16), index=True)  # RequestStatus
-    admin_note: Mapped[str | None] = mapped_column(Text)
+    admin_note: Mapped[str | None] = mapped_column(Text)  # admin's reply / reason, shown to the user
     handled_by: Mapped[int | None]
     handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -109,6 +118,10 @@ class ResellerAccount(TimestampMixin, Base):
     __tablename__ = "reseller_accounts"
 
     service_id: Mapped[int] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), primary_key=True)
+    # Automatic delivery: the admin account is created on this panel through its API. When that is not
+    # possible (no panel / panel without admin API / API error) an admin delivers manually.
+    panel_id: Mapped[int | None] = mapped_column(ForeignKey("panels.id", ondelete="SET NULL"), index=True)
+    auto: Mapped[bool] = bool_column(False)  # delivered automatically
     panel_url: Mapped[str | None] = mapped_column(String(256))
     username: Mapped[str | None] = mapped_column(String(128))
     password_enc: Mapped[str | None] = mapped_column(Text)  # Fernet-encrypted

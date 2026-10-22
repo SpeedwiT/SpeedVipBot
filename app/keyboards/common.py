@@ -29,9 +29,9 @@ class MenuCB(CallbackData, prefix="m"):
 
 
 class AdminCB(CallbackData, prefix="a"):
-    """Admin-panel sections. section: home | stats | users | broadcast | settings | emoji | force_join |
-    admins | payments | discounts | referral | panels | vpn | vps | domains | reseller | tickets | ai |
-    tutorials."""
+    """Admin-panel sections. section: home | stats | users | broadcast | settings | emoji | theme |
+    force_join | admins | payments | discounts | referral | panels | vpn | vps | domains | reseller |
+    tickets | ai | tutorials."""
 
     section: str
 

@@ -26,6 +26,11 @@ worker), bash CLI `vipbot` + one-line `install.sh`.
    RED = back / cancel / close / delete. Labels ≤ 32 chars, emoji at the END of the label
    (`"کیف پول 💳"`). Use `app.ui.buttons.green/blue/red` and `Kb`; never build InlineKeyboardButton by hand.
 7. Main menu = V2GAF layout **without** language, "become bot reseller" and lucky-wheel buttons.
+8. **Every button is themable.** Define every static button label as a `BTN_*` constant in your
+   `app/texts/<feature>.py`; the admin "ظاهر دکمه‌ها" screen lists all `BTN_*` constants
+   (`app.services.theme.known_buttons()`) and lets the admin change color, label and premium icon of
+   each one (applied by VipBot to every outgoing keyboard, matched by the label without emojis).
+   Never hard-code a static button label inline.
 
 ## Layout
 
@@ -36,7 +41,10 @@ app/
   db/models/*.py       all tables (FROZEN during feature work) db/enums.py     string enums
   services/settings.py business settings (K.*, DEFAULTS)     services/wallet.py   balance + invoices
   services/purchase.py discount, checkout, referral, refund  services/notify.py   safe_send, notify_admins
-  services/panels/base.py  VPN panel client contract (PanelClient, VpnUserSpec, VpnUserInfo, get_client)
+  services/panels/base.py  VPN panel client contract (PanelClient, VpnUserSpec, VpnUserInfo, PanelStatus,
+                       InboundInfo, AdminAccount, get_client; create_admin for automatic reseller delivery)
+  services/theme.py    button theme catalogue/overrides   services/qr.py  designed QR cards
+  services/expiry.py   expiry reminders for all services   utils/qrcard.py QR card renderer (Pillow)
   ui/buttons.py ui/screen.py ui/emoji.py                     utils/{text,jalali,codes}.py
   keyboards/common.py  MenuCB, AdminCB, ServiceCB, TopupCB, prefix registry
   texts/common.py      shared texts                          middlewares/base.py  throttling, db, user, force-join
@@ -70,6 +78,12 @@ async def wallet_home(call: CallbackQuery, app: App, session: AsyncSession, user
   / `DISCOUNT_ERRORS`. Every product details screen offers: 🟢 buy, 🔵 discount code, 🔴 back.
 * Messages to other chats: `safe_send()`; admin alerts: `notify_admins()` (support group if set,
   otherwise every admin's PM).
+* Subscription QR codes: `await app.services.qr.subscription_qr(app, bot, link, lines=[...])` returns
+  a designed PNG card (brand title, QR, up to 4 Persian info lines, admin-uploaded background) — send
+  it with `render(..., photo=png)` or `bot.send_photo(..., BufferedInputFile(png, "qr.png"))`.
+* Expiry: the foundation job `app/jobs/expiry.py` reminds owners of EVERY service kind before expiry
+  (`K.EXPIRY_REMINDER_DAYS`, default 3 and 1 days) and marks services EXPIRED; features must NOT send
+  their own expiry reminders. After a successful renewal call `app.services.expiry.reset_reminders(service)`.
 * Background work: put arq jobs in `app/jobs/<feature>.py` (`FUNCTIONS`, `CRON_JOBS`; job signature
   `async def job(ctx, ...)`, `ctx["app"]`, `ctx["bot"]`); enqueue with `await app.enqueue("job_name", ...)`.
 * No catch-all handlers: every message handler is bound to an FSM state or a specific filter
@@ -87,7 +101,7 @@ async def wallet_home(call: CallbackQuery, app: App, session: AsyncSession, user
 | reseller | Reseller | vps / domains / reseller | VPS / Domain / Reseller |
 | wallet (+ `TopupCB`), referral | Wallet | tickets, ai, tutorials | Support |
 | tutorials, support | Support | | |
-| home, account, services (list) | Foundation | | |
+| home, account, services (list) | Foundation | theme (button colors/labels/icons, QR card) | Admin shell |
 
 `ServiceCB(kind, id, action)` — "my services" list items; each feature handles its own `kind`
 (`view`, `renew`, feature actions). `/start pay_<TXN>` is the payment-gateway return deep link (Wallet).

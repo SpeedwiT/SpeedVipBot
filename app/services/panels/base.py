@@ -31,6 +31,10 @@ class UserNotFound(PanelError):
     pass
 
 
+class NotSupported(PanelError):
+    """The panel type has no API for this operation (e.g. admin accounts on 3x-ui)."""
+
+
 @dataclass(frozen=True)
 class VpnUserSpec:
     username: str
@@ -51,6 +55,48 @@ class VpnUserInfo:
     links: list[str] = field(default_factory=list)
     panel_ref: str | None = None  # panel-side id (3x-ui client uuid/email)
     online_at: datetime | None = None
+
+
+@dataclass
+class PanelStatus:
+    """Server/panel health for the admin "panel status" screen. Unknown values are None."""
+
+    version: str | None = None
+    cpu_cores: int | None = None
+    cpu_percent: float | None = None
+    mem_used: int | None = None  # bytes
+    mem_total: int | None = None  # bytes
+    disk_used: int | None = None  # bytes
+    disk_total: int | None = None  # bytes
+    uptime_seconds: int | None = None
+    users_total: int | None = None
+    users_active: int | None = None
+    users_online: int | None = None
+    traffic_up: int | None = None  # bytes since panel start / total, as reported
+    traffic_down: int | None = None
+    core_running: bool | None = None  # xray/core state
+    extra: dict[str, str] = field(default_factory=dict)  # anything else worth showing (label -> value)
+
+
+@dataclass(frozen=True)
+class InboundInfo:
+    """An inbound / proxy group the panel offers (used when adding a panel to choose where users go)."""
+
+    id: str  # 3x-ui inbound id, Marzban inbound tag, Pasarguard group id (as string)
+    name: str  # remark / tag / group name
+    protocol: str | None = None
+    port: int | None = None
+
+
+@dataclass(frozen=True)
+class AdminAccount:
+    """A panel admin account created for a reseller (automatic reseller delivery)."""
+
+    username: str
+    password: str
+    login_url: str  # panel dashboard URL the reseller logs into
+    data_limit_bytes: int | None = None
+    users_limit: int | None = None
 
 
 class PanelClient(ABC):
@@ -85,6 +131,28 @@ class PanelClient(ABC):
     @abstractmethod
     async def delete_user(self, username: str, panel_ref: str | None = None) -> None:
         """Remove the user (no error if it does not exist)."""
+
+    @abstractmethod
+    async def system_status(self) -> PanelStatus:
+        """CPU / RAM / users / traffic of the panel server (for the admin panel-status menu)."""
+
+    @abstractmethod
+    async def list_inbounds(self) -> list[InboundInfo]:
+        """Inbounds / groups available on the panel (fetched when an admin adds or edits a panel)."""
+
+    async def create_admin(
+        self,
+        username: str,
+        password: str,
+        *,
+        data_limit_bytes: int | None = None,
+        users_limit: int | None = None,
+    ) -> AdminAccount:
+        """Create a non-sudo admin (reseller) account. Raise NotSupported where the panel can't."""
+        raise NotSupported(f"{self.panel.type} panels have no admin-account API")
+
+    async def delete_admin(self, username: str) -> None:
+        raise NotSupported(f"{self.panel.type} panels have no admin-account API")
 
 
 _REGISTRY: dict[str, type[PanelClient]] = {}
