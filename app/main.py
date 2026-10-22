@@ -1,0 +1,49 @@
+"""Bot process entry point: `python -m app.main`."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from aiogram.fsm.storage.redis import DefaultKeyBuilder, RedisStorage
+from arq import create_pool
+from redis.asyncio import Redis
+
+from app.bot_setup import create_bot, create_dispatcher, set_commands
+from app.config import get_settings
+from app.core.context import build_app
+from app.core.logging import setup_logging
+from app.db.session import create_engine, create_session_factory
+from app.worker import redis_settings
+
+logger = logging.getLogger(__name__)
+
+
+async def main() -> None:
+    config = get_settings()
+    setup_logging(config.log_level)
+
+    redis = Redis.from_url(config.redis_url())
+    storage = RedisStorage(redis=redis, key_builder=DefaultKeyBuilder(with_destiny=True))
+    engine = create_engine(config)
+    queue = await create_pool(redis_settings(config))
+    app = build_app(config, create_session_factory(engine), redis, queue)
+
+    bot = create_bot(app)
+    dp = create_dispatcher(app, storage)
+    try:
+        me = await bot.get_me()
+        logger.info("Starting polling as @%s", me.username)
+        await set_commands(bot, app)
+        await bot.delete_webhook(drop_pending_updates=False)
+        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+    finally:
+        await bot.session.close()
+        await app.close()
+        await queue.aclose()
+        await storage.close()  # also closes the Redis connection pool
+        await engine.dispose()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
