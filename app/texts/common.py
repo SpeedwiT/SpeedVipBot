@@ -72,6 +72,23 @@ FORCE_JOIN = (
 BTN_JOINED = "عضو شدم ✅"
 NOT_JOINED_YET = "❗️ هنوز در همه‌ی کانال‌ها عضو نشده‌اید."
 
+# ---- expiry reminders (worker) ----
+BTN_RENEW_SERVICE = "تمدید سرویس ⏳"
+BTN_VIEW_SERVICE = "مشاهده سرویس 🔍"
+SERVICE_EXPIRY_REMINDER = (
+    "⏰ <b>یادآوری تمدید سرویس</b>\n\n"
+    "{icon} سرویس <b>{title}</b> رو به اتمام است.\n"
+    "⏳ زمان باقی‌مانده: <b>{remaining}</b>\n"
+    "📅 تاریخ انقضا: {date}\n\n"
+    "برای جلوگیری از قطع شدن سرویس، همین حالا آن را تمدید کنید 👇"
+)
+SERVICE_EXPIRED_NOTICE = (
+    "⌛️ <b>سرویس شما منقضی شد</b>\n\n"
+    "{icon} سرویس <b>{title}</b> در تاریخ {date} به پایان رسید.\n"
+    "برای ادامه‌ی استفاده، سرویس را تمدید کنید 👇"
+)
+ADMIN_SERVICES_EXPIRED = "⌛️ <b>{count} سرویس دستی منقضی شد</b>\n(در صورت نیاز آن‌ها را غیرفعال کنید)\n\n{lines}"
+
 # ---- wallet shortcut used by every purchase flow ----
 INSUFFICIENT_BALANCE = (
     "❗️ <b>موجودی کیف پول کافی نیست</b>\n\n"

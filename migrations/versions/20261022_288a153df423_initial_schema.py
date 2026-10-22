@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 3bc68e061522
+Revision ID: 288a153df423
 Revises: 
-Create Date: 2026-10-22 14:40:11.386237+00:00
+Create Date: 2026-10-22 18:46:11.888998+00:00
 
 Rule: Boolean columns use server_default=sa.text("FALSE") / sa.text("TRUE"), never "0" / "1"
 (PostgreSQL rejects integer defaults on boolean columns). tests/test_migrations.py enforces this.
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
-revision: str = '3bc68e061522'
+revision: str = '288a153df423'
 down_revision: Union[str, None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -261,8 +261,9 @@ def upgrade() -> None:
     sa.Column('status', sa.String(length=16), nullable=False),
     sa.Column('price', sa.BigInteger(), server_default='0', nullable=False),
     sa.Column('expires_at', sa.DateTime(timezone=True), nullable=True),
-    sa.Column('notified_expiry', sa.Boolean(), server_default=sa.text('FALSE'), nullable=False),
+    sa.Column('reminders_sent', sa.JSON().with_variant(postgresql.JSONB(astext_type=sa.Text()), 'postgresql'), nullable=False),
     sa.Column('notified_usage', sa.Boolean(), server_default=sa.text('FALSE'), nullable=False),
+    sa.Column('admin_note', sa.Text(), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.ForeignKeyConstraint(['product_id'], ['products.id'], name=op.f('fk_services_product_id_products'), ondelete='SET NULL'),
@@ -325,6 +326,8 @@ def upgrade() -> None:
     op.create_index(op.f('ix_invoices_user_id'), 'invoices', ['user_id'], unique=False)
     op.create_table('reseller_accounts',
     sa.Column('service_id', sa.BigInteger(), nullable=False),
+    sa.Column('panel_id', sa.BigInteger(), nullable=True),
+    sa.Column('auto', sa.Boolean(), server_default=sa.text('FALSE'), nullable=False),
     sa.Column('panel_url', sa.String(length=256), nullable=True),
     sa.Column('username', sa.String(length=128), nullable=True),
     sa.Column('password_enc', sa.Text(), nullable=True),
@@ -333,9 +336,11 @@ def upgrade() -> None:
     sa.Column('delivered_by', sa.BigInteger(), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.ForeignKeyConstraint(['panel_id'], ['panels.id'], name=op.f('fk_reseller_accounts_panel_id_panels'), ondelete='SET NULL'),
     sa.ForeignKeyConstraint(['service_id'], ['services.id'], name=op.f('fk_reseller_accounts_service_id_services'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('service_id', name=op.f('pk_reseller_accounts'))
     )
+    op.create_index(op.f('ix_reseller_accounts_panel_id'), 'reseller_accounts', ['panel_id'], unique=False)
     op.create_table('vpn_accounts',
     sa.Column('service_id', sa.BigInteger(), nullable=False),
     sa.Column('panel_id', sa.BigInteger(), nullable=True),
@@ -364,6 +369,8 @@ def upgrade() -> None:
     sa.Column('user_id', sa.BigInteger(), nullable=False),
     sa.Column('action', sa.String(length=16), nullable=False),
     sa.Column('os_version', sa.String(length=16), nullable=True),
+    sa.Column('details', sa.Text(), nullable=True),
+    sa.Column('file_id', sa.String(length=256), nullable=True),
     sa.Column('status', sa.String(length=16), nullable=False),
     sa.Column('admin_note', sa.Text(), nullable=True),
     sa.Column('handled_by', sa.BigInteger(), nullable=True),
@@ -439,6 +446,7 @@ def downgrade() -> None:
     op.drop_table('vps_requests')
     op.drop_index(op.f('ix_vpn_accounts_panel_id'), table_name='vpn_accounts')
     op.drop_table('vpn_accounts')
+    op.drop_index(op.f('ix_reseller_accounts_panel_id'), table_name='reseller_accounts')
     op.drop_table('reseller_accounts')
     op.drop_index(op.f('ix_invoices_user_id'), table_name='invoices')
     op.drop_index(op.f('ix_invoices_status'), table_name='invoices')

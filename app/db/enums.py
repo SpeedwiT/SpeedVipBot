@@ -63,16 +63,20 @@ class DomainStatus(StrEnum):
 
 
 class VpsAction(StrEnum):
-    REBUILD = "rebuild"
-    SHUTDOWN = "shutdown"
+    REBUILD = "rebuild"  # reinstall Ubuntu (admin sets a new password)
     RESTART = "restart"
+    SHUTDOWN = "shutdown"
     START = "start"
+    SETTINGS = "settings"  # change settings (e.g. hostname, rDNS, firewall) - free text
+    PROBLEM = "problem"  # any other problem - free text (+ optional screenshot)
 
 
 class RequestStatus(StrEnum):
     PENDING = "pending"
+    IN_PROGRESS = "in_progress"
     DONE = "done"
     REJECTED = "rejected"
+    CANCELLED = "cancelled"  # withdrawn by the user while still pending
 
 
 class TicketPriority(StrEnum):

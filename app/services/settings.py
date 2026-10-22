@@ -29,6 +29,12 @@ class K:
     WELCOME_TEXT = "welcome_text"
     MAINTENANCE = "maintenance"  # only admins can use the bot
     BUTTON_COLOR_MODE = "button_color_mode"  # native | emoji | both
+    # Per-button overrides edited in the admin panel ("ظاهر دکمه‌ها"):
+    # {normalized label: {"style": "success|primary|danger", "text": "...", "icon": "<custom emoji id>"}}
+    BUTTON_THEME = "button_theme"
+    QR_CARD_ENABLED = "qr_card_enabled"  # deliver subscription QR codes on the designed card
+    QR_BACKGROUND_FILE_ID = "qr_background_file_id"  # optional custom background photo for QR cards
+    EXPIRY_REMINDER_DAYS = "expiry_reminder_days"  # remind users N days before a service expires
     SUPPORT_CHAT_ID = "support_chat_id"  # group that receives tickets/receipts; None = admins' PMs
     SUPPORT_USERNAME = "support_username"  # shown to users, e.g. "@SpeedSupport"
     FORCE_JOIN_ENABLED = "force_join_enabled"
@@ -88,6 +94,10 @@ DEFAULTS: dict[str, Any] = {
     K.WELCOME_TEXT: DEFAULT_WELCOME,
     K.MAINTENANCE: False,
     K.BUTTON_COLOR_MODE: "native",
+    K.BUTTON_THEME: {},
+    K.QR_CARD_ENABLED: True,
+    K.QR_BACKGROUND_FILE_ID: None,
+    K.EXPIRY_REMINDER_DAYS: [3, 1],
     K.SUPPORT_CHAT_ID: None,
     K.SUPPORT_USERNAME: None,
     K.FORCE_JOIN_ENABLED: True,
