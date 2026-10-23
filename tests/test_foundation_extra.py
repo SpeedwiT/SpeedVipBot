@@ -8,7 +8,7 @@ from aiogram.methods import SendMessage
 from sqlalchemy import select
 
 from app.db.enums import ProductKind, ServiceStatus
-from app.db.models import Service
+from app.db.models import Service, User
 from app.services import theme
 from app.services.expiry import reset_reminders, send_expiry_reminders
 from app.services.qr import subscription_qr
@@ -97,3 +97,17 @@ async def test_qr_brand_name_setting(app, bot, monkeypatch):
     await app.settings.set(K.QR_SUBTITLE, "با یک اسکن وصل شوید")
     await subscription_qr(app, bot, "https://sub.example.com/sub/abc")
     assert captured == {"title": "Speed VIP ⚡", "subtitle": "با یک اسکن وصل شوید"}
+
+
+async def test_restore_flag_blocks_updates_before_db(tg, app):
+    from app.core.context import RESTORE_FLAG_KEY
+
+    await app.redis.set(RESTORE_FLAG_KEY, "1", ex=60)
+    await tg.send("/start")
+    assert any(common.RESTORING in t for t in tg.texts())
+    async with app.session_factory() as session:  # the DB was not touched: no user row yet
+        assert await session.get(User, 5001) is None
+    await app.redis.delete(RESTORE_FLAG_KEY)
+    await tg.send("/start")
+    async with app.session_factory() as session:
+        assert await session.get(User, 5001) is not None
