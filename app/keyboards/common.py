@@ -6,6 +6,7 @@ Prefix registry (callback_data prefixes must be unique):
   sv  ServiceCB       a user's service (view/renew/...) (foundation list; per-kind handlers)
   top TopupCB         open wallet top-up with an amount (foundation shortcut; wallet feature)
   fj  ForceJoinCB     force-join check                  (foundation)
+  al  AdminListCB     admin data browser (users / invoices / orders / ledger), shared by F, A, H
   Feature prefixes: w*/aw* wallet, v*/av* VPN, s*/as* VPS, d*/ad* domains, r*/ar* reseller,
   t*/at* tickets, ai*/aai* AI, tu*/atu* tutorials, au* users, ab* broadcast, ae* emoji,
   af* force-join admin, ast* settings, adm* admins.
@@ -31,7 +32,7 @@ class MenuCB(CallbackData, prefix="m"):
 class AdminCB(CallbackData, prefix="a"):
     """Admin-panel sections. section: home | stats | users | broadcast | settings | emoji | theme |
     force_join | admins | payments | discounts | referral | panels | vpn | vps | domains | reseller |
-    tickets | ai | tutorials."""
+    tickets | ai | tutorials | backup (H) | data (H: data center — orders, global search, exports)."""
 
     section: str
 
@@ -43,6 +44,24 @@ class ServiceCB(CallbackData, prefix="sv"):
     kind: str
     id: int
     action: str = "view"
+
+
+class AdminListCB(CallbackData, prefix="al"):
+    """Admin data browser, shared so features can link to each other's lists and cards.
+
+    what (owner):  users (F) list · user (F) one user's card, id = user id
+                   invoices (A) list · invoice (A) one invoice, id = invoice id
+                   tx (A) wallet ledger list
+                   orders (H) list of services of every kind · order (H) one service, id = service id
+    id:    for lists, a user-id filter (0 = all users); for single cards, the object id
+    f:     filter token defined by the owner (e.g. "paid", "vps", "review"); "" = all
+    page:  0-based page number
+    """
+
+    what: str
+    id: int = 0
+    f: str = ""
+    page: int = 0
 
 
 class TopupCB(CallbackData, prefix="top"):
@@ -83,6 +102,7 @@ def cancel_only(callback: CallbackData | str) -> InlineKeyboardMarkup:
 
 __all__ = [
     "AdminCB",
+    "AdminListCB",
     "ForceJoinCB",
     "MenuCB",
     "ServiceCB",

@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     # Optional custom Bot API server (e.g. a local telegram-bot-api), like http://telegram-bot-api:8081
     telegram_api_url: str | None = None
     timezone: str = "Asia/Tehran"
+    # Backup files (bind-mounted to <install dir>/backups by docker-compose)
+    backup_dir: str = "/app/backups"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     @field_validator("bot_token")

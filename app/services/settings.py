@@ -78,6 +78,14 @@ class K:
     DOMAIN_ENABLED = "domain_enabled"
     RESELLER_INFO = "reseller_info"  # "توضیحات" text on the reseller-panel screen
 
+    # ---- backups (feature H) ----
+    BACKUP_AUTO_ENABLED = "backup_auto_enabled"  # worker creates backups automatically
+    BACKUP_INTERVAL_HOURS = "backup_interval_hours"  # hours between automatic backups
+    BACKUP_KEEP = "backup_keep"  # newest N backup files kept on the server (older ones are deleted)
+    BACKUP_SEND = "backup_send"  # send automatic backups to Telegram
+    BACKUP_CHAT_ID = "backup_chat_id"  # channel/group for backup files; None = every admin's PM
+    BACKUP_LAST_AT = "backup_last_at"  # ISO time of the last successful backup (written by the service)
+
     # ---- AI support ----
     AI_ENABLED = "ai_enabled"
     AI_DAILY_LIMIT = "ai_daily_limit"
@@ -137,6 +145,12 @@ DEFAULTS: dict[str, Any] = {
         "💎 با خرید پنل نمایندگی، یک اکانت ادمین روی پنل اختصاصی دریافت می‌کنید و می‌توانید "
         "برای مشتریان خود کانفیگ بسازید، حجم و زمان تعیین کنید و لینک اشتراک تحویل دهید."
     ),
+    K.BACKUP_AUTO_ENABLED: True,
+    K.BACKUP_INTERVAL_HOURS: 24,
+    K.BACKUP_KEEP: 10,
+    K.BACKUP_SEND: True,
+    K.BACKUP_CHAT_ID: None,
+    K.BACKUP_LAST_AT: None,
     K.AI_ENABLED: True,
     K.AI_DAILY_LIMIT: 30,
     K.AI_EXTRA_PROMPT: "",
