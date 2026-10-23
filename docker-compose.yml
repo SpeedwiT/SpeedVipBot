@@ -4,7 +4,10 @@ x-app: &app
   build: .
   image: speedvipbot:latest
   env_file: .env
+  volumes:
+    - ./backups:/app/backups  # backup files (created in the bot, by the worker or with `vipbot`)
   environment:
+    BACKUP_DIR: /app/backups
     POSTGRES_HOST: postgres
     POSTGRES_PORT: "5432"
     REDIS_HOST: redis

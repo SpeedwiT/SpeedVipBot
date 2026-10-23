@@ -102,10 +102,26 @@ async def wallet_home(call: CallbackQuery, app: App, session: AsyncSession, user
 | wallet (+ `TopupCB`), referral | Wallet | tickets, ai, tutorials | Support |
 | tutorials, support | Support | | |
 | home, account, services (list) | Foundation | theme (button colors/labels/icons, QR card) | Admin shell |
+| | | backup (manual/automatic backups, restore), data (data center: all orders, global search, exports) | Backups & data (H) |
 
 `ServiceCB(kind, id, action)` — "my services" list items; each feature handles its own `kind`
 (`view`, `renew`, feature actions). `/start pay_<TXN>` is the payment-gateway return deep link (Wallet).
 Every admin section screen has a red back button to `AdminCB(section="home")`.
+
+`AdminListCB(what, id, f, page)` (prefix `al`) — the shared admin data browser, so features link to each
+other's lists and cards: `users` / `user` (Admin shell), `invoices` / `invoice` / `tx` (Wallet),
+`orders` / `order` (Backups & data). `id` = user filter for lists (0 = all) or the object id for cards,
+`f` = owner-defined filter token, `page` = 0-based page.
+
+## Backups
+
+One format everywhere: `speedvipbot-backup-YYYYmmdd-HHMMSS.tar.gz` (manifest + one CSV per table, made
+with PostgreSQL COPY in a single snapshot) in `config.backup_dir` (`/app/backups`, bind-mounted to
+`<install dir>/backups`). Made from the bot (admin section `backup`), by the worker on the admin-set
+interval (`K.BACKUP_*`), or with `python -m app.tools.backup create|list|inspect|restore|prune|auto` (used by
+the `vipbot` CLI). Restores recreate the schema with Alembic at the backup's revision, load the data,
+re-encrypt secrets for the current SECRET_KEY and migrate to head. While a restore runs, the Redis key
+`RESTORE_FLAG_KEY` makes `DbSessionMiddleware` answer every update with `common.RESTORING`.
 
 ## Tests
 

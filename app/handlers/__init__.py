@@ -8,6 +8,8 @@ from aiogram import Router
 def get_routers() -> list[Router]:
     from app.handlers import fallback
     from app.handlers.admin import admins as admin_admins
+    from app.handlers.admin import backup as admin_backup
+    from app.handlers.admin import data as admin_data
     from app.handlers.admin import ai as admin_ai
     from app.handlers.admin import broadcast as admin_broadcast
     from app.handlers.admin import discounts as admin_discounts
@@ -48,6 +50,8 @@ def get_routers() -> list[Router]:
         admin_tickets.router,
         admin_ai.router,
         admin_tutorials.router,
+        admin_backup.router,
+        admin_data.router,
         wallet.router,
         referral.router,
         vpn.router,

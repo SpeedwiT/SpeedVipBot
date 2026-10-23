@@ -24,6 +24,9 @@ from app.services.settings import SettingsService
 logger = logging.getLogger(__name__)
 
 ADMIN_CACHE_TTL = 30.0
+# Set (with a TTL) while a backup is being restored: every update is answered with common.RESTORING
+# before any database access (see DbSessionMiddleware). Owner of restores: app.services.backup.
+RESTORE_FLAG_KEY = "vipbot:restore:running"
 
 
 class JobQueue(Protocol):

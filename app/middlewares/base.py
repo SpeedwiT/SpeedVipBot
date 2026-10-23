@@ -19,7 +19,7 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.context import App
+from app.core.context import RESTORE_FLAG_KEY, App
 from app.db.models import ForceJoinChannel, User
 from app.keyboards.common import ForceJoinCB
 from app.services.settings import K
@@ -65,10 +65,14 @@ class ThrottlingMiddleware(BaseMiddleware):
 
 
 class DbSessionMiddleware(BaseMiddleware):
-    """One AsyncSession per update; committed if the handler succeeds, rolled back otherwise."""
+    """One AsyncSession per update; committed if the handler succeeds, rolled back otherwise.
+    While a backup restore is running (Redis flag) updates are answered without touching the DB."""
 
     async def __call__(self, handler: Handler, event: TelegramObject, data: dict[str, Any]) -> Any:
         app: App = data["app"]
+        if await _restoring(app):
+            await _reply(event, common.RESTORING)
+            return None
         async with app.session_factory() as session:
             data["session"] = session
             try:
@@ -113,6 +117,14 @@ class UserMiddleware(BaseMiddleware):
             await _reply(event, common.MAINTENANCE)
             return None
         return await handler(event, data)
+
+
+async def _restoring(app: App) -> bool:
+    try:
+        return bool(await app.redis.exists(RESTORE_FLAG_KEY))
+    except Exception:  # Redis hiccup: never block the bot because of this check
+        logger.warning("Could not check the restore flag", exc_info=True)
+        return False
 
 
 async def _reply(event: TelegramObject, text: str, markup: InlineKeyboardMarkup | None = None) -> None:

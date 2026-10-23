@@ -14,7 +14,13 @@ COPY app ./app
 COPY migrations ./migrations
 COPY alembic.ini ./
 
-RUN useradd --create-home --uid 1000 vipbot && mkdir -p /app/data && chown -R vipbot:vipbot /app/data
-USER vipbot
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
+RUN useradd --create-home --uid 1000 vipbot \
+    && mkdir -p /app/data /app/backups \
+    && chown -R vipbot:vipbot /app/data /app/backups \
+    && chmod 755 /usr/local/bin/docker-entrypoint.sh
+
+# The entrypoint fixes the ownership of the bind-mounted backups dir, then drops to `vipbot`.
+ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["python", "-m", "app.main"]
