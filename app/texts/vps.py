@@ -1,0 +1,898 @@
+"""VPS texts: catalogue, purchase, server panel, request system, health check and the admin section.
+
+Every static button label is a BTN_* constant (the admin can recolor/rename/give it a premium icon).
+"""
+
+from __future__ import annotations
+
+SEP = "━━━━━━━━━━━━━━"
+
+# =====================================================================================  buttons (user)
+BTN_MY_SERVERS = "سرورهای من 🖥"
+BTN_BUY_SERVER = "خرید سرور 🛒"
+BTN_PAY_ORDER = "پرداخت و ثبت سفارش ✅"
+BTN_OPEN_PANEL = "مشاهده سرور 🖥"
+BTN_MANAGE = "مدیریت سرور / درخواست‌ها ⚙️"
+BTN_HEALTH = "بررسی سلامت (Check Host) 🩺"
+BTN_HEALTH_AGAIN = "بررسی مجدد 🩺"
+BTN_REFRESH = "بروزرسانی 🔄"
+BTN_COPY_PASSWORD = "کپی پسورد 🔑"
+BTN_COPY_SSH = "کپی دستور SSH 🔗"
+BTN_REQ_REBUILD = "ری‌بیلد / نصب مجدد 💿"
+BTN_REQ_RESTART = "ریبوت 🔁"
+BTN_REQ_SHUTDOWN = "خاموش ⏻"
+BTN_REQ_START = "روشن ▶️"
+BTN_REQ_SETTINGS = "تغییر تنظیمات 🛠"
+BTN_REQ_PROBLEM = "گزارش مشکل 🆘"
+BTN_MY_REQUESTS = "درخواست‌های من 📋"
+BTN_CANCEL_REQUEST = "لغو درخواست ❌"
+BTN_SUBMIT_REQUEST = "ثبت درخواست ✅"
+BTN_CONFIRM_REBUILD = "تأیید و ثبت ری‌بیلد ✅"
+BTN_VIEW_REQUEST = "مشاهده درخواست 📋"
+BTN_PAY_RENEW = "پرداخت و تمدید ✅"
+
+# =====================================================================================  buttons (admin)
+BTN_ADM_LOCATIONS = "لوکیشن‌ها 📍"
+BTN_ADM_PLANS = "پلن‌ها 📦"
+BTN_ADM_PENDING = "سفارش‌های در انتظار 📥"
+BTN_ADM_REQUESTS = "درخواست‌ها 🛠"
+BTN_ADM_SERVERS = "همه سرورها 🖥"
+BTN_ADM_SEARCH = "جستجوی سرور 🔎"
+BTN_ADM_HOME = "بخش سرور مجازی 🖥"
+BTN_ADD_LOCATION = "افزودن لوکیشن ➕"
+BTN_ADD_PLAN = "افزودن پلن ➕"
+BTN_ADD_PLAN_HERE = "افزودن پلن در این لوکیشن ➕"
+BTN_EDIT_NAME = "نام ✏️"
+BTN_EDIT_FLAG = "پرچم 🏳️"
+BTN_EDIT_DESC = "توضیحات 📝"
+BTN_MOVE_UP = "بالا ⬆️"
+BTN_MOVE_DOWN = "پایین ⬇️"
+BTN_ACTIVATE = "فعال کردن ✅"
+BTN_DEACTIVATE = "غیرفعال کردن ⛔️"
+BTN_LOCATION_PLANS = "پلن‌های این لوکیشن 📦"
+BTN_DELETE = "حذف 🗑"
+BTN_DELETE_CONFIRM = "بله، حذف شود 🗑"
+BTN_DUPLICATE = "کپی پلن 📑"
+BTN_DELIVER = "تحویل سرور 🖥"
+BTN_SERVER_DETAILS = "جزئیات سرور 🔍"
+BTN_GEN_PASSWORD = "تولید پسورد 🎲"
+BTN_PORT_22 = "پورت 22 🔌"
+BTN_USER_ROOT = "root 👤"
+BTN_EXTEND = "تمدید دستی ➕"
+BTN_SERVER_REQUESTS = "درخواست‌های سرور 📋"
+BTN_DELETE_SERVER = "حذف سرور 🗑"
+BTN_REFUND_ORDER = "لغو سفارش و بازگشت وجه 💸"
+BTN_REFUND_CONFIRM = "بله، لغو و بازگشت وجه 💸"
+BTN_REQ_PROGRESS = "در حال انجام ⏳"
+BTN_REQ_DONE = "انجام شد ✅"
+BTN_REQ_REJECT = "رد ❌"
+BTN_REQ_REPLY = "پاسخ به کاربر 💬"
+BTN_REQ_PHOTO = "مشاهده تصویر 🖼"
+BTN_RF_PENDING = "در انتظار بررسی ⏳"
+BTN_RF_PROGRESS = "در حال انجام 🔧"
+BTN_RF_DONE = "انجام شده ✅"
+BTN_RF_REJECTED = "رد شده ❌"
+BTN_FORM_CONFIRM = "ثبت نهایی ✅"
+BTN_DAYS_30 = "30 روز ⏳"
+
+# plan form quick choices
+BTN_DISK_NVME = "NVMe 💾"
+BTN_DISK_SSD = "SSD 💾"
+BTN_DISK_HDD = "HDD 💾"
+BTN_BW_UNLIMITED = "نامحدود ♾"
+BTN_PORT_1G = "1 Gbps 🚀"
+BTN_PORT_10G = "10 Gbps 🚀"
+BTN_DCT_PRIVATE = "پرایوت 🔒"
+BTN_DCT_SHARED = "اشتراکی 👥"
+BTN_DCT_DEDICATED = "دیدیکیتد 🏢"
+BTN_VIRT_KVM = "KVM 🧩"
+BTN_IPV4_ONE = "1 عدد 🌐"
+BTN_STOCK_UNLIMITED = "موجودی نامحدود ♾"
+BTN_CLEAR_VALUE = "حذف مقدار 🧹"
+
+# plan fields (edit buttons on the plan detail screen)
+BTN_PF_LOCATION = "لوکیشن 📍"
+BTN_PF_TITLE = "عنوان ✏️"
+BTN_PF_CPU = "پردازنده ⚙️"
+BTN_PF_RAM = "رم 🧠"
+BTN_PF_DISK = "دیسک 💾"
+BTN_PF_DISK_TYPE = "نوع دیسک 💽"
+BTN_PF_BANDWIDTH = "ترافیک 📶"
+BTN_PF_PORT = "پورت شبکه 🚀"
+BTN_PF_DC = "دیتاسنتر 🏢"
+BTN_PF_DC_TYPE = "نوع دیتاسنتر 🏷"
+BTN_PF_VIRT = "مجازی‌سازی 🧩"
+BTN_PF_IPV4 = "تعداد IPv4 🌐"
+BTN_PF_IPV6 = "IPv6 🌍"
+BTN_PF_DAYS = "مدت دوره ⏳"
+BTN_PF_PRICE = "قیمت 💰"
+BTN_PF_STOCK = "موجودی 📦"
+BTN_PF_NOTE = "توضیح لوکیشن 🗺"
+
+# server fields (admin server card)
+BTN_SF_IP = "آی‌پی 🌐"
+BTN_SF_PORT = "پورت SSH 🔌"
+BTN_SF_USER = "یوزرنیم 👤"
+BTN_SF_PASS = "پسورد 🔑"
+BTN_SF_NOTE = "یادداشت 📝"
+BTN_SF_OS = "سیستم‌عامل 🐧"
+BTN_ST_ACTIVE = "وضعیت: فعال ✅"
+BTN_ST_SUSPEND = "وضعیت: مسدود ⛔️"
+BTN_ST_EXPIRED = "وضعیت: منقضی ⌛️"
+
+# =====================================================================================  shared bits
+STATUS = {
+    "pending": "⏳ در حال آماده‌سازی",
+    "active": "✅ فعال",
+    "expired": "⌛️ منقضی شده",
+    "suspended": "⛔️ مسدود",
+    "cancelled": "❌ لغو شده",
+    "failed": "⚠️ ناموفق",
+}
+REQ_STATUS = {
+    "pending": "⏳ در انتظار بررسی",
+    "in_progress": "🔧 در حال انجام",
+    "done": "✅ انجام شد",
+    "rejected": "❌ رد شد",
+    "cancelled": "🚫 لغو شده",
+}
+REQ_STATUS_ICON = {"pending": "⏳", "in_progress": "🔧", "done": "✅", "rejected": "❌", "cancelled": "🚫"}
+ACTION = {
+    "rebuild": "ری‌بیلد (نصب مجدد)",
+    "restart": "ریبوت",
+    "shutdown": "خاموش کردن",
+    "start": "روشن کردن",
+    "settings": "تغییر تنظیمات",
+    "problem": "گزارش مشکل",
+}
+ACTION_ICON = {"rebuild": "💿", "restart": "🔁", "shutdown": "⏻", "start": "▶️", "settings": "🛠", "problem": "🆘"}
+PERIODS = {30: "ماهانه", 60: "دوماهه", 90: "سه‌ماهه", 180: "شش‌ماهه", 365: "سالانه"}
+PERIOD_DAYS = "{days} روزه"
+UNLIMITED = "نامحدود"
+SOLD_OUT = "ناموجود"
+YES = "بله"
+NO = "خیر"
+EMPTY_VALUE = "—"
+LTS = "LTS"
+
+# =====================================================================================  shop
+SHOP_HOME = (
+    "🖥 <b>خرید سرور مجازی</b>\n\n"
+    "لوکیشن مورد نظر را انتخاب کنید:\n\n"
+    "{lines}\n\n"
+    "🐧 سیستم‌عامل: Ubuntu ({versions})\n"
+    "🛠 تحویل پس از آماده‌سازی توسط تیم فنی"
+)
+SHOP_LOCATION_LINE = "{flag} <b>{title}</b> — {count} پلن · از {price}"
+SHOP_LOCATION_LINE_SOLD_OUT = "{flag} <b>{title}</b> — <i>فعلاً ناموجود</i>"
+SHOP_EMPTY = (
+    "🖥 <b>خرید سرور مجازی</b>\n\n"
+    "😔 در حال حاضر سروری برای فروش موجود نیست.\n"
+    "لوکیشن‌های جدید به‌زودی اضافه می‌شوند؛ لطفاً کمی بعد دوباره سر بزنید."
+)
+LOCATION_PLANS = (
+    "{flag} <b>{title}</b>\n"
+    "{description}\n"
+    "📦 <b>پلن‌های این لوکیشن</b>\n\n"
+    "{lines}\n\n"
+    "👇 برای مشاهده‌ی جزئیات و خرید، پلن مورد نظر را انتخاب کنید."
+)
+LOCATION_EMPTY = "{flag} <b>{title}</b>\n\n😔 در حال حاضر پلنی برای این لوکیشن موجود نیست."
+PLAN_LINE = "▫️ <b>{title}</b> — {specs}{dc} — {price} / {period}"
+PLAN_LINE_SOLD_OUT = "🚫 <s>{title}</s> — {specs} — <i>ناموجود</i>"
+PLAN_UNAVAILABLE = "❗️ این پلن دیگر در دسترس نیست."
+PLAN_SOLD_OUT_ALERT = "😔 موجودی این پلن به پایان رسیده است. لطفاً پلن دیگری انتخاب کنید."
+LOCATION_UNAVAILABLE = "❗️ این لوکیشن دیگر در دسترس نیست."
+
+# plan card lines
+CARD_TITLE = "🖥 <b>{title}</b>\n"
+CARD_LOCATION = "📍 لوکیشن: {flag} {location}"
+CARD_DC = "🏢 دیتاسنتر: {dc}"
+CARD_CPU = "⚙️ پردازنده: {cpu} هسته (vCPU)"
+CARD_RAM = "🧠 رم: {ram} گیگابایت"
+CARD_DISK = "💾 دیسک: {disk} گیگابایت {disk_type}"
+CARD_BANDWIDTH = "📶 ترافیک: {bandwidth}"
+CARD_PORT = "🚀 پورت شبکه: {port}"
+CARD_IP = "🌐 آی‌پی: {ipv4} عدد IPv4{ipv6}"
+CARD_IPV6 = " + IPv6"
+CARD_VIRT = "🧩 مجازی‌سازی: {virt}"
+CARD_OS = "🐧 سیستم‌عامل: Ubuntu ({versions})"
+CARD_PERIOD = "⏳ دوره: {days} روز ({period})"
+CARD_PRICE = "💰 قیمت: <b>{price}</b>"
+CARD_PRICE_OLD = "💰 قیمت: <s>{price}</s>"
+CARD_DISCOUNT = "🏷 تخفیف ({code}): {amount}"
+CARD_FINAL = "💳 مبلغ نهایی: <b>{price}</b>"
+CARD_STOCK = "📦 موجودی: {stock} عدد"
+CARD_DELIVERY = "🛠 تحویل پس از آماده‌سازی توسط تیم فنی"
+CARD_NOTE = "🗺 {note}"
+CARD_DESCRIPTION = "\n📝 {description}"
+
+CHOOSE_OS = (
+    "🐧 <b>انتخاب سیستم‌عامل</b>\n\n"
+    "🖥 پلن: <b>{plan}</b> · {flag} {location}\n\n"
+    "نسخه‌ی Ubuntu مورد نظر را انتخاب کنید:\n"
+    "<i>💡 اگر مطمئن نیستید، Ubuntu {recommended} پیشنهاد ما است.</i>"
+)
+OS_BUTTON = "Ubuntu {version} 🐧"
+OS_BUTTON_LTS = "Ubuntu {version} LTS 🐧"
+OS_BUTTON_CURRENT = "Ubuntu {version} (فعلی) 🐧"
+BAD_OS = "❗️ این نسخه از سیستم‌عامل در دسترس نیست."
+CONFIRM_ORDER = (
+    "🧾 <b>تأیید نهایی سفارش</b>\n\n"
+    "🖥 پلن: <b>{plan}</b>\n"
+    "📍 لوکیشن: {flag} {location}\n"
+    "⚙️ {specs}\n"
+    "🏢 دیتاسنتر: {dc}\n"
+    "🐧 سیستم‌عامل: Ubuntu {os}\n"
+    "⏳ مدت: {days} روز ({period})\n"
+    f"{SEP}\n"
+    "{price_lines}\n"
+    "👛 موجودی کیف پول: {balance}\n\n"
+    "پس از پرداخت، سفارش برای تیم فنی ارسال می‌شود و اطلاعات ورود سرور در همین ربات برایتان ارسال خواهد شد."
+)
+PRICE_LINE = "💰 مبلغ: {price}"
+PRICE_DISCOUNT_LINE = "🏷 تخفیف ({code}): {amount}"
+PRICE_FINAL_LINE = "💳 مبلغ قابل پرداخت: <b>{price}</b>"
+ORDER_DONE = (
+    "✅ <b>سفارش #{id} با موفقیت ثبت شد</b>\n\n"
+    "🖥 پلن: {plan} · {flag} {location}\n"
+    "🐧 سیستم‌عامل: Ubuntu {os}\n"
+    "💳 مبلغ پرداختی: {price}\n"
+    "🧾 کد پیگیری: <code>{code}</code>\n\n"
+    "⏳ سرور شما در حال آماده‌سازی توسط تیم فنی است. به‌محض آماده شدن، اطلاعات ورود "
+    "(آی‌پی، یوزر و پسورد) در همین ربات برایتان ارسال می‌شود."
+)
+ORDER_BUSY = "⏳ سفارش شما در حال پردازش است…"
+ORDER_STALE = "❗️ این صفحه منقضی شده است؛ لطفاً دوباره سفارش را بررسی و تأیید کنید."
+REFERRAL_REWARD = "🎉 پورسانت <b>{amount}</b> از خرید زیرمجموعه‌ی شما به کیف پول‌تان اضافه شد."
+
+ADMIN_NEW_ORDER = (
+    "🛒 <b>سفارش جدید سرور مجازی</b>\n\n"
+    "🆔 سفارش: <b>#{id}</b>\n"
+    "👤 کاربر: {user} · <code>{user_id}</code>\n"
+    "📍 لوکیشن: {flag} {location}\n"
+    "📦 پلن: {plan}\n"
+    "⚙️ {specs}\n"
+    "🏢 دیتاسنتر: {dc}\n"
+    "🐧 سیستم‌عامل: Ubuntu {os}\n"
+    "⏳ مدت: {days} روز\n"
+    "💰 مبلغ پرداختی: {price}{discount}\n"
+    "🧾 کد پیگیری: <code>{code}</code>\n\n"
+    "برای ارسال اطلاعات ورود به کاربر، روی «تحویل سرور» بزنید 👇"
+)
+ADMIN_ORDER_DISCOUNT = " (کد تخفیف: {code})"
+
+# =====================================================================================  discount
+DISCOUNT_PROMPT_ERROR = "{error}\n\n{prompt}"
+
+# =====================================================================================  my servers
+MY_SERVERS = "🖥 <b>سرورهای من</b>\n\nبرای مدیریت هر سرور روی آن بزنید:"
+MY_SERVERS_EMPTY = "🖥 <b>سرورهای من</b>\n\n📂 شما هنوز سرور مجازی ندارید.\nهمین حالا اولین سرور خود را تهیه کنید 👇"
+SERVER_BUTTON = "{icon} #{id} · {name} 🖥"
+
+# =====================================================================================  server panel
+PANEL_HEADER = "🖥 <b>سرور #{id}</b> · {flag} {location}"
+PANEL_SPECS = "⚙️ {specs}"
+PANEL_STATUS = "📌 وضعیت: {status}"
+PANEL_REMAINING = "⏳ {days} روز مانده · انقضا {date}"
+PANEL_EXPIRED_AT = "⌛️ منقضی شده در {date}"
+PANEL_RENEW_PRICE = "💰 تمدید: {price} / {period}"
+PANEL_LOGIN_TITLE = "🔐 <b>اطلاعات ورود</b> (لمس = کپی)"
+PANEL_IP = "🌐 آی‌پی: <code>{ip}</code>"
+PANEL_USER_PASS = "👤 یوزر: <code>{user}</code> · 🔑 پسورد: <code>{password}</code>"
+PANEL_PORT = "🔌 پورت SSH: <code>{port}</code>"
+PANEL_SSH = "🔗 <code>{ssh}</code>"
+PANEL_OS = "🐧 سیستم‌عامل: Ubuntu {os}"
+PANEL_NOTE = "📝 یادداشت: {note}"
+PANEL_OPEN_REQUEST = "📌 درخواست باز: {action} ({status})"
+PANEL_PREPARING = (
+    "⏳ <b>در حال آماده‌سازی</b>\n"
+    "سفارش شما توسط تیم فنی در حال آماده‌سازی است. به‌محض آماده شدن، اطلاعات ورود "
+    "در همین صفحه نمایش داده می‌شود و پیام آن نیز برایتان ارسال خواهد شد."
+)
+PANEL_EXPIRED_HINT = "⚠️ سرور منقضی شده است؛ برای جلوگیری از حذف اطلاعات، هرچه زودتر آن را تمدید کنید."
+PANEL_SUSPENDED_HINT = "⛔️ این سرور مسدود شده است. برای پیگیری با پشتیبانی در تماس باشید."
+PANEL_CANCELLED_HINT = "❌ این سفارش لغو شده و مبلغ آن به کیف پول شما بازگشته است."
+PANEL_UPDATED = "✅ اطلاعات سرور بروز است."
+SSH_COMMAND = "ssh {user}@{ip} -p {port}"
+SSH_COMMAND_V6 = "ssh {user}@{ip} -p {port}"
+SERVER_NOT_FOUND = "❗️ این سرور پیدا نشد یا متعلق به شما نیست."
+SERVER_NOT_READY = "⏳ سرور هنوز تحویل داده نشده است."
+SERVER_NOT_ACTIVE = "❗️ این امکان فقط برای سرورهای فعال در دسترس است."
+
+DELIVERED = (
+    "🎉 <b>سرور شما آماده است!</b>\n\n"
+    "🖥 سرور #{id} · {flag} {location}\n"
+    "⚙️ {specs}\n"
+    f"{SEP}\n"
+    "🔐 <b>اطلاعات ورود</b> (برای کپی، لمس کنید)\n"
+    "🌐 آی‌پی: <code>{ip}</code>\n"
+    "🔌 پورت SSH: <code>{port}</code>\n"
+    "👤 یوزر: <code>{user}</code>\n"
+    "🔑 پسورد: <code>{password}</code>\n"
+    "🔗 <code>{ssh}</code>\n"
+    "🐧 سیستم‌عامل: Ubuntu {os}\n"
+    f"{SEP}\n"
+    "📅 انقضا: {date} ({days} روز)\n"
+    "{note}"
+    "\n🔒 برای امنیت بیشتر، پس از اولین ورود پسورد را تغییر دهید. "
+    "در صورت تغییر، پسورد جدید را نزد خود نگه دارید؛ ربات از آن مطلع نمی‌شود."
+)
+DELIVERED_NOTE = "📝 توضیحات: {note}\n"
+LOGIN_UPDATED = (
+    "🔐 <b>اطلاعات ورود سرور #{id} بروزرسانی شد</b>\n\n"
+    "🌐 آی‌پی: <code>{ip}</code>\n"
+    "🔌 پورت SSH: <code>{port}</code>\n"
+    "👤 یوزر: <code>{user}</code>\n"
+    "🔑 پسورد: <code>{password}</code>\n"
+    "🔗 <code>{ssh}</code>"
+)
+
+# =====================================================================================  renewal
+RENEW = (
+    "⏳ <b>تمدید سرور #{id}</b>\n\n"
+    "🖥 پلن: {plan} · {flag} {location}\n"
+    "🌐 آی‌پی: <code>{ip}</code>\n"
+    "📅 انقضای فعلی: {current}\n"
+    "➕ مدت تمدید: {days} روز ({period})\n"
+    "📅 انقضای جدید: <b>{new}</b>\n"
+    f"{SEP}\n"
+    "{price_lines}\n"
+    "👛 موجودی کیف پول: {balance}"
+)
+RENEW_DONE = (
+    "✅ <b>سرور #{id} با موفقیت تمدید شد</b>\n\n"
+    "📅 انقضای جدید: <b>{date}</b> ({days} روز مانده)\n"
+    "💳 مبلغ پرداختی: {price}\n"
+    "🧾 کد پیگیری: <code>{code}</code>"
+)
+RENEW_DONE_REACTIVATE = "\n\n⏳ سرور شما منقضی شده بود؛ تیم فنی به‌زودی آن را دوباره فعال می‌کند."
+RENEW_NOT_ALLOWED = {
+    "pending": "⏳ سرور هنوز تحویل داده نشده و قابل تمدید نیست.",
+    "suspended": "⛔️ این سرور مسدود است؛ برای تمدید با پشتیبانی در تماس باشید.",
+    "cancelled": "❌ این سفارش لغو شده است.",
+}
+ADMIN_RENEWED = (
+    "🔄 <b>تمدید سرور مجازی</b>\n\n"
+    "🖥 سرور #{id} · {flag} {location}\n"
+    "🌐 آی‌پی: <code>{ip}</code>\n"
+    "👤 کاربر: {user} · <code>{user_id}</code>\n"
+    "💰 مبلغ: {price}\n"
+    "📅 انقضای جدید: {date}"
+)
+ADMIN_RENEWED_REACTIVATE = "\n\n⚠️ <b>این سرور منقضی شده بود؛ لطفاً آن را دوباره روشن/فعال کنید.</b>"
+
+# =====================================================================================  requests (user)
+MANAGE = (
+    "⚙️ <b>مدیریت سرور #{id}</b>\n"
+    "🌐 <code>{ip}</code> · 🐧 Ubuntu {os}\n\n"
+    "این سرور توسط تیم فنی مدیریت می‌شود. درخواست خود را انتخاب کنید تا مستقیماً برای تیم فنی ثبت شود؛ "
+    "نتیجه‌ی هر مرحله برایتان ارسال می‌شود و از «درخواست‌های من» قابل پیگیری است.\n\n"
+    "💿 <b>ری‌بیلد:</b> نصب مجدد Ubuntu (تمام اطلاعات پاک می‌شود)\n"
+    "🔁 <b>ریبوت:</b> راه‌اندازی مجدد سرور\n"
+    "⏻ <b>خاموش</b> / ▶️ <b>روشن:</b> تغییر وضعیت روشن بودن سرور\n"
+    "🛠 <b>تغییر تنظیمات:</b> مثل hostname، rDNS یا فایروال\n"
+    "🆘 <b>گزارش مشکل:</b> هر مشکل دیگر، همراه با تصویر"
+    "{open}"
+)
+MANAGE_OPEN = "\n\n📌 <b>درخواست باز:</b> #{rid} · {action} · {status}\nتا تکمیل این درخواست، امکان ثبت درخواست جدید وجود ندارد."
+OPEN_EXISTS = (
+    "📌 <b>یک درخواست باز دارید</b>\n\n"
+    "برای هر سرور فقط یک درخواست باز می‌تواند وجود داشته باشد. پس از تکمیل درخواست زیر، "
+    "می‌توانید درخواست جدید ثبت کنید.\n\n"
+    "{request}"
+)
+REBUILD_CHOOSE_OS = (
+    "💿 <b>ری‌بیلد سرور #{id}</b>\n\n"
+    "نسخه‌ی Ubuntu که می‌خواهید روی سرور نصب شود را انتخاب کنید:\n"
+    "🐧 نسخه‌ی فعلی: Ubuntu {os}"
+)
+REBUILD_CONFIRM = (
+    "⚠️ <b>هشدار: ری‌بیلد سرور #{id}</b>\n\n"
+    "🐧 سیستم‌عامل جدید: <b>Ubuntu {os}</b>\n\n"
+    "❗️ با ری‌بیلد، <b>تمام اطلاعات سرور پاک می‌شود</b> و سیستم‌عامل از نو نصب خواهد شد. "
+    "این کار قابل بازگشت نیست؛ قبل از تأیید از اطلاعات مهم خود نسخه‌ی پشتیبان تهیه کنید.\n\n"
+    "پس از انجام، پسورد جدید سرور برایتان ارسال می‌شود."
+)
+POWER_CONFIRM = {
+    "restart": (
+        "🔁 <b>ریبوت سرور #{id}</b>\n\n"
+        "سرور برای چند دقیقه در دسترس نخواهد بود و سپس دوباره بالا می‌آید.\n"
+        "آیا درخواست ریبوت ثبت شود؟"
+    ),
+    "shutdown": (
+        "⏻ <b>خاموش کردن سرور #{id}</b>\n\n"
+        "پس از خاموش شدن، سرور تا زمانی که درخواست «روشن» ثبت نکنید در دسترس نخواهد بود.\n"
+        "⚠️ خاموش بودن سرور، زمان اشتراک را متوقف نمی‌کند.\n\n"
+        "آیا درخواست خاموش کردن ثبت شود؟"
+    ),
+    "start": "▶️ <b>روشن کردن سرور #{id}</b>\n\nآیا درخواست روشن کردن سرور ثبت شود؟",
+}
+ASK_DETAILS = {
+    "settings": (
+        "🛠 <b>تغییر تنظیمات سرور #{id}</b>\n\n"
+        "تغییر مورد نظر را دقیق و کامل بنویسید؛ مثلاً تغییر hostname، تنظیم rDNS، باز کردن پورت یا تغییرات شبکه.\n\n"
+        "✍️ متن درخواست را ارسال کنید (حداقل {min} کاراکتر):"
+    ),
+    "problem": (
+        "🆘 <b>گزارش مشکل سرور #{id}</b>\n\n"
+        "مشکل را با جزئیات توضیح دهید: از چه زمانی شروع شده، چه پیغامی می‌بینید و چه کارهایی انجام داده‌اید.\n\n"
+        "✍️ توضیحات را ارسال کنید (حداقل {min} کاراکتر):"
+    ),
+}
+DETAILS_TOO_SHORT = "❗️ توضیحات خیلی کوتاه است؛ لطفاً حداقل {min} کاراکتر بنویسید."
+DETAILS_TOO_LONG = "❗️ توضیحات خیلی طولانی است؛ حداکثر {max} کاراکتر مجاز است."
+ASK_PHOTO = (
+    "📷 <b>تصویر (اختیاری)</b>\n\n"
+    "اگر اسکرین‌شاتی از مشکل یا پیغام خطا دارید ارسال کنید؛ در غیر این صورت «رد کردن» را بزنید."
+)
+PHOTO_EXPECTED = "❗️ لطفاً یک تصویر ارسال کنید یا دکمه‌ی «رد کردن» را بزنید."
+REQUEST_SUMMARY = (
+    "📋 <b>بررسی و ارسال درخواست</b>\n\n"
+    "🖥 سرور: #{id}\n"
+    "📌 نوع درخواست: {icon} {action}\n"
+    "📝 توضیحات:\n{details}\n"
+    "📷 تصویر: {photo}\n\n"
+    "در صورت صحیح بودن، درخواست را ثبت کنید."
+)
+PHOTO_ATTACHED = "پیوست شد ✅"
+PHOTO_NONE = "ندارد"
+REQUEST_CREATED = (
+    "✅ <b>درخواست #{rid} ثبت شد</b>\n\n"
+    "🖥 سرور: #{id}\n"
+    "📌 نوع درخواست: {icon} {action}\n"
+    "{extra}"
+    "📍 وضعیت: ⏳ در انتظار بررسی\n\n"
+    "درخواست شما برای تیم فنی ارسال شد. نتیجه‌ی هر مرحله در همین ربات به شما اطلاع داده می‌شود."
+)
+REQUEST_CREATED_OS = "🐧 سیستم‌عامل: Ubuntu {os}\n"
+FORM_EXPIRED = "❗️ مهلت این فرم تمام شده است؛ لطفاً دوباره از منوی مدیریت سرور اقدام کنید."
+MY_REQUESTS = "📋 <b>درخواست‌های سرور #{id}</b>\n\n{lines}\n\nبرای مشاهده‌ی جزئیات، روی درخواست بزنید 👇"
+MY_REQUESTS_EMPTY = "📋 <b>درخواست‌های سرور #{id}</b>\n\nهنوز درخواستی برای این سرور ثبت نکرده‌اید."
+REQUEST_LINE = "{icon} #{rid} · {action} · {date}"
+REQUEST_BUTTON = "{icon} #{rid} · {action}"
+REQUEST_DETAIL = (
+    "📋 <b>درخواست #{rid}</b>\n\n"
+    "🖥 سرور: #{id}\n"
+    "📌 نوع: {icon} {action}\n"
+    "{os}"
+    "📍 وضعیت: {status}\n"
+    "📅 ثبت: {created}\n"
+    "{handled}"
+    "{details}"
+    "{reply}"
+)
+REQUEST_DETAIL_OS = "🐧 سیستم‌عامل: Ubuntu {os}\n"
+REQUEST_DETAIL_HANDLED = "🕒 آخرین بروزرسانی: {date}\n"
+REQUEST_DETAIL_DETAILS = "\n📝 <b>توضیحات شما:</b>\n{details}\n"
+REQUEST_DETAIL_PHOTO = "📷 تصویر پیوست شده است.\n"
+REQUEST_DETAIL_REPLY = "\n💬 <b>پاسخ تیم فنی:</b>\n{reply}"
+REQUEST_NOT_FOUND = "❗️ درخواست پیدا نشد."
+REQUEST_CANCELLED = "✅ درخواست #{rid} لغو شد."
+REQUEST_CANNOT_CANCEL = "❗️ این درخواست در حال انجام یا بسته شده است و دیگر قابل لغو نیست."
+
+ADMIN_NEW_REQUEST = (
+    "🛠 <b>درخواست جدید سرور مجازی</b>\n\n"
+    "🆔 درخواست: <b>#{rid}</b>\n"
+    "📌 نوع: {icon} <b>{action}</b>\n"
+    "{os}"
+    "🖥 سرور: #{id} · {flag} {location}\n"
+    "🌐 آی‌پی: <code>{ip}</code> · پورت {port}\n"
+    "👤 کاربر: {user} · <code>{user_id}</code>\n"
+    "{details}"
+)
+ADMIN_REQUEST_OS = "🐧 سیستم‌عامل درخواستی: Ubuntu {os} (فعلی: {current})\n"
+ADMIN_REQUEST_DETAILS = "\n📝 توضیحات کاربر:\n{details}"
+ADMIN_REQUEST_CANCELLED = "🚫 کاربر درخواست <b>#{rid}</b> ({action}) سرور #{id} را لغو کرد."
+
+USER_REQ_IN_PROGRESS = (
+    "🔧 <b>درخواست #{rid} در حال انجام است</b>\n\n"
+    "📌 {icon} {action} · سرور #{id}\n"
+    "تیم فنی رسیدگی به درخواست شما را آغاز کرد. پس از اتمام به شما اطلاع داده می‌شود."
+)
+USER_REQ_DONE = "✅ <b>درخواست #{rid} انجام شد</b>\n\n📌 {icon} {action} · سرور #{id}{note}"
+USER_REQ_DONE_REBUILD = (
+    "✅ <b>ری‌بیلد سرور #{id} انجام شد</b> (درخواست #{rid})\n\n"
+    "🐧 سیستم‌عامل جدید: Ubuntu {os}\n"
+    "🔐 <b>اطلاعات ورود جدید</b> (لمس = کپی)\n"
+    "🌐 آی‌پی: <code>{ip}</code>\n"
+    "👤 یوزر: <code>{user}</code>\n"
+    "🔑 پسورد جدید: <code>{password}</code>\n"
+    "🔗 <code>{ssh}</code>{note}"
+)
+USER_REQ_REJECTED = "❌ <b>درخواست #{rid} رد شد</b>\n\n📌 {icon} {action} · سرور #{id}{note}"
+USER_REQ_REPLY = "💬 <b>پاسخ تیم فنی به درخواست #{rid}</b>\n\n📌 {icon} {action} · سرور #{id}\n\n{text}"
+USER_NOTE = "\n\n💬 توضیحات تیم فنی:\n{note}"
+USER_REASON = "\n\n📝 دلیل: {note}"
+
+# =====================================================================================  health check
+HEALTH_RUNNING = (
+    "🩺 <b>بررسی سلامت سرور #{id}</b>\n\n"
+    "⏳ در حال تست اتصال از سرور ربات و چند نقطه در ایران و جهان…\n"
+    "این کار چند ثانیه طول می‌کشد."
+)
+HEALTH_RATE_LIMIT = "⏳ هر سرور هر ۶۰ ثانیه یک بار قابل بررسی است؛ لطفاً {seconds} ثانیه دیگر دوباره امتحان کنید."
+HEALTH_REPORT = (
+    "🩺 <b>گزارش سلامت سرور #{id}</b>\n"
+    "🌐 <code>{target}</code>\n\n"
+    "📡 <b>اتصال مستقیم از سرور ربات:</b>\n{direct}\n\n"
+    "🌍 <b>تست از نقاط مختلف</b> (check-host.net):\n{nodes}\n"
+    f"{SEP}\n"
+    "{verdict}\n\n"
+    "🕒 زمان بررسی: {date}"
+)
+HEALTH_DIRECT_OK = "✅ برقرار ({ms} ms)"
+HEALTH_DIRECT_FAIL = "❌ {error}"
+HEALTH_NODE_OK = "{flag} {place}: ✅ {ms} ms"
+HEALTH_NODE_FAIL = "{flag} {place}: ❌ {error}"
+HEALTH_NODE_UNKNOWN = "{flag} {place}: ⚪️ بدون پاسخ"
+HEALTH_NODES_UNAVAILABLE = "⚠️ سرویس check-host.net در حال حاضر پاسخ نمی‌دهد؛ فقط نتیجه‌ی اتصال مستقیم نمایش داده شده است."
+HEALTH_NODES_EMPTY = "⚪️ هیچ نقطه‌ای نتیجه‌ای گزارش نکرد."
+HEALTH_ERRORS = {
+    "timeout": "پاسخی دریافت نشد (مهلت اتصال تمام شد)",
+    "refused": "اتصال رد شد (پورت بسته است)",
+    "unreachable": "در دسترس نیست",
+    "failed": "ناموفق",
+}
+HEALTH_VERDICT = {
+    "iran_ok": "🟢 <b>نتیجه: در دسترس از ایران</b>\nسرور روشن است و از داخل ایران به آن دسترسی وجود دارد.",
+    "filtered": (
+        "🟠 <b>نتیجه: احتمال فیلتر شدن در ایران</b>\n"
+        "سرور روشن است اما از نقاط ایران در دسترس نیست. اگر مشکل ادامه داشت، از «گزارش مشکل» به تیم فنی اطلاع دهید."
+    ),
+    "up_no_iran": (
+        "🟢 <b>نتیجه: سرور روشن و در دسترس است</b>\n"
+        "نتیجه‌ی تست از نقاط ایران در دسترس نبود."
+    ),
+    "down": (
+        "🔴 <b>نتیجه: سرور خاموش یا در دسترس نیست</b>\n"
+        "اگر سرور را خاموش نکرده‌اید، از «گزارش مشکل» به تیم فنی اطلاع دهید."
+    ),
+}
+COUNTRIES = {
+    "ir": "ایران",
+    "de": "آلمان",
+    "nl": "هلند",
+    "fi": "فنلاند",
+    "fr": "فرانسه",
+    "gb": "انگلستان",
+    "us": "آمریکا",
+    "ca": "کانادا",
+    "tr": "ترکیه",
+    "ru": "روسیه",
+    "ae": "امارات",
+    "ua": "اوکراین",
+    "pl": "لهستان",
+    "se": "سوئد",
+    "ch": "سوئیس",
+    "at": "اتریش",
+    "it": "ایتالیا",
+    "es": "اسپانیا",
+    "pt": "پرتغال",
+    "cz": "چک",
+    "bg": "بلغارستان",
+    "ro": "رومانی",
+    "rs": "صربستان",
+    "hu": "مجارستان",
+    "lt": "لیتوانی",
+    "lv": "لتونی",
+    "md": "مولداوی",
+    "kz": "قزاقستان",
+    "am": "ارمنستان",
+    "ge": "گرجستان",
+    "hk": "هنگ‌کنگ",
+    "sg": "سنگاپور",
+    "jp": "ژاپن",
+    "in": "هند",
+    "br": "برزیل",
+}
+CITIES = {
+    "tehran": "تهران",
+    "shiraz": "شیراز",
+    "isfahan": "اصفهان",
+    "esfahan": "اصفهان",
+    "karaj": "کرج",
+    "mashhad": "مشهد",
+    "tabriz": "تبریز",
+    "qom": "قم",
+    "frankfurt": "فرانکفورت",
+    "nuremberg": "نورنبرگ",
+    "amsterdam": "آمستردام",
+    "helsinki": "هلسینکی",
+    "paris": "پاریس",
+    "london": "لندن",
+    "istanbul": "استانبول",
+    "moscow": "مسکو",
+    "dubai": "دبی",
+}
+
+# =====================================================================================  admin: home
+ADMIN_HOME = (
+    "🖥 <b>مدیریت سرور مجازی</b>\n\n"
+    "📍 لوکیشن‌ها: <b>{locations}</b> ({locations_active} فعال)\n"
+    "📦 پلن‌ها: <b>{plans}</b> ({plans_active} فعال)\n"
+    "🖥 سرورهای فعال: <b>{active}</b>\n"
+    "📥 سفارش‌های در انتظار تحویل: <b>{pending}</b>\n"
+    "🛠 درخواست‌های باز: <b>{requests}</b>\n"
+    "⌛️ سرورهای منقضی: <b>{expired}</b>"
+)
+COUNT_LABEL = "{label} ({count}) {emoji}"
+
+# locations
+ADMIN_LOCATIONS = "📍 <b>لوکیشن‌ها</b>\n\n{lines}\n\nبرای مدیریت هر لوکیشن روی آن بزنید:"
+ADMIN_LOCATIONS_EMPTY = "📍 <b>لوکیشن‌ها</b>\n\nهنوز لوکیشنی نساخته‌اید. با «افزودن لوکیشن» شروع کنید."
+ADMIN_LOCATION_LINE = "{state} {flag} <b>{title}</b> — {plans} پلن"
+ADMIN_LOCATION = (
+    "📍 <b>لوکیشن: {flag} {title}</b>\n\n"
+    "🏳️ پرچم: {flag_value}\n"
+    "📝 توضیحات: {description}\n"
+    "📦 پلن‌ها: {plans} ({active_plans} فعال)\n"
+    "🔢 ترتیب نمایش: {sort}\n"
+    "📌 وضعیت: {state}"
+)
+STATE_ACTIVE = "✅ فعال"
+STATE_INACTIVE = "⛔️ غیرفعال"
+LOCATION_NOT_FOUND = "❗️ این لوکیشن پیدا نشد."
+LOCATION_HAS_PLANS = "❗️ این لوکیشن {count} پلن دارد؛ ابتدا پلن‌ها را حذف یا به لوکیشن دیگری منتقل کنید."
+LOCATION_DELETE_CONFIRM = "🗑 <b>حذف لوکیشن {flag} {title}</b>\n\nآیا از حذف این لوکیشن مطمئن هستید؟"
+LOCATION_DELETED = "✅ لوکیشن حذف شد."
+LOCATION_CREATED = "✅ لوکیشن ساخته شد."
+SAVED = "✅ ذخیره شد."
+NEED_LOCATION_FIRST = "❗️ ابتدا حداقل یک لوکیشن بسازید، سپس پلن اضافه کنید."
+
+# plans
+ADMIN_PLANS = "📦 <b>پلن‌های سرور مجازی</b>{filter}\n\n{lines}\n\nبرای ویرایش هر پلن روی آن بزنید:"
+ADMIN_PLANS_FILTER = " · {flag} {title}"
+ADMIN_PLANS_EMPTY = "📦 <b>پلن‌های سرور مجازی</b>{filter}\n\nهنوز پلنی ثبت نشده است."
+ADMIN_PLAN_LINE = "{state} <b>{title}</b> — {specs} — {price}{stock}"
+ADMIN_PLAN_STOCK = " · موجودی {stock}"
+ADMIN_PLAN_BUTTON = "{state} {title} · {flag}"
+ADMIN_PLAN = (
+    "📦 <b>پلن: {title}</b>\n\n"
+    "📍 لوکیشن: {location}\n"
+    "⚙️ پردازنده: {cpu} هسته\n"
+    "🧠 رم: {ram} گیگابایت\n"
+    "💾 دیسک: {disk} گیگابایت {disk_type}\n"
+    "📶 ترافیک: {bandwidth}\n"
+    "🚀 پورت شبکه: {port}\n"
+    "🏢 دیتاسنتر: {dc} ({dc_type})\n"
+    "🧩 مجازی‌سازی: {virt}\n"
+    "🌐 IPv4: {ipv4} · IPv6: {ipv6}\n"
+    "⏳ دوره: {days} روز ({period})\n"
+    "💰 قیمت: {price}\n"
+    "📦 موجودی: {stock}\n"
+    "🗺 توضیح لوکیشن: {note}\n"
+    "📝 توضیحات: {description}\n"
+    "🛒 فروش: {sold} سرور\n"
+    "📌 وضعیت: {state}\n\n"
+    "برای ویرایش، فیلد مورد نظر را انتخاب کنید:"
+)
+PLAN_NOT_FOUND = "❗️ این پلن پیدا نشد."
+PLAN_CREATED = "✅ پلن ساخته شد."
+PLAN_DUPLICATED = "✅ از پلن کپی گرفته شد (غیرفعال). پس از ویرایش، آن را فعال کنید."
+PLAN_COPY_SUFFIX = " (کپی)"
+PLAN_DELETE_CONFIRM = "🗑 <b>حذف پلن {title}</b>\n\n{warning}آیا از حذف این پلن مطمئن هستید؟"
+PLAN_DELETE_WARNING = "⚠️ {count} سرور با این پلن فروخته شده است؛ تمدید آن‌ها با قیمت ذخیره‌شده ادامه پیدا می‌کند.\n\n"
+PLAN_DELETED = "✅ پلن حذف شد."
+
+# pending orders
+ADMIN_PENDING = "📥 <b>سفارش‌های در انتظار تحویل</b> ({count})\n\n{lines}\n\nبرای تحویل، سفارش را انتخاب کنید:"
+ADMIN_PENDING_EMPTY = "📥 <b>سفارش‌های در انتظار تحویل</b>\n\n✨ همه‌ی سفارش‌ها تحویل داده شده‌اند."
+ADMIN_PENDING_LINE = "⏳ <b>#{id}</b> · {plan} · {flag} {location} · Ubuntu {os} · {date}"
+ADMIN_PENDING_BUTTON = "#{id} · {plan} · {flag}"
+
+# servers
+ADMIN_SERVERS = "🖥 <b>همه سرورها</b> ({count})\n\nبرای مدیریت هر سرور روی آن بزنید یا جستجو کنید:"
+ADMIN_SERVERS_EMPTY = "🖥 <b>همه سرورها</b>\n\nهنوز سروری فروخته نشده است."
+ADMIN_SERVER_BUTTON = "{icon} #{id} · {name} · {user_id}"
+ADMIN_SEARCH = (
+    "🔎 <b>جستجوی سرور</b>\n\n"
+    "یکی از موارد زیر را ارسال کنید:\n"
+    "• آی‌پی سرور (کامل یا بخشی از آن)\n"
+    "• شناسه‌ی عددی کاربر\n"
+    "• شماره‌ی سرور، مثل <code>#173</code>"
+)
+ADMIN_SEARCH_EMPTY = "❗️ سروری با «{query}» پیدا نشد. عبارت دیگری ارسال کنید:"
+ADMIN_SEARCH_RESULTS = "🔎 <b>نتایج جستجو برای «{query}»</b> ({count})\n\nسرور مورد نظر را انتخاب کنید:"
+ADMIN_SERVER = (
+    "🖥 <b>سرور #{id}</b> · {flag} {location}\n"
+    "👤 کاربر: {user} · <code>{user_id}</code>\n"
+    "📦 پلن: {plan}\n"
+    "⚙️ {specs}\n"
+    "🏢 دیتاسنتر: {dc}\n"
+    "📌 وضعیت: {status}\n"
+    "📅 ثبت سفارش: {created}\n"
+    "⏳ انقضا: {expires}\n"
+    "💰 مبلغ پرداختی: {price} · تمدید: {renew}\n"
+    f"{SEP}\n"
+    "🌐 آی‌پی: {ip} · 🔌 پورت: {port}\n"
+    "👤 یوزر: {username} · 🔑 پسورد: {password}\n"
+    "🐧 Ubuntu {os}\n"
+    "📝 یادداشت (نمایش به کاربر): {note}"
+    "{open}"
+)
+ADMIN_SERVER_OPEN = "\n🛠 درخواست باز: #{rid} · {action} · {status}"
+ADMIN_REMAINING = "{date} ({days} روز مانده)"
+SERVER_ADMIN_NOT_FOUND = "❗️ این سرور پیدا نشد."
+ALREADY_DELIVERED = "❗️ این سرور قبلاً تحویل داده شده است."
+ORDER_CANCELLED_ALERT = "❗️ این سفارش لغو شده است."
+NOT_DELIVERED_YET = "❗️ این سرور هنوز تحویل داده نشده است."
+DELIVERED_ADMIN = "✅ سرور #{id} تحویل شد و اطلاعات ورود برای کاربر ارسال گردید."
+STATUS_CHANGED = "✅ وضعیت سرور تغییر کرد."
+STATUS_SAME = "ℹ️ وضعیت سرور همین حالا هم همین است."
+STATUS_NEEDS_EXTEND = "❗️ تاریخ انقضای این سرور گذشته است؛ ابتدا با «تمدید دستی» آن را تمدید کنید."
+USER_STATUS_CHANGED = {
+    "active": "✅ <b>سرور #{id} فعال شد</b>\n\nسرور شما دوباره در دسترس است.",
+    "suspended": "⛔️ <b>سرور #{id} مسدود شد</b>\n\nبرای پیگیری با پشتیبانی در تماس باشید.",
+    "expired": "⌛️ <b>سرور #{id} منقضی شد</b>\n\nبرای ادامه‌ی استفاده، سرور را تمدید کنید.",
+}
+EXTENDED_USER = "🎁 <b>سرور #{id} به مدت {days} روز تمدید شد</b>\n\n📅 انقضای جدید: <b>{date}</b>"
+EXTENDED_ADMIN = "✅ سرور #{id} به مدت {days} روز تمدید شد. انقضای جدید: {date}"
+SERVER_DELETE_CONFIRM = (
+    "🗑 <b>حذف سرور #{id}</b>\n\n"
+    "سرور، اطلاعات ورود و تمام درخواست‌های آن برای همیشه حذف می‌شوند. آیا مطمئن هستید؟"
+)
+SERVER_DELETED = "✅ سرور #{id} حذف شد."
+REFUND_CONFIRM = (
+    "💸 <b>لغو سفارش #{id}</b>\n\n"
+    "سفارش لغو و مبلغ <b>{amount}</b> به کیف پول کاربر بازگردانده می‌شود"
+    " (موجودی پلن نیز یک واحد افزایش می‌یابد). آیا مطمئن هستید؟"
+)
+REFUND_DONE = "✅ سفارش #{id} لغو شد و {amount} به کیف پول کاربر بازگشت."
+REFUND_USER = (
+    "💸 <b>سفارش #{id} لغو شد</b>\n\n"
+    "متأسفانه امکان تحویل این سفارش وجود نداشت. مبلغ <b>{amount}</b> به کیف پول شما بازگردانده شد.\n"
+    "🧾 کد پیگیری: <code>{code}</code>"
+)
+REFUND_NOT_PENDING = "❗️ فقط سفارش‌های تحویل‌نشده قابل لغو هستند."
+
+# requests (admin)
+ADMIN_REQUESTS = (
+    "🛠 <b>درخواست‌های سرور مجازی</b>\n\n"
+    "⏳ در انتظار بررسی: <b>{pending}</b>\n"
+    "🔧 در حال انجام: <b>{in_progress}</b>\n"
+    "✅ انجام شده: <b>{done}</b>\n"
+    "❌ رد شده: <b>{rejected}</b>\n\n"
+    "فیلتر مورد نظر را انتخاب کنید:"
+)
+ADMIN_REQUESTS_LIST = "🛠 <b>درخواست‌ها · {filter}</b>\n\n{lines}"
+ADMIN_REQUESTS_LIST_EMPTY = "🛠 <b>درخواست‌ها · {filter}</b>\n\nدرخواستی در این بخش وجود ندارد."
+ADMIN_REQUESTS_SERVER = "🛠 <b>درخواست‌های سرور #{id}</b>\n\n{lines}"
+ADMIN_REQUESTS_SERVER_EMPTY = "🛠 <b>درخواست‌های سرور #{id}</b>\n\nدرخواستی ثبت نشده است."
+ADMIN_REQUEST_LINE = "{icon} <b>#{rid}</b> · {action} · سرور #{id} · {date}"
+ADMIN_REQUEST_BUTTON = "{icon} #{rid} · {action} · سرور #{id}"
+ADMIN_REQUEST = (
+    "🛠 <b>درخواست #{rid}</b>\n\n"
+    "📌 نوع: {icon} <b>{action}</b>\n"
+    "{os}"
+    "📍 وضعیت: {status}\n"
+    "📅 ثبت: {created}\n"
+    "{handled}"
+    f"{SEP}\n"
+    "🖥 سرور: #{id} · {flag} {location}\n"
+    "⚙️ {specs}\n"
+    "🌐 آی‌پی: {ip} · پورت {port} · Ubuntu {current_os}\n"
+    "📌 وضعیت سرور: {server_status}\n"
+    "👤 کاربر: {user} · <code>{user_id}</code>\n"
+    "{photo}"
+    "{details}"
+    "{notes}"
+)
+ADMIN_REQUEST_HANDLED = "👮 رسیدگی: <code>{admin}</code> · {date}\n"
+ADMIN_REQUEST_PHOTO = "📷 تصویر پیوست دارد.\n"
+ADMIN_REQUEST_NOTES = "\n💬 <b>پاسخ‌ها و یادداشت‌ها:</b>\n{notes}"
+REQUEST_STATE_CHANGED = "❗️ وضعیت این درخواست تغییر کرده است (احتمالاً ادمین دیگری رسیدگی کرده)."
+REQUEST_MARKED_PROGRESS = "✅ درخواست در حال انجام قرار گرفت و به کاربر اطلاع داده شد."
+REQUEST_MARKED_DONE = "✅ درخواست #{rid} انجام شد و به کاربر اطلاع داده شد."
+REQUEST_MARKED_REJECTED = "✅ درخواست #{rid} رد شد و به کاربر اطلاع داده شد."
+REQUEST_REPLIED = "✅ پاسخ برای کاربر ارسال شد."
+REQUEST_PHOTO_CAPTION = "📷 تصویر پیوست درخواست #{rid}"
+NOTE_ENTRY = "🕒 {date}\n{text}"
+NOTE_DONE = "✅ انجام شد: {text}"
+NOTE_REJECTED = "❌ دلیل رد: {text}"
+
+# =====================================================================================  admin forms
+FORM_STEP = "<i>مرحله {step} از {total}</i>\n\n"
+FORM_TITLES = {
+    "loc_add": "➕ <b>افزودن لوکیشن</b>",
+    "loc_edit": "✏️ <b>ویرایش لوکیشن</b>",
+    "plan_add": "➕ <b>افزودن پلن سرور مجازی</b>",
+    "plan_edit": "✏️ <b>ویرایش پلن</b>",
+    "deliver": "🖥 <b>تحویل سرور #{id}</b>",
+    "srv_edit": "✏️ <b>ویرایش سرور #{id}</b>",
+    "extend": "➕ <b>تمدید دستی سرور #{id}</b>",
+    "req_done": "✅ <b>انجام درخواست #{id}</b>",
+    "req_reject": "❌ <b>رد درخواست #{id}</b>",
+    "req_reply": "💬 <b>پاسخ به درخواست #{id}</b>",
+}
+FORM_SUMMARY = "{title}\n\n📋 <b>بررسی نهایی</b>\n\n{lines}\n\nدر صورت صحیح بودن اطلاعات، «ثبت نهایی» را بزنید."
+FORM_SUMMARY_LINE = "▫️ {label}: {value}"
+FORM_CURRENT = "\n\n<i>مقدار فعلی: {value}</i>"
+FORM_EXPIRED = "❗️ این فرم منقضی شده است؛ لطفاً دوباره شروع کنید."
+FORM_OPTIONAL_HINT = "\n<i>(اختیاری)</i>"
+
+# field labels (summary) and prompts
+F_LOC_TITLE = "نام لوکیشن"
+P_LOC_TITLE = "📍 نام لوکیشن را ارسال کنید:\n<i>مثال: آلمان - فرانکفورت</i>"
+F_LOC_ICON = "پرچم / ایموجی"
+P_LOC_ICON = "🏳️ ایموجی پرچم لوکیشن را ارسال کنید:\n<i>مثال: 🇩🇪</i>"
+F_LOC_DESC = "توضیحات"
+P_LOC_DESC = "📝 توضیحات کوتاه لوکیشن را ارسال کنید (به کاربران نمایش داده می‌شود):"
+
+F_PLAN_LOCATION = "لوکیشن"
+P_PLAN_LOCATION = "📍 لوکیشن پلن را انتخاب کنید:"
+F_PLAN_TITLE = "عنوان پلن"
+P_PLAN_TITLE = "✏️ عنوان پلن را ارسال کنید:\n<i>مثال: اقتصادی ۱</i>"
+F_PLAN_CPU = "پردازنده (هسته)"
+P_PLAN_CPU = "⚙️ تعداد هسته‌های پردازنده (vCPU) را ارسال کنید:\n<i>مثال: 2</i>"
+F_PLAN_RAM = "رم (گیگابایت)"
+P_PLAN_RAM = "🧠 مقدار رم را به گیگابایت ارسال کنید:\n<i>مثال: 4 یا 0.5</i>"
+F_PLAN_DISK = "دیسک (گیگابایت)"
+P_PLAN_DISK = "💾 حجم دیسک را به گیگابایت ارسال کنید:\n<i>مثال: 80</i>"
+F_PLAN_DISK_TYPE = "نوع دیسک"
+P_PLAN_DISK_TYPE = "💽 نوع دیسک را انتخاب کنید (یا تایپ کنید):"
+F_PLAN_BANDWIDTH = "ترافیک"
+P_PLAN_BANDWIDTH = "📶 ترافیک ماهانه را انتخاب یا ارسال کنید:\n<i>مثال: 2 TB</i>"
+F_PLAN_PORT = "پورت شبکه"
+P_PLAN_PORT = "🚀 سرعت پورت شبکه را انتخاب یا ارسال کنید:"
+F_PLAN_DC = "دیتاسنتر"
+P_PLAN_DC = "🏢 نام دیتاسنتر را ارسال کنید:\n<i>مثال: Hetzner یا OVH</i>"
+F_PLAN_DC_TYPE = "نوع دیتاسنتر"
+P_PLAN_DC_TYPE = "🏷 نوع دیتاسنتر را انتخاب کنید (یا تایپ کنید):"
+F_PLAN_VIRT = "مجازی‌سازی"
+P_PLAN_VIRT = "🧩 نوع مجازی‌سازی را انتخاب یا ارسال کنید:"
+F_PLAN_IPV4 = "تعداد IPv4"
+P_PLAN_IPV4 = "🌐 تعداد آی‌پی نسخه ۴ را ارسال کنید:"
+F_PLAN_IPV6 = "IPv6"
+P_PLAN_IPV6 = "🌍 آیا سرور IPv6 دارد؟"
+F_PLAN_DAYS = "مدت دوره (روز)"
+P_PLAN_DAYS = "⏳ مدت هر دوره را به روز ارسال کنید:"
+F_PLAN_PRICE = "قیمت (تومان)"
+P_PLAN_PRICE = "💰 قیمت هر دوره را به تومان ارسال کنید:\n<i>مثال: 1300000</i>"
+F_PLAN_STOCK = "موجودی"
+P_PLAN_STOCK = "📦 تعداد موجودی را ارسال کنید، یا برای موجودی نامحدود دکمه‌ی زیر را بزنید:"
+F_PLAN_DESC = "توضیحات"
+P_PLAN_DESC = "📝 توضیحات پلن را ارسال کنید (به کاربران نمایش داده می‌شود):"
+F_PLAN_NOTE = "توضیح لوکیشن"
+P_PLAN_NOTE = "🗺 یک توضیح کوتاه درباره‌ی لوکیشن/شبکه‌ی این پلن ارسال کنید:\n<i>مثال: مناسب برای کاربران ایران، پینگ پایین</i>"
+
+F_SRV_IP = "آی‌پی"
+P_SRV_IP = "🌐 آی‌پی سرور را ارسال کنید (IPv4 یا IPv6):"
+F_SRV_PORT = "پورت SSH"
+P_SRV_PORT = "🔌 پورت SSH را ارسال کنید:"
+F_SRV_USER = "یوزرنیم"
+P_SRV_USER = "👤 یوزرنیم ورود را ارسال کنید:"
+F_SRV_PASS = "پسورد"
+P_SRV_PASS = (
+    "🔑 پسورد سرور را ارسال کنید یا یک پسورد امن بسازید:\n"
+    "<i>🔒 پیام شما پس از دریافت، برای امنیت حذف می‌شود.</i>"
+)
+F_SRV_NOTE = "یادداشت"
+P_SRV_NOTE = "📝 یادداشتی برای کاربر بنویسید (روی صفحه‌ی سرور نمایش داده می‌شود):"
+F_SRV_OS = "سیستم‌عامل"
+P_SRV_OS = "🐧 نسخه‌ی Ubuntu نصب‌شده را انتخاب کنید:"
+F_EXTEND_DAYS = "تعداد روز"
+P_EXTEND_DAYS = "➕ چند روز به انقضای سرور اضافه شود؟"
+F_REQ_PASS = "پسورد جدید"
+P_REQ_PASS = (
+    "🔑 پسورد جدید سرور پس از ری‌بیلد را ارسال کنید یا یک پسورد امن بسازید:\n"
+    "<i>🔒 پیام شما پس از دریافت، برای امنیت حذف می‌شود.</i>"
+)
+F_REQ_NOTE = "توضیحات برای کاربر"
+P_REQ_NOTE = "💬 توضیحاتی برای کاربر بنویسید (اختیاری):"
+F_REQ_REASON = "دلیل رد"
+P_REQ_REASON = "📝 دلیل رد درخواست را بنویسید (برای کاربر ارسال می‌شود):"
+F_REQ_REPLY = "متن پاسخ"
+P_REQ_REPLY = "💬 پاسخ خود به کاربر را بنویسید:"
+
+# validation errors
+E_TEXT = "❗️ لطفاً پاسخ را به‌صورت متن ارسال کنید."
+E_LENGTH = "❗️ طول متن باید بین {min} تا {max} کاراکتر باشد."
+E_EMOJI = "❗️ لطفاً فقط یک ایموجی (مثل 🇩🇪) ارسال کنید."
+E_INT_RANGE = "❗️ لطفاً یک عدد صحیح بین {min} تا {max} ارسال کنید."
+E_NUMBER_RANGE = "❗️ لطفاً یک عدد بین {min} تا {max} ارسال کنید (اعشار مجاز است)."
+E_IP = "❗️ آی‌پی معتبر نیست. یک آدرس IPv4 (مثل 178.83.226.52) یا IPv6 ارسال کنید."
+E_USERNAME = "❗️ یوزرنیم معتبر نیست؛ فقط حروف کوچک انگلیسی، عدد، - و _ (حداکثر ۳۲ کاراکتر)."
+E_PASSWORD = "❗️ پسورد باید {min} تا {max} کاراکتر و بدون فاصله باشد."
+E_YES_NO = "❗️ لطفاً یکی از دکمه‌های «بله» یا «خیر» را انتخاب کنید."
+E_CHOICE = "❗️ لطفاً یکی از گزینه‌ها را انتخاب کنید."

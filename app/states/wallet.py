@@ -1,0 +1,51 @@
+"""FSM states of the wallet feature (user top-up) and its admin forms (payments, discounts, referral)."""
+
+from __future__ import annotations
+
+from aiogram.fsm.state import State, StatesGroup
+
+
+class TopupStates(StatesGroup):
+    amount = State()  # data: method
+    receipt = State()  # data: invoice_id
+
+
+class CardForm(StatesGroup):
+    number = State()
+    luhn = State()  # data: number (failed the Luhn check, waiting for "I'm sure")
+    holder = State()
+    bank = State()
+    confirm = State()
+    edit_holder = State()  # data: card_id
+
+
+class PaymentSettingsForm(StatesGroup):
+    limit_min = State()
+    limit_max = State()  # data: min
+    limit_confirm = State()  # data: min, max
+    preset = State()
+    ttl = State()
+    merchant = State()
+    api_key = State()
+    usd_rate = State()
+    coin = State()
+
+
+class InvoiceAdminForm(StatesGroup):
+    search = State()
+    reject_reason = State()  # data: invoice_id, src, chat_id, message_id
+
+
+class DiscountForm(StatesGroup):
+    code = State()
+    type = State()
+    value = State()
+    max_uses = State()
+    per_user = State()
+    kind = State()
+    days = State()
+    confirm = State()
+
+
+class ReferralForm(StatesGroup):
+    percent = State()
