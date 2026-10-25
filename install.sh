@@ -799,7 +799,11 @@ install_cli() {
   ok "Installed $BIN_DIR/vipbot"
 }
 
-compose() { docker compose --project-directory "$INSTALL_DIR" -f "$INSTALL_DIR/docker-compose.yml" "$@"; }
+compose() {
+  local files=(-f "$INSTALL_DIR/docker-compose.yml")
+  [[ -f $INSTALL_DIR/docker-compose.override.yml ]] && files+=(-f "$INSTALL_DIR/docker-compose.override.yml")
+  docker compose --project-directory "$INSTALL_DIR" "${files[@]}" "$@"
+}
 
 show_failure_logs() {
   warn "Last log lines of the migrations and the bot:"
