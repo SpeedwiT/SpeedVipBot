@@ -376,7 +376,9 @@ class Cli:
         self.env_file = project / ".env"
 
     def run(self, *args: str, input: str = "", env: dict[str, str] | None = None, script: Path = VIPBOT):
-        full_env = base_env(self.base, self.stubs, self.state, VIPBOT_DIR=str(self.project), **(env or {}))
+        # Never touch the real /usr/local/bin/vipbot from tests (update re-links the CLI).
+        env = {"VIPBOT_BIN_DIR": str(self.base / "bin-default"), **(env or {})}
+        full_env = base_env(self.base, self.stubs, self.state, VIPBOT_DIR=str(self.project), **env)
         return subprocess.run(
             ["bash", str(script), *args],
             input=input,

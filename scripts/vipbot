@@ -191,7 +191,12 @@ BACKUP_DIR="$DIR/backups"
 BIN_DIR=${VIPBOT_BIN_DIR:-/usr/local/bin}
 KEEP_DIR=${VIPBOT_BACKUP_KEEP_DIR:-/root/speedvipbot-backups}
 
-compose() { docker compose --project-directory "$DIR" -f "$DIR/docker-compose.yml" "$@"; }
+# docker-compose.override.yml (local customizations) is honoured like a plain `docker compose` would.
+compose() {
+  local files=(-f "$DIR/docker-compose.yml")
+  [[ -f $DIR/docker-compose.override.yml ]] && files+=(-f "$DIR/docker-compose.override.yml")
+  docker compose --project-directory "$DIR" "${files[@]}" "$@"
+}
 g() { git -c safe.directory="$DIR" -C "$DIR" "$@"; }
 
 bot_version() {
