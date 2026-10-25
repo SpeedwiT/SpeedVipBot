@@ -1,0 +1,2022 @@
+#!/usr/bin/env bash
+# vipbot - SpeedVipBot server control panel.
+#
+# Interactive, numeric, hierarchical menu for the Docker deployment of SpeedVipBot: status,
+# backup & restore (the app's own backup format, shared with the bot's admin panel), a complete and
+# safe update, live logs, settings (.env) and uninstall. Without arguments the menu opens; for
+# automation use a subcommand (see `vipbot help`).
+#
+# Environment:
+#   VIPBOT_DIR              project directory (default: the checkout this script lives in,
+#                           otherwise /opt/SpeedVipBot)
+#   NO_COLOR                set to disable colors
+#   VIPBOT_BIN_DIR          directory of the `vipbot` symlink (default /usr/local/bin)
+#   VIPBOT_BACKUP_KEEP_DIR  where Uninstall moves kept backups (default /root/speedvipbot-backups)
+#   VIPBOT_WAIT_TIMEOUT     seconds to wait for the containers after an update (default 120)
+# Test-only:
+#   VIPBOT_ALLOW_NONROOT=1  skip the root check
+#   VIPBOT_ZONEINFO_DIR     time zone database used to validate TIMEZONE
+#   VIPBOT_WAIT_INTERVAL    seconds between container checks (default 3)
+
+if [ -z "${BASH_VERSINFO:-}" ] || [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
+  echo "vipbot needs bash 4 or newer." >&2
+  exit 1
+fi
+
+set -Eeuo pipefail
+export LC_ALL=C
+# Files checked out by `git pull` must stay readable for the container user (uid 1000).
+umask 022
+
+readonly EXIT_EOF=3    # stdin closed inside an action: leave the CLI quietly
+readonly EXIT_QUIT=4   # leave the CLI after an action (uninstall)
+readonly EXIT_REEXEC=5 # restart the CLI from its (updated) script
+readonly DEFAULT_TG_API="https://api.telegram.org"
+readonly TOKEN_RE='^[0-9]{5,}:[A-Za-z0-9_-]{30,}$'
+readonly IMAGE_NAME="speedvipbot:latest"
+readonly SERVICES="postgres redis migrate bot worker"
+readonly CONTAINER_BACKUP_DIR="/app/backups"
+readonly APP_UID=1000
+readonly -a BACKUP_TOOL=(python -m app.tools.backup)
+
+INTERACTIVE=0
+ASSUME_YES=0
+CHOICE=""
+LAST_BACKUP=""
+LAST_BACKUP_NAME=""
+IMPORTED=""
+BACKUPS=()
+HTTP_CODE=""
+HTTP_BODY=""
+TG_USERNAME=""
+TG_ERROR=""
+
+# ----------------------------------------------------------------------------- output
+
+if [[ -t 1 && -z ${NO_COLOR:-} && ${TERM:-dumb} != dumb ]]; then
+  C_RESET=$'\e[0m' C_BOLD=$'\e[1m' C_RED=$'\e[31m' C_GREEN=$'\e[32m'
+  C_YELLOW=$'\e[33m' C_CYAN=$'\e[36m'
+else
+  C_RESET="" C_BOLD="" C_RED="" C_GREEN="" C_YELLOW="" C_CYAN=""
+fi
+
+info() { printf '%s\n' "$*"; }
+ok() { printf '%s[OK]%s %s\n' "$C_GREEN" "$C_RESET" "$*"; }
+warn() { printf '%s[!]%s %s\n' "$C_YELLOW" "$C_RESET" "$*" >&2; }
+err() { printf '%s[ERROR]%s %s\n' "$C_RED" "$C_RESET" "$*" >&2; }
+die() {
+  err "$*"
+  exit 1
+}
+section() { printf '\n%s== %s ==%s\n' "$C_BOLD$C_CYAN" "$1" "$C_RESET"; }
+kv() { printf '  %-13s %s\n' "$1:" "$2"; }
+indent() { sed 's/^/  /'; }
+
+on_error() {
+  err "Unexpected error (exit code $1) at line $2: $3"
+}
+trap 'on_error $? $LINENO "$BASH_COMMAND"' ERR
+
+# ----------------------------------------------------------------------------- input
+
+# read_line VAR PROMPT - read one line from stdin. On end of input, leave quietly.
+read_line() {
+  local __line
+  printf '%s' "$2"
+  if ! IFS= read -r __line; then
+    printf '\n'
+    if ((BASH_SUBSHELL > 0)); then
+      exit "$EXIT_EOF"
+    fi
+    exit 0
+  fi
+  __line=${__line%$'\r'}
+  # Echo piped input so that logs of non-interactive runs stay readable.
+  if [[ ! -t 0 ]]; then
+    printf '%s\n' "$__line"
+  fi
+  printf -v "$1" '%s' "$__line"
+}
+
+# trim_var VAR - remove leading/trailing whitespace from the variable in place.
+trim_var() {
+  local __v=${!1}
+  __v=${__v#"${__v%%[![:space:]]*}"}
+  __v=${__v%"${__v##*[![:space:]]}"}
+  printf -v "$1" '%s' "$__v"
+}
+
+# menu TITLE ITEM... - print a numbered menu and read the choice into CHOICE.
+menu() {
+  local title=$1 item
+  shift
+  printf '\n%s%s%s\n' "$C_BOLD" "$title" "$C_RESET"
+  for item in "$@"; do
+    printf ' %s\n' "$item"
+  done
+  read_line CHOICE "Select an option: "
+  CHOICE=${CHOICE//[[:space:]]/}
+}
+
+# confirm QUESTION [YES_LABEL] [NO_LABEL] - numeric yes/no question (1 = yes, 0 = no).
+confirm() {
+  local question=$1 yes=${2:-Yes} no=${3:-No} answer
+  if [[ $ASSUME_YES == 1 ]]; then
+    return 0
+  fi
+  while true; do
+    printf '%s\n' "$question"
+    printf ' 1) %s\n 0) %s\n' "$yes" "$no"
+    read_line answer "Select an option: "
+    case ${answer//[[:space:]]/} in
+      1) return 0 ;;
+      0) return 1 ;;
+      *) warn "Invalid option" ;;
+    esac
+  done
+}
+
+# read_number VAR PROMPT MIN MAX - read an integer in [MIN, MAX]; fails on empty/invalid input.
+read_number() {
+  local __var=$1 __n
+  read_line __n "$2"
+  __n=${__n//[[:space:]]/}
+  if [[ -z $__n ]]; then
+    info "Cancelled. Nothing was changed."
+    return 1
+  fi
+  if [[ ! $__n =~ ^[0-9]{1,6}$ ]] || ((10#$__n < $3 || 10#$__n > $4)); then
+    warn "Invalid number: enter a value from $3 to $4."
+    return 1
+  fi
+  printf -v "$__var" '%s' "$((10#$__n))"
+}
+
+pause() {
+  # shellcheck disable=SC2034  # the answer is not needed
+  local dummy
+  if [[ $INTERACTIVE == 1 ]]; then
+    read_line dummy "Press Enter to continue..."
+  fi
+}
+
+# ----------------------------------------------------------------------------- project
+
+resolve_project_dir() {
+  local self dir candidate
+  if [[ -n ${VIPBOT_DIR:-} ]]; then
+    if [[ -d $VIPBOT_DIR ]]; then
+      (cd -- "$VIPBOT_DIR" && pwd -P)
+    else
+      printf '%s\n' "${VIPBOT_DIR%/}"
+    fi
+    return 0
+  fi
+  self=$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null) || self=""
+  if [[ -n $self ]]; then
+    dir=$(dirname -- "$self")
+    for candidate in "$dir" "$(dirname -- "$dir")"; do
+      if [[ -f $candidate/docker-compose.yml ]]; then
+        printf '%s\n' "$candidate"
+        return 0
+      fi
+    done
+  fi
+  printf '%s\n' /opt/SpeedVipBot
+}
+
+DIR=$(resolve_project_dir)
+ENV_FILE="$DIR/.env"
+BACKUP_DIR="$DIR/backups"
+BIN_DIR=${VIPBOT_BIN_DIR:-/usr/local/bin}
+KEEP_DIR=${VIPBOT_BACKUP_KEEP_DIR:-/root/speedvipbot-backups}
+
+compose() { docker compose --project-directory "$DIR" -f "$DIR/docker-compose.yml" "$@"; }
+g() { git -c safe.directory="$DIR" -C "$DIR" "$@"; }
+
+bot_version() {
+  local line version="" re="^__version__[[:space:]]*=[[:space:]]*[\"']([^\"']+)[\"']"
+  if [[ -r $DIR/app/__init__.py ]]; then
+    while IFS= read -r line || [[ -n $line ]]; do
+      if [[ $line =~ $re ]]; then
+        version=${BASH_REMATCH[1]}
+        break
+      fi
+    done <"$DIR/app/__init__.py"
+  fi
+  printf '%s\n' "${version:-unknown}"
+}
+
+git_commit() {
+  local commit
+  commit=$(g rev-parse --short HEAD 2>/dev/null) || commit=""
+  printf '%s\n' "${commit:-unknown}"
+}
+
+preflight() {
+  if [[ $EUID -ne 0 && ${VIPBOT_ALLOW_NONROOT:-0} != 1 ]]; then
+    die "Please run vipbot as root, for example: sudo vipbot"
+  fi
+  if [[ ! -f $DIR/docker-compose.yml ]]; then
+    die "SpeedVipBot was not found in $DIR. Set VIPBOT_DIR to the installation directory or install it with install.sh."
+  fi
+}
+
+require_docker() {
+  if ! command -v docker >/dev/null 2>&1; then
+    die "Docker is not installed. Run the SpeedVipBot installer (install.sh) first."
+  fi
+}
+
+require_env_file() {
+  if [[ ! -f $ENV_FILE ]]; then
+    die "$ENV_FILE does not exist. Run the SpeedVipBot installer (install.sh) first."
+  fi
+}
+
+show_containers() {
+  local out
+  if out=$(compose ps -a --format 'table {{.Service}}\t{{.State}}\t{{.Status}}' 2>&1); then
+    if [[ -n $out ]]; then
+      printf '%s\n' "$out" | indent
+    else
+      info "  No containers. Start them with: vipbot restart"
+    fi
+  else
+    warn "Could not list the containers: ${out%%$'\n'*}"
+  fi
+}
+
+show_failure_logs() {
+  warn "Last log lines of the migrations, the bot and the worker:"
+  compose logs --no-color --tail=40 migrate bot worker 2>&1 | indent || true
+}
+
+install_cli_link() {
+  chmod +x -- "$DIR/scripts/vipbot" 2>/dev/null || true
+  if [[ -f $DIR/scripts/vipbot ]] && mkdir -p -- "$BIN_DIR" 2>/dev/null; then
+    ln -sfn -- "$DIR/scripts/vipbot" "$BIN_DIR/vipbot" 2>/dev/null || warn "Could not update $BIN_DIR/vipbot."
+  fi
+}
+
+# ----------------------------------------------------------------------------- .env
+
+# env_unquote RAW - value as Docker Compose reads it (quotes removed, inline comment dropped).
+env_unquote() {
+  local v=$1
+  v=${v#"${v%%[![:space:]]*}"}
+  case $v in
+    \"*)
+      v=${v:1}
+      v=${v%\"*}
+      v=${v//\\\"/\"}
+      v=${v//\\\\/\\}
+      ;;
+    \'*)
+      v=${v:1}
+      v=${v%%\'*}
+      ;;
+    *)
+      v=${v%%[[:space:]]#*}
+      v=${v%"${v##*[![:space:]]}"}
+      ;;
+  esac
+  printf '%s' "$v"
+}
+
+# env_get KEY [DEFAULT] - value of the last KEY=... line of .env.
+env_get() {
+  local key=$1 default=${2:-} line raw="" found=0
+  local re="^[[:space:]]*(export[[:space:]]+)?${key}[[:space:]]*=(.*)$"
+  if [[ -r $ENV_FILE ]]; then
+    while IFS= read -r line || [[ -n $line ]]; do
+      line=${line%$'\r'}
+      if [[ $line =~ $re ]]; then
+        raw=${BASH_REMATCH[2]}
+        found=1
+      fi
+    done <"$ENV_FILE"
+  fi
+  if [[ $found == 1 ]]; then
+    raw=$(env_unquote "$raw")
+  fi
+  printf '%s\n' "${raw:-$default}"
+}
+
+# env_quote VALUE - a .env-safe representation (plain, or single-quoted so that Compose does
+# not interpolate `$`). Values with newlines or single quotes are refused.
+env_quote() {
+  local v=$1
+  if [[ $v == *$'\n'* || $v == *$'\r'* ]]; then
+    return 1
+  fi
+  if [[ -z $v || $v =~ ^[A-Za-z0-9_./:@,+=-]+$ ]]; then
+    printf '%s' "$v"
+  elif [[ $v != *"'"* ]]; then
+    printf "'%s'" "$v"
+  else
+    return 1
+  fi
+}
+
+# env_set KEY VALUE - replace the KEY line in .env (other lines and comments are kept; the key is
+# appended when missing). The file is rewritten atomically with mode 600.
+env_set() {
+  local key=$1 quoted tmp
+  quoted=$(env_quote "$2") || return 1
+  tmp=$(mktemp "$DIR/.env.tmp.XXXXXX") || return 1
+  chmod 600 -- "$tmp"
+  if [[ -f $ENV_FILE ]]; then
+    if ! VB_KEY=$key VB_LINE="$key=$quoted" awk '
+      BEGIN { key = ENVIRON["VB_KEY"]; line = ENVIRON["VB_LINE"]; done = 0 }
+      {
+        raw = $0
+        sub(/\r$/, "", raw)
+        if (raw ~ ("^[ \t]*(export[ \t]+)?" key "[ \t]*=")) {
+          if (!done) { print line; done = 1 }
+          next
+        }
+        print
+      }
+      END { if (!done) print line }
+    ' "$ENV_FILE" >"$tmp"; then
+      rm -f -- "$tmp"
+      return 1
+    fi
+  else
+    printf '%s=%s\n' "$key" "$quoted" >"$tmp"
+  fi
+  mv -f -- "$tmp" "$ENV_FILE"
+  chmod 600 -- "$ENV_FILE"
+}
+
+backup_env() {
+  if [[ -f $ENV_FILE ]]; then
+    cp -p -- "$ENV_FILE" "$ENV_FILE.bak"
+    chmod 600 -- "$ENV_FILE.bak"
+  fi
+}
+
+save_setting() {
+  backup_env
+  if ! env_set "$1" "$2"; then
+    die "Could not write $1 to $ENV_FILE."
+  fi
+  ok "$1 saved in $ENV_FILE (previous file: $ENV_FILE.bak)"
+}
+
+mask_secret() {
+  local s=$1
+  if [[ -z $s ]]; then
+    printf '(empty)\n'
+  elif ((${#s} <= 10)); then
+    printf '********\n'
+  else
+    printf '%s********%s\n' "${s:0:4}" "${s: -4}"
+  fi
+}
+
+mask_token() {
+  local t=$1
+  if [[ -z $t ]]; then
+    printf '(not set)\n'
+  elif [[ $t == *:* && ${#t} -gt 12 ]]; then
+    printf '%s:********%s\n' "${t%%:*}" "${t: -4}"
+  else
+    mask_secret "$t"
+  fi
+}
+
+pg_user() { env_get POSTGRES_USER vipbot; }
+pg_db() { env_get POSTGRES_DB vipbot; }
+
+# ----------------------------------------------------------------------------- HTTP / Telegram
+
+# http_request URL CONFIG_EXTRA [curl args...] - sets HTTP_CODE (000 = unreachable) and HTTP_BODY.
+# The URL (and optional headers) go through curl's config on stdin, so secrets such as the bot
+# token never appear in the process list.
+http_request() {
+  local url=$1 extra=$2 out
+  shift 2
+  out=$({
+    printf 'url = "%s"\n' "$url"
+    if [[ -n $extra ]]; then
+      printf '%s\n' "$extra"
+    fi
+  } | curl -sS --connect-timeout 10 -K - -w '\n%{http_code}' "$@" 2>&1) || true
+  HTTP_CODE=${out##*$'\n'}
+  HTTP_BODY=${out%$'\n'*}
+  if [[ ! $HTTP_CODE =~ ^[0-9]{3}$ ]]; then
+    HTTP_CODE=000
+  fi
+}
+
+json_string() { # json_string FIELD TEXT
+  local re="\"$1\"[[:space:]]*:[[:space:]]*\"([^\"]*)\""
+  if [[ $2 =~ $re ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+  fi
+}
+
+tg_api_base() {
+  local base
+  base=$(env_get TELEGRAM_API_URL)
+  base=${base%/}
+  printf '%s\n' "${base:-$DEFAULT_TG_API}"
+}
+
+# tg_call TOKEN METHOD [curl args...] - call the Bot API (TELEGRAM_API_URL is honored; when that
+# custom server is not reachable from the host, api.telegram.org is used).
+tg_call() {
+  local token=$1 method=$2 base
+  shift 2
+  base=$(tg_api_base)
+  http_request "$base/bot$token/$method" "" "$@"
+  if [[ $HTTP_CODE == 000 && $base != "$DEFAULT_TG_API" ]]; then
+    http_request "$DEFAULT_TG_API/bot$token/$method" "" "$@"
+  fi
+}
+
+# tg_get_me TOKEN - 0: valid (TG_USERNAME set), 1: rejected by Telegram, 2: not reachable.
+tg_get_me() {
+  TG_USERNAME=""
+  TG_ERROR=""
+  tg_call "$1" getMe --max-time 20
+  if [[ $HTTP_CODE == 200 && $HTTP_BODY =~ \"ok\"[[:space:]]*:[[:space:]]*true ]]; then
+    TG_USERNAME=$(json_string username "$HTTP_BODY")
+    return 0
+  fi
+  TG_ERROR=$(json_string description "$HTTP_BODY")
+  if [[ -z $TG_ERROR ]]; then
+    if [[ $HTTP_CODE == 000 ]]; then
+      TG_ERROR="the Telegram API is not reachable"
+    else
+      TG_ERROR="HTTP $HTTP_CODE"
+    fi
+  fi
+  if [[ $HTTP_CODE == 401 || $HTTP_CODE == 404 ]]; then
+    return 1
+  fi
+  return 2
+}
+
+# ----------------------------------------------------------------------------- helpers
+
+human_bytes() {
+  awk -v b="${1:-0}" 'BEGIN {
+    split("B KB MB GB TB", u, " "); i = 1
+    while (b >= 1024 && i < 5) { b /= 1024; i++ }
+    if (i == 1) printf "%d %s\n", b, u[i]; else printf "%.1f %s\n", b, u[i]
+  }'
+}
+
+file_size() {
+  local size
+  size=$(stat -c %s -- "$1" 2>/dev/null) || size=$(wc -c <"$1" 2>/dev/null) || size=0
+  printf '%s\n' "${size//[[:space:]]/}"
+}
+
+valid_token() { [[ $1 =~ $TOKEN_RE ]]; }
+
+# normalize_ids RAW - "1, 2,2" -> "1,2"; fails on anything that is not a positive numeric ID.
+normalize_ids() {
+  local raw=${1//[[:space:]]/} part out="" seen=","
+  local -a parts=()
+  raw=${raw//،/,}
+  IFS=',' read -r -a parts <<<"$raw"
+  for part in "${parts[@]}"; do
+    if [[ -z $part ]]; then
+      continue
+    fi
+    if [[ ! $part =~ ^[0-9]{1,15}$ ]] || ((10#$part == 0)); then
+      return 1
+    fi
+    part=$((10#$part))
+    if [[ $seen != *",$part,"* ]]; then
+      seen+="$part,"
+      out+="${out:+,}$part"
+    fi
+  done
+  if [[ -z $out ]]; then
+    return 1
+  fi
+  printf '%s\n' "$out"
+}
+
+valid_timezone() {
+  local tz=$1 zdir=${VIPBOT_ZONEINFO_DIR:-/usr/share/zoneinfo} magic
+  if [[ ! $tz =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+){0,2}$ ]]; then
+    return 1
+  fi
+  case $tz in
+    posix/* | right/* | localtime | posixrules | Factory) return 1 ;;
+  esac
+  if [[ -d $zdir ]]; then
+    if [[ ! -f $zdir/$tz ]]; then
+      return 1
+    fi
+    magic=$(head -c 4 -- "$zdir/$tz" 2>/dev/null) || magic=""
+    [[ $magic == TZif ]]
+  fi
+}
+
+# ----------------------------------------------------------------------------- 1) status
+
+os_name() {
+  local name=""
+  if [[ -r /etc/os-release ]]; then
+    # shellcheck disable=SC1091
+    name=$(. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-${NAME:-}}") || name=""
+  fi
+  printf '%s\n' "${name:-$(uname -s 2>/dev/null || echo unknown)}"
+}
+
+host_uptime() {
+  local seconds _rest d h m
+  if [[ -r /proc/uptime ]] && read -r seconds _rest </proc/uptime; then
+    seconds=${seconds%%.*}
+    d=$((seconds / 86400)) h=$((seconds % 86400 / 3600)) m=$((seconds % 3600 / 60))
+    if ((d > 0)); then
+      printf '%dd %dh %dm\n' "$d" "$h" "$m"
+    else
+      printf '%dh %dm\n' "$h" "$m"
+    fi
+  else
+    printf 'n/a\n'
+  fi
+}
+
+cpu_sample() { # prints "total idle" from the first line of /proc/stat
+  local _cpu user nice system idle iowait irq softirq steal _rest
+  read -r _cpu user nice system idle iowait irq softirq steal _rest </proc/stat || return 1
+  printf '%s %s\n' "$((user + nice + system + idle + iowait + irq + softirq + steal))" "$((idle + iowait))"
+}
+
+cpu_summary() {
+  local cores load="n/a" usage="n/a" s1 s2 t1 i1 t2 i2 l1 l2 l3 _rest
+  cores=$(nproc 2>/dev/null) || cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null) || cores="?"
+  if [[ -r /proc/loadavg ]] && read -r l1 l2 l3 _rest </proc/loadavg; then
+    load="$l1 $l2 $l3"
+  fi
+  if [[ -r /proc/stat ]]; then
+    if s1=$(cpu_sample) && sleep 0.5 && s2=$(cpu_sample); then
+      read -r t1 i1 <<<"$s1"
+      read -r t2 i2 <<<"$s2"
+      if ((t2 > t1)); then
+        usage="$((100 * ((t2 - t1) - (i2 - i1)) / (t2 - t1)))%"
+      fi
+    fi
+  fi
+  printf '%s cores | load average %s | usage %s\n' "$cores" "$load" "$usage"
+}
+
+mem_summary() {
+  local key value _unit total=0 avail=0 used
+  if [[ ! -r /proc/meminfo ]]; then
+    printf 'n/a\n'
+    return 0
+  fi
+  while read -r key value _unit; do
+    case $key in
+      MemTotal:) total=$value ;;
+      MemAvailable:) avail=$value ;;
+    esac
+  done </proc/meminfo
+  if ((total <= 0)); then
+    printf 'n/a\n'
+    return 0
+  fi
+  used=$((total - avail))
+  printf '%s used / %s total (%d%%)\n' "$(human_bytes $((used * 1024)))" "$(human_bytes $((total * 1024)))" \
+    "$((100 * used / total))"
+}
+
+disk_summary() {
+  local line target=$DIR total used pct mount
+  if [[ ! -d $target ]]; then
+    target=/
+  fi
+  line=$(df -Pk -- "$target" 2>/dev/null | awk 'NR == 2 { print $2, $3, $5, $6 }') || line=""
+  if [[ -z $line ]]; then
+    printf 'n/a\n'
+    return 0
+  fi
+  read -r total used pct mount <<<"$line"
+  printf '%s used / %s total (%s) on %s\n' "$(human_bytes $((used * 1024)))" "$(human_bytes $((total * 1024)))" \
+    "$pct" "$mount"
+}
+
+worker_heartbeat() {
+  local password out now age
+  local -a cli=(redis-cli --no-auth-warning)
+  password=$(env_get REDIS_PASSWORD)
+  if [[ -n $password ]]; then
+    cli+=(-a "$password")
+  fi
+  cli+=(-n 1 GET vipbot:worker:heartbeat)
+  if ! out=$(compose exec -T redis "${cli[@]}" 2>/dev/null); then
+    printf 'unknown (Redis is not reachable)\n'
+    return 0
+  fi
+  out=${out//[[:space:]]/}
+  if [[ $out =~ ^[0-9]+$ ]]; then
+    now=$(date +%s)
+    age=$((now - out))
+    if ((age < 0)); then
+      age=0
+    fi
+    if ((age <= 180)); then
+      printf '%salive%s (last heartbeat %ss ago)\n' "$C_GREEN" "$C_RESET" "$age"
+    else
+      printf '%sstale%s (last heartbeat %ss ago)\n' "$C_YELLOW" "$C_RESET" "$age"
+    fi
+  else
+    printf '%sDOWN%s (no heartbeat in the last 3 minutes)\n' "$C_RED" "$C_RESET"
+  fi
+}
+
+database_size() {
+  local out
+  if ! out=$(compose exec -T postgres psql -U "$(pg_user)" -d "$(pg_db)" -Atc \
+    "select pg_size_pretty(pg_database_size(current_database()))" 2>/dev/null); then
+    printf 'unknown (PostgreSQL is not reachable)\n'
+    return 0
+  fi
+  out=${out%%$'\n'*}
+  printf '%s\n' "${out:-unknown}"
+}
+
+action_status() {
+  local out dv cv branch ids
+  local -a id_list=()
+
+  printf '\n%sSpeedVipBot status%s  (%s)\n' "$C_BOLD" "$C_RESET" "$(date '+%Y-%m-%d %H:%M:%S %Z')"
+
+  section "Host"
+  kv "OS" "$(os_name)"
+  kv "Kernel" "$(uname -r 2>/dev/null || echo unknown)"
+  kv "Uptime" "$(host_uptime)"
+  kv "CPU" "$(cpu_summary)"
+  kv "Memory" "$(mem_summary)"
+  kv "Disk" "$(disk_summary)"
+
+  section "Docker"
+  if ! command -v docker >/dev/null 2>&1; then
+    kv "Docker" "not installed"
+  else
+    dv=$(docker version --format '{{.Server.Version}}' 2>/dev/null) || dv=""
+    cv=$(docker compose version --short 2>/dev/null) || cv=""
+    kv "Engine" "${dv:-not reachable (is the docker service running?)}"
+    kv "Compose" "${cv:-not available}"
+  fi
+
+  section "Containers"
+  show_containers
+
+  section "Resource usage"
+  ids=$(compose ps -q 2>/dev/null) || ids=""
+  if [[ -n $ids ]]; then
+    mapfile -t id_list <<<"$ids"
+    if out=$(docker stats --no-stream \
+      --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.NetIO}}\t{{.PIDs}}' \
+      "${id_list[@]}" 2>&1); then
+      printf '%s\n' "$out" | indent
+    else
+      warn "Could not read container statistics: ${out%%$'\n'*}"
+    fi
+  else
+    info "  No running containers."
+  fi
+
+  section "Bot"
+  branch=$(g rev-parse --abbrev-ref HEAD 2>/dev/null) || branch=""
+  kv "Version" "v$(bot_version) (commit $(git_commit)${branch:+, branch $branch})"
+  kv "Worker" "$(worker_heartbeat)"
+  kv "Database" "$(database_size)"
+  load_backups
+  if ((${#BACKUPS[@]} > 0)); then
+    kv "Backups" "${#BACKUPS[@]} (latest: $(basename -- "${BACKUPS[0]}"))"
+  else
+    kv "Backups" "none yet (vipbot -> Backup & Restore)"
+  fi
+  kv "Directory" "$DIR"
+  pause
+}
+
+# ----------------------------------------------------------------------------- 2) backup & restore
+#
+# Backups use the app's own tool (`python -m app.tools.backup`, files speedvipbot-backup-*.tar.gz in
+# $DIR/backups = /app/backups in the containers), so CLI backups and backups made in the bot are
+# interchangeable. Old plain pg_dump files (*.sql.gz / *.sql) can still be restored.
+
+bot_running() {
+  local id
+  id=$(compose ps -q --status running bot 2>/dev/null) || id=""
+  [[ -n $id ]]
+}
+
+# backup_tool ARGS... - run the app's backup tool in the bot container (`exec` when the bot runs;
+# otherwise a one-off `run` after starting PostgreSQL and Redis).
+backup_tool() {
+  local out
+  require_docker
+  if bot_running; then
+    # `exec` bypasses the image entrypoint (which drops to the app user), so pick the user here:
+    # files written to the backups directory stay owned by the app user like the bot's own.
+    compose exec -T -u vipbot bot "${BACKUP_TOOL[@]}" "$@"
+  else
+    if ! out=$(compose up -d --wait postgres redis 2>&1); then
+      err "Could not start PostgreSQL and Redis:"
+      printf '%s\n' "$out" | indent >&2
+      return 1
+    fi
+    compose run --rm --no-deps -T bot "${BACKUP_TOOL[@]}" "$@"
+  fi
+}
+
+ensure_backup_dir() {
+  mkdir -p -- "$BACKUP_DIR"
+  chmod 750 -- "$BACKUP_DIR" 2>/dev/null || true
+  if [[ $EUID -eq 0 ]]; then
+    chown "$APP_UID:$APP_UID" -- "$BACKUP_DIR" 2>/dev/null || true
+  fi
+}
+
+# tool_create [--send] - create a backup; sets LAST_BACKUP (host path) and LAST_BACKUP_NAME.
+tool_create() {
+  local out line size
+  LAST_BACKUP=""
+  LAST_BACKUP_NAME=""
+  ensure_backup_dir
+  out=$(mktemp)
+  info "Creating a backup (this can take a while for a big database) ..."
+  if ! backup_tool create --source cli "$@" | tee "$out" | sed '/^OK /d'; then
+    rm -f -- "$out"
+    err "Creating the backup failed. Check that the bot is installed correctly (vipbot -> System Status)."
+    return 1
+  fi
+  line=$(grep -E '^OK ' "$out" | tail -n 1) || line=""
+  rm -f -- "$out"
+  if [[ ! $line =~ ^OK[[:space:]]+(.+)[[:space:]]+([0-9]+)[[:space:]]*$ ]]; then
+    err "The backup tool did not report the new file."
+    return 1
+  fi
+  size=${BASH_REMATCH[2]}
+  LAST_BACKUP_NAME=$(basename -- "${BASH_REMATCH[1]}")
+  LAST_BACKUP="$BACKUP_DIR/$LAST_BACKUP_NAME"
+  ok "Backup created: $LAST_BACKUP ($(human_bytes "$size"))"
+}
+
+load_backups() {
+  local line
+  BACKUPS=()
+  if [[ ! -d $BACKUP_DIR ]]; then
+    return 0
+  fi
+  while IFS= read -r line; do
+    BACKUPS+=("${line#* }")
+  done < <(find "$BACKUP_DIR" -maxdepth 1 -type f ! -name '.*' \
+    \( -name '*.tar.gz' -o -name '*.sql.gz' -o -name '*.sql' \) -printf '%T@ %p\n' 2>/dev/null | sort -rn)
+}
+
+backup_kind() {
+  case $1 in
+    *.tar.gz) printf 'full backup\n' ;;
+    *) printf 'old SQL dump\n' ;;
+  esac
+}
+
+print_backups() {
+  local i f when
+  for i in "${!BACKUPS[@]}"; do
+    f=${BACKUPS[$i]}
+    when=$(date -r "$f" '+%Y-%m-%d %H:%M' 2>/dev/null) || when="?"
+    printf ' %2d) %-44s %10s  %s  %s\n' "$((i + 1))" "$(basename -- "$f")" \
+      "$(human_bytes "$(file_size "$f")")" "$when" "$(backup_kind "$f")"
+  done
+}
+
+# pick_backup_into VAR - choose a backup by number (VAR stays empty when cancelled).
+pick_backup_into() {
+  local __var=$1 pick
+  printf -v "$__var" '%s' ""
+  print_backups
+  read_line pick "Backup number (0 = back): "
+  pick=${pick//[[:space:]]/}
+  if [[ ! $pick =~ ^[0-9]{1,4}$ ]] || ((10#$pick > ${#BACKUPS[@]})); then
+    warn "Invalid option"
+    return 0
+  fi
+  pick=$((10#$pick))
+  if ((pick > 0)); then
+    printf -v "$__var" '%s' "${BACKUPS[$((pick - 1))]}"
+  fi
+}
+
+# dump_header_count FILE gz|plain - number of "PostgreSQL database dump" lines at the file start.
+dump_header_count() {
+  local count
+  if [[ $2 == gz ]]; then
+    count=$({ gzip -cd -- "$1" 2>/dev/null || true; } | head -c 65536 | grep -ac 'PostgreSQL database dump') || count=0
+  else
+    count=$(head -c 65536 -- "$1" 2>/dev/null | grep -ac 'PostgreSQL database dump') || count=0
+  fi
+  printf '%s\n' "${count:-0}"
+}
+
+valid_sql_dump() {
+  case $1 in
+    *.sql.gz) gzip -t -- "$1" 2>/dev/null && (($(dump_header_count "$1" gz) > 0)) ;;
+    *.sql) (($(dump_header_count "$1" plain) > 0)) ;;
+    *) return 1 ;;
+  esac
+}
+
+# inspect_backup FILE - 0 valid, 2 invalid, 1 could not check. Prints the summary.
+inspect_backup() {
+  local file=$1 name rc=0
+  name=$(basename -- "$file")
+  case $name in
+    *.tar.gz)
+      info "Checking $name ..."
+      backup_tool inspect "$CONTAINER_BACKUP_DIR/$name" || rc=$?
+      case $rc in
+        0) return 0 ;;
+        2) return 2 ;;
+        *) return 1 ;;
+      esac
+      ;;
+    *.sql.gz | *.sql)
+      if valid_sql_dump "$file"; then
+        info "$name is an old-style PostgreSQL dump ($(human_bytes "$(file_size "$file")"))."
+        return 0
+      fi
+      err "$name is not a readable PostgreSQL dump."
+      return 2
+      ;;
+  esac
+  err "$name is not a SpeedVipBot backup (expected .tar.gz, or .sql.gz / .sql for old dumps)."
+  return 2
+}
+
+# restore_core FILE - stop the bot, restore FILE (inside $BACKUP_DIR), start the bot again.
+restore_core() {
+  local file=$1 name restored=0 out
+  name=$(basename -- "$file")
+  info "Stopping the bot and the worker ..."
+  compose stop bot worker || warn "Could not stop the bot/worker containers."
+  info "Starting PostgreSQL and Redis ..."
+  if ! out=$(compose up -d --wait postgres redis 2>&1); then
+    err "Could not start PostgreSQL and Redis:"
+    printf '%s\n' "$out" | indent >&2
+  else
+    info "Restoring $name ..."
+    case $name in
+      *.tar.gz)
+        if compose run --rm --no-deps -T bot "${BACKUP_TOOL[@]}" restore "$CONTAINER_BACKUP_DIR/$name" --yes; then
+          restored=1
+        fi
+        ;;
+      *.sql.gz)
+        if gzip -cd -- "$file" | compose exec -T postgres psql -U "$(pg_user)" -d "$(pg_db)" \
+          -v ON_ERROR_STOP=1 --single-transaction -q >/dev/null; then
+          restored=1
+        fi
+        ;;
+      *.sql)
+        if compose exec -T postgres psql -U "$(pg_user)" -d "$(pg_db)" \
+          -v ON_ERROR_STOP=1 --single-transaction -q <"$file" >/dev/null; then
+          restored=1
+        fi
+        ;;
+    esac
+  fi
+  if ((restored == 1)); then
+    ok "The data was restored from $name."
+  else
+    err "The restore of $name failed (see the messages above)."
+  fi
+  info "Starting the bot and the worker (database migrations run first) ..."
+  if compose up -d bot worker; then
+    ok "The bot and the worker were started."
+  else
+    err "Could not start the bot/worker. Check: vipbot -> Live Logs."
+  fi
+  show_containers
+  ((restored == 1))
+}
+
+# restore_backup_file FILE - inspect, confirm, safety backup, restore.
+restore_backup_file() {
+  local file=$1 name rc=0
+  name=$(basename -- "$file")
+  inspect_backup "$file" || rc=$?
+  if ((rc == 2)); then
+    err "$name is not a valid backup; it cannot be restored."
+    return 1
+  elif ((rc != 0)); then
+    err "Could not check $name (is Docker running?)."
+    return 1
+  fi
+  warn "Restoring REPLACES ALL current data of the bot (users, balances, services, payments, settings)."
+  if ! confirm "Restore $name now?" "Yes, restore" "Cancel"; then
+    info "Restore cancelled. Nothing was changed."
+    return 0
+  fi
+  info "First, a safety backup of the current data is created."
+  if tool_create; then
+    info "Safety backup: $LAST_BACKUP_NAME (restore it the same way to undo this restore)."
+  elif ! confirm "The safety backup failed. Restore anyway?" "Yes, restore anyway" "Cancel"; then
+    info "Restore cancelled. Nothing was changed."
+    return 0
+  fi
+  restore_core "$file"
+}
+
+action_backup_create() {
+  tool_create || return 1
+}
+
+action_backup_send() {
+  tool_create --send || return 1
+}
+
+action_list_backups() {
+  load_backups
+  if ((${#BACKUPS[@]} == 0)); then
+    info "No backups found in $BACKUP_DIR."
+  else
+    printf '\nBackups in %s (newest first):\n' "$BACKUP_DIR"
+    print_backups
+  fi
+  pause
+}
+
+action_restore() {
+  local file
+  load_backups
+  if ((${#BACKUPS[@]} == 0)); then
+    info "No backups found in $BACKUP_DIR. Add one with: Import a backup file."
+    return 0
+  fi
+  printf '\nChoose the backup to restore (newest first):\n'
+  pick_backup_into file
+  if [[ -n $file ]]; then
+    restore_backup_file "$file"
+  fi
+}
+
+# safe_backup_name ORIGINAL - target name in $BACKUP_DIR: only [A-Za-z0-9._-]; full backups keep the
+# speedvipbot-backup-YYYYmmdd-HHMMSS.tar.gz pattern the bot lists; never overwrites an existing file.
+safe_backup_name() {
+  local name=$1 ext base now n=1 candidate
+  name=${name##*/}
+  name=$(printf '%s' "$name" | tr -c 'A-Za-z0-9._-' '_')
+  case $name in
+    *.tar.gz) ext=.tar.gz ;;
+    *.tgz)
+      name=${name%.tgz}.tar.gz
+      ext=.tar.gz
+      ;;
+    *.sql.gz) ext=.sql.gz ;;
+    *.sql) ext=.sql ;;
+    *) return 1 ;;
+  esac
+  if [[ $ext == .tar.gz ]]; then
+    if [[ $name =~ ^speedvipbot-backup-[0-9]{8}-[0-9]{6}\.tar\.gz$ && ! -e $BACKUP_DIR/$name ]]; then
+      printf '%s\n' "$name"
+      return 0
+    fi
+    now=$(date -u +%s)
+    while true; do
+      candidate="speedvipbot-backup-$(date -u -d "@$now" +%Y%m%d-%H%M%S).tar.gz"
+      if [[ ! -e $BACKUP_DIR/$candidate ]]; then
+        printf '%s\n' "$candidate"
+        return 0
+      fi
+      now=$((now + 1))
+    done
+  fi
+  base=${name%"$ext"}
+  base=${base#.}
+  candidate="${base:-backup}$ext"
+  if [[ -e $BACKUP_DIR/$candidate ]]; then
+    candidate="${base:-backup}-$(date +%Y%m%d-%H%M%S)$ext"
+    while [[ -e $BACKUP_DIR/$candidate ]]; do
+      n=$((n + 1))
+      candidate="${base:-backup}-$(date +%Y%m%d-%H%M%S)-$n$ext"
+    done
+  fi
+  printf '%s\n' "$candidate"
+}
+
+# sniff_backup_ext FILE - guess the extension of a file without a known one.
+sniff_backup_ext() {
+  local count
+  if gzip -t -- "$1" 2>/dev/null; then
+    count=$({ tar -tzf "$1" 2>/dev/null || true; } | grep -cx 'manifest.json') || count=0
+    if ((count > 0)); then
+      printf '.tar.gz\n'
+    elif (($(dump_header_count "$1" gz) > 0)); then
+      printf '.sql.gz\n'
+    else
+      return 1
+    fi
+  elif (($(dump_header_count "$1" plain) > 0)); then
+    printf '.sql\n'
+  else
+    return 1
+  fi
+}
+
+# finish_import TMP ORIGINAL_NAME - move a received file into $BACKUP_DIR under a safe name and check
+# it. 0: valid (IMPORTED set), 2: invalid (deleted), 1: could not be checked (kept).
+finish_import() {
+  local tmp=$1 original=$2 name dest ext rc=0
+  IMPORTED=""
+  if [[ ! -s $tmp ]]; then
+    rm -f -- "$tmp"
+    err "The file is empty."
+    return 2
+  fi
+  case $original in
+    *.tar.gz | *.tgz | *.sql.gz | *.sql) ;;
+    *)
+      if ext=$(sniff_backup_ext "$tmp"); then
+        original="${original%%.*}$ext"
+      else
+        rm -f -- "$tmp"
+        err "This file is not a SpeedVipBot backup (expected a .tar.gz backup, or a .sql.gz / .sql dump)."
+        return 2
+      fi
+      ;;
+  esac
+  name=$(safe_backup_name "$original")
+  dest="$BACKUP_DIR/$name"
+  mv -f -- "$tmp" "$dest"
+  chmod 600 -- "$dest"
+  if [[ $EUID -eq 0 ]]; then
+    chown "$APP_UID:$APP_UID" -- "$dest" 2>/dev/null || true
+  fi
+  ok "Imported as $dest ($(human_bytes "$(file_size "$dest")"))"
+  inspect_backup "$dest" || rc=$?
+  if ((rc == 2)); then
+    rm -f -- "$dest"
+    err "This is not a valid SpeedVipBot backup (reason above); the imported file was deleted."
+    return 2
+  elif ((rc != 0)); then
+    warn "Could not check the backup now (is Docker running?). The file was kept: $dest"
+    return 1
+  fi
+  IMPORTED=$dest
+}
+
+# import_path SOURCE - copy a file of this server into the backups directory.
+import_path() {
+  local src=$1 tmp real backups_real
+  if [[ ! -f $src || ! -r $src ]]; then
+    err "File not found or not readable: $src"
+    return 1
+  fi
+  ensure_backup_dir
+  real=$(readlink -f -- "$src")
+  backups_real=$(readlink -f -- "$BACKUP_DIR")
+  tmp=$(mktemp "$BACKUP_DIR/.import-XXXXXX")
+  if [[ $(dirname -- "$real") == "$backups_real" ]]; then
+    # Already in the backups directory (e.g. uploaded with scp): give it a safe name in place.
+    mv -f -- "$real" "$tmp"
+  elif ! cp -- "$src" "$tmp"; then
+    rm -f -- "$tmp"
+    err "Could not copy $src."
+    return 1
+  fi
+  finish_import "$tmp" "$(basename -- "$src")"
+}
+
+# import_url URL - download a backup (https:// or http://) into the backups directory.
+import_url() {
+  local url=$1 tmp original
+  local -a progress=(-sS)
+  if [[ ! $url =~ ^https?://[^[:space:]\"\\]+$ ]]; then
+    err "Invalid URL. It must start with https:// (or http://) and contain no spaces."
+    return 1
+  fi
+  ensure_backup_dir
+  original=${url%%[?#]*}
+  original=${original##*/}
+  tmp=$(mktemp "$BACKUP_DIR/.import-XXXXXX")
+  if [[ -t 2 ]]; then
+    progress=(--progress-bar)
+  fi
+  info "Downloading $url ..."
+  if ! printf 'url = "%s"\n' "$url" | curl -fL --connect-timeout 15 --max-time 3600 --retry 2 \
+    "${progress[@]}" -K - -o "$tmp"; then
+    rm -f -- "$tmp"
+    err "The download failed. Check the URL (it must be a direct download link)."
+    return 1
+  fi
+  ok "Downloaded $(human_bytes "$(file_size "$tmp")")."
+  finish_import "$tmp" "${original:-backup}"
+}
+
+action_import() {
+  local src rc=0
+  menu "Import a backup file" \
+    "1) File path on this server" \
+    "2) Download from URL" \
+    "0) Back"
+  case $CHOICE in
+    1)
+      info "Upload the file to the server first (for example with scp or SFTP)."
+      read_line src "Full path of the backup file (leave empty to cancel): "
+      trim_var src
+      if [[ -z $src ]]; then
+        info "Cancelled."
+        return 0
+      fi
+      import_path "$src" || rc=$?
+      ;;
+    2)
+      read_line src "Direct download URL (https://..., leave empty to cancel): "
+      trim_var src
+      if [[ -z $src ]]; then
+        info "Cancelled."
+        return 0
+      fi
+      import_url "$src" || rc=$?
+      ;;
+    0) return 0 ;;
+    *)
+      warn "Invalid option"
+      return 0
+      ;;
+  esac
+  if ((rc == 0)) && [[ -n $IMPORTED ]]; then
+    if confirm "The backup is valid. Restore it now?" "Restore it now" "Not now"; then
+      restore_backup_file "$IMPORTED"
+    else
+      info "Kept in $BACKUP_DIR; restore it later with: Backup & Restore -> Restore a backup."
+    fi
+  fi
+}
+
+menu_auto_backup() {
+  local value
+  while true; do
+    section "Automatic backups"
+    backup_tool auto || warn "Could not read the automatic backup settings (is Docker running?)."
+    menu "Automatic backups" \
+      "1) Enable" \
+      "2) Disable" \
+      "3) Interval (hours)" \
+      "4) Keep N files" \
+      "5) Send to Telegram on/off" \
+      "0) Back"
+    case $CHOICE in
+      1) backup_tool auto --enable || warn "Could not change the setting." ;;
+      2) backup_tool auto --disable || warn "Could not change the setting." ;;
+      3)
+        if read_number value "Back up every how many hours? (1-168): " 1 168; then
+          backup_tool auto --interval "$value" || warn "Could not change the setting."
+        fi
+        ;;
+      4)
+        if read_number value "How many backup files should be kept? (1-100): " 1 100; then
+          backup_tool auto --keep "$value" || warn "Could not change the setting."
+        fi
+        ;;
+      5)
+        menu "Send automatic backups to Telegram?" "1) On" "2) Off" "0) Back"
+        case $CHOICE in
+          1) backup_tool auto --send on || warn "Could not change the setting." ;;
+          2) backup_tool auto --send off || warn "Could not change the setting." ;;
+          0) ;;
+          *) warn "Invalid option" ;;
+        esac
+        ;;
+      0) return 0 ;;
+      *) warn "Invalid option" ;;
+    esac
+  done
+}
+
+action_prune_backups() {
+  local keep i count
+  local -a full=()
+  load_backups
+  for i in "${BACKUPS[@]}"; do
+    if [[ $i == *.tar.gz ]]; then
+      full+=("$i")
+    fi
+  done
+  count=${#full[@]}
+  if ((count == 0)); then
+    info "No full backups found in $BACKUP_DIR."
+    return 0
+  fi
+  printf '\nThere are %d full backup(s) in %s.\n' "$count" "$BACKUP_DIR"
+  if ! read_number keep "How many of the newest backups do you want to keep? (1-999, empty = back): " 1 999; then
+    return 0
+  fi
+  if ((keep >= count)); then
+    info "Nothing to delete: there are only $count backup(s)."
+    return 0
+  fi
+  if ! confirm "Delete the $((count - keep)) oldest backup(s) and keep the newest $keep?" "Yes, delete" "No"; then
+    info "Nothing was deleted."
+    return 0
+  fi
+  if backup_tool prune --keep "$keep"; then
+    ok "Old backups deleted; the newest $keep were kept."
+  else
+    err "Deleting the old backups failed."
+  fi
+}
+
+menu_backup() {
+  while true; do
+    menu "Backup & Restore" \
+      "1) Create backup now" \
+      "2) Create backup and send to Telegram" \
+      "3) List backups" \
+      "4) Restore a backup" \
+      "5) Import a backup file" \
+      "6) Automatic backups" \
+      "7) Delete old backups" \
+      "0) Back"
+    case $CHOICE in
+      1) action_backup_create || true ;;
+      2) action_backup_send || true ;;
+      3) action_list_backups ;;
+      4) action_restore || true ;;
+      5) action_import || true ;;
+      6) menu_auto_backup ;;
+      7) action_prune_backups || true ;;
+      0) return 0 ;;
+      *) warn "Invalid option" ;;
+    esac
+  done
+}
+
+# resolve_backup_arg ARG - host path of a backup given by name (in $BACKUP_DIR) or by path; files
+# outside the backups directory are imported first. Sets IMPORTED.
+resolve_backup_arg() {
+  local arg=$1 real backups_real
+  IMPORTED=""
+  if [[ $arg != */* && -f $BACKUP_DIR/$arg ]]; then
+    IMPORTED="$BACKUP_DIR/$arg"
+    return 0
+  fi
+  if [[ ! -f $arg ]]; then
+    die "Backup not found: $arg (give a file name from 'vipbot backup list' style output or a path)."
+  fi
+  real=$(readlink -f -- "$arg")
+  backups_real=$(readlink -f -- "$BACKUP_DIR" 2>/dev/null) || backups_real=""
+  if [[ -n $backups_real && $(dirname -- "$real") == "$backups_real" ]] &&
+    [[ $(basename -- "$real") =~ ^[A-Za-z0-9._-]+\.(tar\.gz|sql\.gz|sql)$ ]]; then
+    IMPORTED=$real
+    return 0
+  fi
+  info "Importing $arg into $BACKUP_DIR ..."
+  import_path "$arg" || exit 1
+}
+
+# ----------------------------------------------------------------------------- 3) update
+
+# wait_for_stack - wait until `migrate` exited 0 and `bot` + `worker` keep running.
+wait_for_stack() {
+  local timeout=${VIPBOT_WAIT_TIMEOUT:-120} interval=${VIPBOT_WAIT_INTERVAL:-3} waited=0 stable=0
+  local states migrate bot worker
+  info "Waiting for the bot and the worker to start (up to ${timeout}s) ..."
+  while ((waited <= timeout)); do
+    states=$(compose ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' 2>/dev/null) || states=""
+    migrate=$(awk '$1 == "migrate" { print $2, $3 }' <<<"$states")
+    bot=$(awk '$1 == "bot" { print $2 }' <<<"$states")
+    worker=$(awk '$1 == "worker" { print $2 }' <<<"$states")
+    if [[ $migrate == exited* && $migrate != "exited 0" ]]; then
+      err "The database migration failed ($migrate)."
+      return 1
+    fi
+    if [[ $bot =~ ^(restarting|exited|dead)$ || $worker =~ ^(restarting|exited|dead)$ ]]; then
+      err "The containers do not stay up (bot: ${bot:-missing}, worker: ${worker:-missing})."
+      return 1
+    fi
+    if [[ ($migrate == "exited 0" || -z $migrate) && $bot == running && $worker == running ]]; then
+      stable=$((stable + 1))
+      if ((stable >= 3)); then
+        ok "The bot and the worker are running."
+        return 0
+      fi
+    else
+      stable=0
+    fi
+    sleep "$interval"
+    waited=$((waited + (interval > 0 ? interval : 1)))
+  done
+  err "The bot and the worker did not start within ${timeout}s."
+  return 1
+}
+
+# deploy_stack - build the image and (re)start everything; 1 on failure (logs shown).
+DEPLOY_STARTED=0
+deploy_stack() {
+  DEPLOY_STARTED=0
+  info "Building the Docker image (this can take a few minutes) ..."
+  if ! compose build --pull; then
+    err "The Docker build failed (see the output above)."
+    return 1
+  fi
+  info "Starting the containers (database migrations run first) ..."
+  DEPLOY_STARTED=1
+  if ! compose up -d --remove-orphans; then
+    err "Starting the containers failed."
+    show_failure_logs
+    return 1
+  fi
+  if ! wait_for_stack; then
+    show_failure_logs
+    return 1
+  fi
+}
+
+# rollback OLD_COMMIT MIGRATIONS_CHANGED PRE_UPDATE_BACKUP
+rollback() {
+  local old=$1 migrations_changed=$2 backup=$3
+  info "Rolling back to commit ${old:0:7} ..."
+  if ! g reset --hard --quiet "$old"; then
+    die "git reset failed; the code could not be rolled back."
+  fi
+  compose build || warn "The rebuild of the previous version failed."
+  compose up -d --remove-orphans || warn "Starting the previous version failed."
+  if [[ $migrations_changed == 1 && $DEPLOY_STARTED == 1 ]]; then
+    warn "The update changed the database structure, and its migrations may already have run."
+    if [[ -n $backup && -f $BACKUP_DIR/$backup ]]; then
+      if [[ $ASSUME_YES == 1 ]]; then
+        warn "If the bot misbehaves, restore the pre-update backup: vipbot restore $backup --yes"
+      elif confirm "Restore the pre-update backup $backup (data changes since the update started are lost)?" \
+        "Restore the pre-update backup" "No"; then
+        restore_core "$BACKUP_DIR/$backup" || true
+      fi
+    else
+      warn "No pre-update backup is available; check the bot carefully."
+    fi
+  fi
+  show_containers
+  ok "Rolled back to v$(bot_version) (commit $(git_commit))."
+}
+
+action_update() {
+  local current current_full branch upstream incoming dirty count new old_version backup=""
+  local migrations_changed=0
+  require_docker
+  if ! command -v git >/dev/null 2>&1; then
+    die "git is not installed (apt-get install git)."
+  fi
+  if ! g rev-parse --git-dir >/dev/null 2>&1; then
+    die "$DIR is not a git checkout; it cannot be updated automatically. Reinstall with install.sh."
+  fi
+  old_version=$(bot_version)
+  current_full=$(g rev-parse HEAD)
+  current=$(g rev-parse --short HEAD)
+  branch=$(g rev-parse --abbrev-ref HEAD)
+  info "Installed version: v$old_version (commit $current, branch $branch)"
+  info "Checking for updates ..."
+  if ! g fetch --prune origin; then
+    die "Could not download updates. Check the server's internet connection and try again."
+  fi
+  upstream=$(g rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) || upstream=""
+  if [[ -z $upstream ]]; then
+    if g rev-parse --verify --quiet "refs/remotes/origin/$branch" >/dev/null; then
+      upstream="origin/$branch"
+    else
+      die "The branch '$branch' does not track a remote branch; it cannot be updated automatically."
+    fi
+  fi
+  incoming=$(g log --oneline --no-decorate "HEAD..$upstream") || incoming=""
+  if [[ -z $incoming ]]; then
+    ok "Already up to date (v$old_version, commit $current)."
+    if [[ $ASSUME_YES == 1 ]]; then
+      return 0
+    fi
+    menu "Nothing new to install." "1) Rebuild anyway" "0) Back"
+    if [[ $CHOICE == 1 ]]; then
+      if deploy_stack; then
+        docker image prune -f >/dev/null 2>&1 || true
+        ok "Rebuilt and restarted v$old_version."
+      fi
+    fi
+    return 0
+  fi
+  count=$(printf '%s\n' "$incoming" | wc -l)
+  info "${count//[[:space:]]/} new commit(s) on $upstream:"
+  printf '%s\n' "$incoming" | indent
+
+  dirty=$(g -c core.fileMode=false status --porcelain --untracked-files=no) || dirty=""
+  if [[ -n $dirty ]]; then
+    warn "Files of the bot were changed locally on this server:"
+    printf '%s\n' "$dirty" | indent
+    if [[ $ASSUME_YES == 1 ]]; then
+      CHOICE=1
+    else
+      menu "What should happen to the local changes?" \
+        "1) Stash and continue (keep them aside, restore later with git stash pop)" \
+        "2) Discard local changes" \
+        "0) Cancel"
+    fi
+    case $CHOICE in
+      1)
+        g -c user.name=vipbot -c user.email=vipbot@localhost stash push --quiet \
+          -m "vipbot update $(date +%Y%m%d-%H%M%S)" || die "git stash failed."
+        ok "Local changes stashed (bring them back with: git -C $DIR stash pop)."
+        ;;
+      2)
+        g reset --hard --quiet HEAD || die "git reset failed."
+        ok "Local changes discarded."
+        ;;
+      *)
+        info "Update cancelled. Nothing was changed."
+        return 0
+        ;;
+    esac
+  fi
+
+  if ! confirm "Install the update now?" "Update now" "Cancel"; then
+    info "Update cancelled. Nothing was changed."
+    return 0
+  fi
+
+  info "Creating a pre-update backup ..."
+  if tool_create; then
+    backup=$LAST_BACKUP_NAME
+  elif ! confirm "The backup failed. Continue the update without a backup?" "Yes, continue" "Cancel"; then
+    info "Update cancelled. Nothing was changed."
+    return 0
+  fi
+
+  info "Downloading the new code ..."
+  if ! g pull --ff-only "$(git_remote_of "$upstream")" "${upstream#*/}"; then
+    if g merge-base --is-ancestor HEAD "$upstream" 2>/dev/null; then
+      die "git pull failed. Try again later."
+    fi
+    warn "The local history has diverged from $upstream (commits were made on this server)."
+    if [[ $ASSUME_YES == 1 ]]; then
+      die "Run 'vipbot' -> Update Bot interactively to reset to $upstream."
+    fi
+    menu "How do you want to continue?" "1) Reset to $upstream (local commits are dropped)" "0) Cancel"
+    if [[ $CHOICE != 1 ]]; then
+      info "Update cancelled. The code was not changed."
+      return 0
+    fi
+    g reset --hard --quiet "$upstream" || die "git reset failed."
+  fi
+  new=$(g rev-parse --short HEAD)
+  ok "Code updated: $current -> $new"
+  if ! g diff --quiet "$current_full" HEAD -- migrations 2>/dev/null; then
+    migrations_changed=1
+  fi
+
+  if ! deploy_stack; then
+    err "The update to commit $new failed."
+    if [[ $ASSUME_YES == 1 ]] || confirm "Roll back to the previous version ($current)?" \
+      "Roll back to the previous version" "Keep the new version"; then
+      rollback "$current_full" "$migrations_changed" "$backup"
+    else
+      warn "The new version was kept. Check: vipbot -> Live Logs."
+    fi
+    return 1
+  fi
+
+  docker image prune -f >/dev/null 2>&1 || true
+  install_cli_link
+  show_containers
+  ok "SpeedVipBot updated: v$old_version ($current) -> v$(bot_version) ($new)"
+  if [[ $INTERACTIVE == 1 ]]; then
+    exit "$EXIT_REEXEC"
+  fi
+}
+
+git_remote_of() { # origin/main -> origin
+  printf '%s\n' "${1%%/*}"
+}
+
+# ----------------------------------------------------------------------------- 4) logs
+
+follow_logs() {
+  require_docker
+  info "Live logs${1:+ of $1} (last 200 lines). Press Ctrl+C to return to the menu."
+  trap ':' INT
+  (
+    trap - INT
+    compose logs -f --tail=200 "$@"
+  ) || true
+  trap - INT
+  printf '\n'
+}
+
+menu_logs() {
+  while true; do
+    menu "Live Logs" \
+      "1) Bot" \
+      "2) Worker" \
+      "3) All services" \
+      "4) PostgreSQL" \
+      "5) Redis" \
+      "6) Migrations" \
+      "0) Back"
+    case $CHOICE in
+      1) follow_logs bot ;;
+      2) follow_logs worker ;;
+      3) follow_logs ;;
+      4) follow_logs postgres ;;
+      5) follow_logs redis ;;
+      6) follow_logs migrate ;;
+      0) return 0 ;;
+      *) warn "Invalid option" ;;
+    esac
+  done
+}
+
+# ----------------------------------------------------------------------------- 5) settings
+
+apply_settings() {
+  info "Applying the change: recreating the bot and worker containers ..."
+  if compose up -d --force-recreate bot worker; then
+    ok "Done. The bot and the worker were restarted with the new settings."
+  else
+    err "Restarting the containers failed. Check: vipbot -> Live Logs -> Bot."
+  fi
+}
+
+set_bot_token() {
+  local current token rc=0
+  require_env_file
+  current=$(env_get BOT_TOKEN)
+  info "Current token: $(mask_token "$current")"
+  info "Create a bot or get its token from @BotFather in Telegram (/newbot, /token)."
+  read_line token "Enter the new bot token (leave empty to cancel): "
+  trim_var token
+  if [[ -z $token ]]; then
+    info "Cancelled. Nothing was changed."
+    return 0
+  fi
+  if ! valid_token "$token"; then
+    err "Invalid token format. A token looks like 123456789:AAH... (digits, a colon, then at least 30 letters, digits, _ or -)."
+    return 0
+  fi
+  if [[ $token == "$current" ]]; then
+    info "This is already the current token. Nothing was changed."
+    return 0
+  fi
+  info "Checking the token with Telegram ..."
+  tg_get_me "$token" || rc=$?
+  case $rc in
+    0) ok "Telegram accepted the token: @${TG_USERNAME:-unknown}" ;;
+    1)
+      warn "Telegram rejected this token: $TG_ERROR"
+      if ! confirm "Save it anyway?" "Yes, save" "No, cancel"; then
+        info "Cancelled. Nothing was changed."
+        return 0
+      fi
+      ;;
+    *) warn "Could not reach the Telegram API to verify the token ($TG_ERROR); saving it anyway." ;;
+  esac
+  save_setting BOT_TOKEN "$token"
+  apply_settings
+  info "Users of the old bot must open the new bot and press /start. All data (users, services) is kept."
+}
+
+set_admin_ids() {
+  local current raw ids
+  require_env_file
+  current=$(env_get ADMIN_IDS)
+  info "Current admin IDs: ${current:-(none)}"
+  info "Get your numeric ID from @userinfobot in Telegram. Separate several IDs with commas."
+  read_line raw "Enter the admin IDs (leave empty to cancel): "
+  trim_var raw
+  if [[ -z $raw ]]; then
+    info "Cancelled. Nothing was changed."
+    return 0
+  fi
+  if ! ids=$(normalize_ids "$raw"); then
+    err "Invalid admin IDs. Use numeric Telegram user IDs separated by commas, e.g. 123456789,987654321."
+    return 0
+  fi
+  if [[ $ids == "$current" ]]; then
+    info "These are already the current admin IDs. Nothing was changed."
+    return 0
+  fi
+  save_setting ADMIN_IDS "$ids"
+  apply_settings
+}
+
+openrouter_check() { # 0 valid, 1 rejected, 2 not reachable
+  http_request "https://openrouter.ai/api/v1/key" "header = \"Authorization: Bearer $1\"" --max-time 20
+  case $HTTP_CODE in
+    200) return 0 ;;
+    401 | 403) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+
+set_ai_key() {
+  local current key rc=0
+  require_env_file
+  current=$(env_get OPENROUTER_API_KEY)
+  if [[ -n $current ]]; then
+    info "Current key: $(mask_secret "$current") (AI support is enabled)"
+  else
+    info "No key is set (AI support is disabled)."
+  fi
+  info "Create a key at https://openrouter.ai/keys"
+  read_line key "Enter the OpenRouter API key (leave empty to disable AI support): "
+  trim_var key
+  if [[ -z $key ]]; then
+    if [[ -z $current ]]; then
+      info "AI support is already disabled. Nothing was changed."
+      return 0
+    fi
+    if ! confirm "Remove the key and disable AI support?" "Yes, disable AI support" "No, keep the key"; then
+      info "Nothing was changed."
+      return 0
+    fi
+    save_setting OPENROUTER_API_KEY ""
+    apply_settings
+    return 0
+  fi
+  if [[ ! $key =~ ^[A-Za-z0-9._:-]{16,200}$ ]]; then
+    err "Invalid key format. Paste the whole key, e.g. sk-or-v1-..."
+    return 0
+  fi
+  if [[ $key == "$current" ]]; then
+    info "This is already the current key. Nothing was changed."
+    return 0
+  fi
+  if [[ $key != sk-or-* ]]; then
+    warn "OpenRouter keys usually start with sk-or-."
+  fi
+  info "Checking the key with OpenRouter ..."
+  openrouter_check "$key" || rc=$?
+  case $rc in
+    0) ok "OpenRouter accepted the key." ;;
+    1)
+      warn "OpenRouter rejected this key (HTTP $HTTP_CODE)."
+      if ! confirm "Save it anyway?" "Yes, save" "No, cancel"; then
+        info "Cancelled. Nothing was changed."
+        return 0
+      fi
+      ;;
+    *) warn "Could not reach OpenRouter to verify the key; saving it anyway." ;;
+  esac
+  save_setting OPENROUTER_API_KEY "$key"
+  apply_settings
+}
+
+set_ai_model() {
+  local current model
+  require_env_file
+  current=$(env_get AI_MODEL openrouter/auto)
+  info "Current model: $current"
+  info "Examples: openrouter/auto (automatic choice), openai/gpt-4o-mini, google/gemini-2.5-flash,"
+  info "          anthropic/claude-sonnet-4.5. All models: https://openrouter.ai/models"
+  read_line model "Enter the model id (leave empty to cancel): "
+  trim_var model
+  if [[ -z $model ]]; then
+    info "Cancelled. Nothing was changed."
+    return 0
+  fi
+  if [[ ! $model =~ ^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._:@+/-]+$ ]]; then
+    err "Invalid model id. It looks like provider/model, e.g. openai/gpt-4o-mini."
+    return 0
+  fi
+  if [[ $model == "$current" ]]; then
+    info "This is already the current model. Nothing was changed."
+    return 0
+  fi
+  save_setting AI_MODEL "$model"
+  apply_settings
+}
+
+set_timezone() {
+  local current tz
+  require_env_file
+  current=$(env_get TIMEZONE Asia/Tehran)
+  info "Current timezone: $current"
+  read_line tz "Enter the timezone, e.g. Asia/Tehran, Europe/Berlin, UTC (leave empty to cancel): "
+  trim_var tz
+  if [[ -z $tz ]]; then
+    info "Cancelled. Nothing was changed."
+    return 0
+  fi
+  if ! valid_timezone "$tz"; then
+    err "Unknown timezone: $tz. Use an IANA name such as Asia/Tehran, Europe/Istanbul or UTC."
+    return 0
+  fi
+  if [[ $tz == "$current" ]]; then
+    info "This is already the current timezone. Nothing was changed."
+    return 0
+  fi
+  save_setting TIMEZONE "$tz"
+  apply_settings
+}
+
+show_settings() {
+  local key value
+  require_env_file
+  section "Current settings ($ENV_FILE)"
+  kv "BOT_TOKEN" "$(mask_token "$(env_get BOT_TOKEN)")"
+  kv "ADMIN_IDS" "$(env_get ADMIN_IDS '(not set)')"
+  value=$(env_get OPENROUTER_API_KEY)
+  if [[ -n $value ]]; then
+    kv "AI key" "$(mask_secret "$value") (AI support enabled)"
+  else
+    kv "AI key" "(not set: AI support disabled)"
+  fi
+  kv "AI_MODEL" "$(env_get AI_MODEL openrouter/auto)"
+  kv "TIMEZONE" "$(env_get TIMEZONE Asia/Tehran)"
+  kv "LOG_LEVEL" "$(env_get LOG_LEVEL INFO)"
+  kv "Bot API URL" "$(env_get TELEGRAM_API_URL "(default: $DEFAULT_TG_API)")"
+  kv "POSTGRES_DB" "$(pg_db)"
+  kv "POSTGRES_USER" "$(pg_user)"
+  for key in POSTGRES_PASSWORD REDIS_PASSWORD SECRET_KEY; do
+    kv "$key" "$(mask_secret "$(env_get "$key")")"
+  done
+  pause
+}
+
+menu_settings() {
+  while true; do
+    menu "Settings" \
+      "1) Change bot token" \
+      "2) Change admin IDs" \
+      "3) Change AI key (OpenRouter)" \
+      "4) Change AI model" \
+      "5) Change timezone" \
+      "6) Show current settings" \
+      "0) Back"
+    case $CHOICE in
+      1) set_bot_token ;;
+      2) set_admin_ids ;;
+      3) set_ai_key ;;
+      4) set_ai_model ;;
+      5) set_timezone ;;
+      6) show_settings ;;
+      0) return 0 ;;
+      *) warn "Invalid option" ;;
+    esac
+  done
+}
+
+# ----------------------------------------------------------------------------- 6) uninstall
+
+remove_project_dir() {
+  local real
+  real=$(readlink -f -- "$DIR" 2>/dev/null) || real=$DIR
+  if [[ $real != /* || $real == / || $real == "${HOME:-/root}" || ! -f $real/docker-compose.yml ]]; then
+    err "Refusing to delete $real: it does not look like a SpeedVipBot directory."
+    return 1
+  fi
+  cd / || return 1
+  rm -rf -- "$real"
+}
+
+action_uninstall() {
+  local keep=0 f
+  require_docker
+  section "Uninstall SpeedVipBot"
+  cat <<EOF
+This permanently removes:
+  - all SpeedVipBot containers (bot, worker, migrate, postgres, redis)
+  - the Docker volumes with ALL data: the database (users, balances, services,
+    payments) and Redis
+  - the SpeedVipBot Docker image
+  - the project directory $DIR (code and the .env settings)
+  - the vipbot command ($BIN_DIR/vipbot)
+Docker itself is not removed.
+EOF
+  if ! confirm "Do you really want to uninstall SpeedVipBot?" "Yes, uninstall" "Cancel"; then
+    info "Uninstall cancelled. Nothing was changed."
+    return 0
+  fi
+  while true; do
+    menu "What should happen to the backups?" \
+      "1) Keep backups (a final backup is created; all backups are moved to $KEEP_DIR)" \
+      "2) Delete backups" \
+      "0) Cancel"
+    case $CHOICE in
+      1)
+        keep=1
+        break
+        ;;
+      2)
+        keep=0
+        break
+        ;;
+      0)
+        info "Uninstall cancelled. Nothing was changed."
+        return 0
+        ;;
+      *) warn "Invalid option" ;;
+    esac
+  done
+
+  if ((keep == 1)); then
+    if ! tool_create; then
+      if ! confirm "The final backup failed. Uninstall anyway?" "Yes, uninstall" "Cancel"; then
+        info "Uninstall cancelled. Nothing was changed."
+        return 0
+      fi
+    fi
+  fi
+
+  info "Removing the containers, volumes and images ..."
+  if ! compose down -v --rmi local --remove-orphans; then
+    die "Could not remove the containers. Nothing else was removed; check that Docker is running and try again."
+  fi
+  docker image rm "$IMAGE_NAME" >/dev/null 2>&1 || true
+
+  if ((keep == 1)) && [[ -d $BACKUP_DIR ]]; then
+    mkdir -p -- "$KEEP_DIR"
+    chmod 700 -- "$KEEP_DIR" 2>/dev/null || true
+    for f in "$BACKUP_DIR"/*; do
+      if [[ -f $f ]]; then
+        mv -f -- "$f" "$KEEP_DIR/"
+      fi
+    done
+    ok "Backups kept in $KEEP_DIR"
+  fi
+
+  if [[ -L $BIN_DIR/vipbot ]]; then
+    rm -f -- "$BIN_DIR/vipbot"
+  fi
+  remove_project_dir || die "The project directory was not removed."
+  ok "SpeedVipBot has been uninstalled."
+  if ((keep == 1)); then
+    info "Your backups are in $KEEP_DIR (reinstall, then: vipbot -> Backup & Restore -> Import)."
+  fi
+  exit "$EXIT_QUIT"
+}
+
+# ----------------------------------------------------------------------------- main
+
+# run_action FUNCTION - run a menu action in a subshell with errexit, so that a failure returns to
+# the menu instead of closing the CLI, and Ctrl+C stops only the action.
+run_action() {
+  local rc
+  trap - ERR
+  trap ':' INT
+  set +e
+  (
+    trap 'on_error $? $LINENO "$BASH_COMMAND"' ERR
+    set -e
+    "$@"
+  )
+  rc=$?
+  set -e
+  trap - INT
+  trap 'on_error $? $LINENO "$BASH_COMMAND"' ERR
+  case $rc in
+    "$EXIT_EOF" | "$EXIT_QUIT") exit 0 ;;
+    "$EXIT_REEXEC")
+      if [[ -f $DIR/scripts/vipbot ]]; then
+        info "Restarting vipbot with the updated version ..."
+        exec bash "$DIR/scripts/vipbot"
+      fi
+      ;;
+    130) printf '\n' && warn "Interrupted." ;;
+  esac
+  return 0
+}
+
+main_menu() {
+  local choice
+  while true; do
+    printf '\n%s===============================================%s\n' "$C_CYAN" "$C_RESET"
+    printf '%s SpeedVipBot control panel (v%s)%s\n' "$C_BOLD" "$(bot_version)" "$C_RESET"
+    printf '%s===============================================%s\n' "$C_CYAN" "$C_RESET"
+    printf ' 1) System Status\n 2) Backup & Restore\n 3) Update Bot\n 4) Live Logs\n 5) Settings\n'
+    printf ' 6) Uninstall\n 0) Exit\n'
+    read_line choice "Select an option: "
+    case ${choice//[[:space:]]/} in
+      1) run_action action_status ;;
+      2) run_action menu_backup ;;
+      3) run_action action_update ;;
+      4) run_action menu_logs ;;
+      5) run_action menu_settings ;;
+      6) run_action action_uninstall ;;
+      0)
+        info "Goodbye."
+        exit 0
+        ;;
+      *) warn "Invalid option" ;;
+    esac
+  done
+}
+
+usage() {
+  cat <<EOF
+SpeedVipBot control panel (v$(bot_version))
+
+Usage: vipbot [command]
+
+Without a command the interactive menu opens.
+
+Commands:
+  status                  Show server, container, worker and database status
+  backup [send]           Create a backup (send: also send it to Telegram)
+  restore <file> [--yes]  Restore a backup (a name in backups/ or a path; --yes: do not ask)
+  import <path|url>       Add a backup file from this server or download it
+  update [--yes]          Update to the latest version (--yes: do not ask)
+  logs [service]          Follow the logs of bot, worker, postgres, redis, migrate or all (default)
+  restart                 Recreate the bot and worker containers (applies .env changes)
+  version                 Show the installed version
+  help                    Show this help
+
+Project directory: $DIR
+Backups directory: $BACKUP_DIR
+EOF
+}
+
+main() {
+  local cmd=${1:-}
+  if (($# > 0)); then
+    shift
+  fi
+  case $cmd in
+    "")
+      INTERACTIVE=1
+      preflight
+      main_menu
+      ;;
+    status)
+      preflight
+      action_status
+      ;;
+    backup)
+      preflight
+      case ${1:-} in
+        "" | create) tool_create || exit 1 ;;
+        send | --send) tool_create --send || exit 1 ;;
+        *) die "Unknown option for backup: $1 (use: vipbot backup [send])" ;;
+      esac
+      ;;
+    restore)
+      preflight
+      if [[ -z ${1:-} ]]; then
+        die "Usage: vipbot restore <file> [--yes]"
+      fi
+      if [[ ${2:-} == --yes || ${2:-} == -y ]]; then
+        ASSUME_YES=1
+      fi
+      resolve_backup_arg "$1"
+      restore_backup_file "$IMPORTED" || exit 1
+      ;;
+    import)
+      preflight
+      if [[ -z ${1:-} ]]; then
+        die "Usage: vipbot import <path|url>"
+      fi
+      if [[ $1 =~ ^https?:// ]]; then
+        import_url "$1" || exit $?
+      else
+        import_path "$1" || exit $?
+      fi
+      info "Restore it with: vipbot restore $(basename -- "$IMPORTED")"
+      ;;
+    update)
+      if [[ ${1:-} == --yes || ${1:-} == -y ]]; then
+        ASSUME_YES=1
+      fi
+      preflight
+      action_update
+      ;;
+    logs)
+      preflight
+      require_docker
+      case ${1:-all} in
+        all) compose logs -f --tail=200 ;;
+        postgres | redis | migrate | bot | worker) compose logs -f --tail=200 "$1" ;;
+        *) die "Unknown service: $1 (choose one of: $SERVICES, all)" ;;
+      esac
+      ;;
+    restart)
+      preflight
+      require_docker
+      info "Recreating the bot and worker containers ..."
+      compose up -d --force-recreate bot worker || die "Restarting the containers failed."
+      ok "The bot and the worker were restarted."
+      ;;
+    version | -v | --version)
+      info "SpeedVipBot v$(bot_version) (commit $(git_commit))"
+      ;;
+    help | -h | --help)
+      usage
+      ;;
+    *)
+      err "Unknown command: $cmd"
+      usage >&2
+      exit 2
+      ;;
+  esac
+}
+
+main "$@"
