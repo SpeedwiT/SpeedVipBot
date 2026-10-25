@@ -268,9 +268,9 @@ async def receipt_caption(app: App, session: AsyncSession, invoice: Invoice, ext
     card = await session.get(PaymentCard, invoice.card_id) if invoice.card_id else None
     data = invoice.gateway_data or {}
     try:
-        at = datetime.fromisoformat(data["receipt_at"]) if data.get("receipt_at") else invoice.updated_at
+        at = datetime.fromisoformat(data["receipt_at"]) if data.get("receipt_at") else invoice.created_at
     except (TypeError, ValueError):
-        at = invoice.updated_at
+        at = invoice.created_at
     return texts.ADMIN_RECEIPT.format(
         name=esc(user.full_name if user and user.full_name else invoice.user_id),
         mention=esc(mention(user)),
@@ -334,7 +334,7 @@ async def result_line(app: App, session: AsyncSession, invoice: Invoice, admin_n
     """'✅ تایید شد توسط …' / '❌ رد شد توسط …' for a handled receipt."""
     if admin_name is None:
         admin_name = await reviewer_name(session, invoice.reviewed_by)
-    when = jdatetime_str(invoice.paid_at or invoice.updated_at or utcnow(), app.config.tz)
+    when = jdatetime_str(invoice.paid_at or utcnow(), app.config.tz)
     if invoice.status == InvoiceStatus.PAID:
         return texts.ADMIN_RECEIPT_APPROVED.format(admin=esc(admin_name), time=when)
     if invoice.status == InvoiceStatus.REJECTED:

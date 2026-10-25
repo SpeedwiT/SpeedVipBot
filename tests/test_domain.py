@@ -252,6 +252,7 @@ async def test_reject_with_reason_refunds_once(tg, admin, session, fake_whois):
     await place_order(tg, "free.com")
     assert await balance(session, tg.user_id) == 100_000
     [service] = await domain_services(session)
+    sid = service.id
     await admin.click(texts.BTN_ADM_REJECT)
     prompt = admin.screen()
     assert "دلیل رد" in prompt.text and common.BTN_SKIP in prompt.labels() and common.BTN_CANCEL in prompt.labels()
@@ -260,7 +261,7 @@ async def test_reject_with_reason_refunds_once(tg, admin, session, fake_whois):
     await admin.send("این دامنه در رجیستری <قابل ثبت> نیست")
     assert "رد شد" in admin.screen().text and "400,000" in admin.screen().text
     assert await balance(session, tg.user_id) == 500_000
-    service, order = await load(session, service.id)
+    service, order = await load(session, sid)
     assert service.status == ServiceStatus.CANCELLED.value and order.status == DomainStatus.REJECTED.value
     assert order.admin_note == "این دامنه در رجیستری <قابل ثبت> نیست"
     user_note = tg.screen().text
@@ -268,9 +269,9 @@ async def test_reject_with_reason_refunds_once(tg, admin, session, fake_whois):
     assert await invoice_count(session, InvoiceKind.REFUND) == 1
 
     # stale buttons / forged callbacks / double clicks never refund twice
-    await admin.click_data(AdDomCB(action="no", id=service.id, arg=ORIGIN_MENU))
-    await admin.click_data(AdDomCB(action="ok", id=service.id, arg=ORIGIN_MENU))
-    await admin.click_data(AdDomCB(action="rskip", id=service.id, arg=ORIGIN_MENU))
+    await admin.click_data(AdDomCB(action="no", id=sid, arg=ORIGIN_MENU))
+    await admin.click_data(AdDomCB(action="ok", id=sid, arg=ORIGIN_MENU))
+    await admin.click_data(AdDomCB(action="rskip", id=sid, arg=ORIGIN_MENU))
     assert texts.ADMIN_HANDLED in admin.alerts()
     assert await balance(session, tg.user_id) == 500_000
     assert await invoice_count(session, InvoiceKind.REFUND) == 1
@@ -300,16 +301,17 @@ async def test_two_admins_and_reject_race(tg, admin, session, app, fake_whois):
     await make_user(session, tg.user_id, balance=400_000)
     await place_order(tg, "free.com")
     [service] = await domain_services(session)
+    sid = service.id
     assert texts.BTN_ADM_APPROVE_ORDER in admin2.screen().labels()
 
     await admin.click(texts.BTN_ADM_REJECT)  # admin 1 starts typing a reason...
     await admin2.click(texts.BTN_ADM_APPROVE_ORDER)  # ...admin 2 approves meanwhile
     await admin.send("ظرفیت تکمیل است")
     assert texts.ADMIN_HANDLED in admin.screen().text
-    service, order = await load(session, service.id)
+    service, order = await load(session, sid)
     assert service.status == ServiceStatus.ACTIVE.value and order.status == DomainStatus.AWAITING_NS.value
     assert await balance(session, tg.user_id) == 0
-    await admin2.click_data(AdDomCB(action="ok", id=service.id, arg=ORIGIN_MENU))
+    await admin2.click_data(AdDomCB(action="ok", id=sid, arg=ORIGIN_MENU))
     assert texts.ADMIN_HANDLED in admin2.alerts()
     approvals = [t for t in tg.texts() if "دامنه‌ی شما ثبت شد" in t]
     assert len(approvals) == 1
@@ -416,7 +418,7 @@ async def test_foreign_domain_is_refused(tg, session):
     await make_user(session, owner, balance=5_000_000)
     await make_tld(session, "com")
     service = await make_domain(session, owner, "theirs.com", status=DomainStatus.NS_REVIEW, requested=["a.b.com", "c.d.com"])
-    expires = service.expires_at
+    expires, sid = service.expires_at, service.id
     await tg.send("/start")
     for action in ("view", "ns", "renew", "whois", "nscancel"):
         await tg.click_data(ServiceCB(kind="domain", id=service.id, action=action))
@@ -430,7 +432,7 @@ async def test_foreign_domain_is_refused(tg, session):
         await tg.click_data(cb)
     assert tg.alerts().count(common.NOT_ALLOWED) == 9
     assert all("theirs.com" not in t for t in tg.texts())
-    service, order = await load(session, service.id)
+    service, order = await load(session, sid)
     assert service.expires_at == expires and order.status == DomainStatus.NS_REVIEW.value
     assert await balance(session, tg.user_id) == 5_000_000
     assert await balance(session, owner) == 5_000_000
@@ -442,7 +444,6 @@ async def test_my_domains_list_and_whois_view(tg, session, fake_whois):
     await make_user(session, tg.user_id)
     service = await make_domain(session, tg.user_id, "taken.com", nameservers=["ns1.taken.com", "ns2.taken.com"])
     await make_domain(session, tg.user_id, "gone.com", status=DomainStatus.REJECTED, service_status=ServiceStatus.CANCELLED)
-    await make_domain(session, 5002, "other.com") if False else None
     await tg.send("/start")
     await tg.click(common.BTN_BUY_DOMAIN)
     await tg.click(texts.BTN_MY_DOMAINS)
@@ -476,10 +477,11 @@ async def test_renew_with_double_click_protection(tg, admin, session):
     details = tg.screen()
     assert "900,000" in details.text and common.BTN_DISCOUNT in details.labels()
     pay = details.find(texts.BTN_PAY_RENEW)
+    sid = service.id
     await tg.click(texts.BTN_PAY_RENEW)
     assert "با موفقیت تمدید شد" in tg.screen().text
     assert await balance(session, tg.user_id) == 100_000
-    service, _ = await load(session, service.id)
+    service, _ = await load(session, sid)
     assert abs((service.expires_at - (old + timedelta(days=730))).total_seconds()) < 2
     assert service.reminders_sent == []
     renewal = (await session.execute(select(Invoice).where(Invoice.kind == "renewal"))).scalar_one()

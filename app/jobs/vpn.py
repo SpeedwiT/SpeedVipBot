@@ -155,7 +155,9 @@ async def sync_all(app: App, bot: Bot) -> dict[str, int]:
                 for panel in (await session.execute(select(Panel).where(Panel.id.in_(panel_ids)))).scalars()
             }
 
-            async def fetch(account: VpnAccount) -> tuple[VpnUserInfo | None, str | None]:
+            async def fetch(
+                account: VpnAccount, panels: dict[int, Panel] = panels
+            ) -> tuple[VpnUserInfo | None, str | None]:
                 panel = panels.get(account.panel_id or 0)
                 if panel is None:
                     return None, "no_panel"

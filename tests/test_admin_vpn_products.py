@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from aiogram.methods import SendMessage
-from aiogram.types import Chat, MessageOriginHiddenUser, MessageOriginUser
+from aiogram.types import MessageOriginHiddenUser, MessageOriginUser
 from aiogram.types import User as TgUser
 from sqlalchemy import select
 
@@ -485,4 +485,3 @@ async def test_user_message_in_admin_chat_is_not_a_form(tg, session):
     """A regular user never enters the admin forms (no state, so text goes to the main menu)."""
     await tg.send("hello")
     assert common.BTN_WALLET in tg.screen().labels()
-    assert Chat  # imported for completeness of message construction helpers

@@ -1,19 +1,24 @@
 """Server CLI `scripts/vipbot`: driven through its numeric menus with stub binaries (no real Docker).
 
 `docker`, `curl`, `apt-get` and `systemctl` are replaced by small stub programs on PATH that log
-their arguments and print canned output. The update tests use real git with local repositories.
+their arguments and print canned output. The fake `docker` also emulates the app's backup tool
+(`python -m app.tools.backup ...` run with `compose exec`/`compose run`) on the project's backups
+directory. The update tests use real git with local repositories (origin + clone).
 The helpers here are shared with tests/test_install.py.
 """
 
 from __future__ import annotations
 
 import gzip
+import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import time
 from pathlib import Path
 
@@ -30,9 +35,10 @@ PG_PASSWORD = "pg-secret-0123456789abcdef"
 REDIS_PASSWORD = "redis-secret-0123456789abcdef"
 SECRET_KEY = Fernet.generate_key().decode()
 AI_KEY = "sk-or-v1-" + "a1b2c3d4" * 8
+TOOL = ["python", "-m", "app.tools.backup"]
 
 FAKE_DOCKER = r"""#!{python}
-import json, os, sys, time
+import datetime, io, json, os, sys, tarfile, time
 
 args = sys.argv[1:]
 state = os.environ["FAKE_STATE"]
@@ -45,24 +51,112 @@ def fail(msg="Cannot connect to the Docker daemon at unix:///var/run/docker.sock
     sys.exit(1)
 
 
+def fail_once(cmd):
+    if os.environ.get("FAKE_COMPOSE_FAIL") == cmd:
+        fail("compose " + cmd + " failed")
+    if os.environ.get("FAKE_COMPOSE_FAIL_ONCE") == cmd:
+        marker = os.path.join(state, "failed-once-" + cmd)
+        if not os.path.exists(marker):
+            open(marker, "w").close()
+            fail("compose " + cmd + " failed")
+
+
+def tool(via, project, argv):
+    backups = os.path.join(project, "backups")
+    with open(os.path.join(state, "tool.log"), "a") as fh:
+        fh.write(json.dumps({"via": via, "args": argv}) + "\n")
+    if os.environ.get("FAKE_TOOL_FAIL") == argv[0]:
+        fail("Error: database is not reachable")
+    host = lambda p: os.path.join(backups, os.path.basename(p))
+    cmd = argv[0]
+    if cmd == "create":
+        os.makedirs(backups, exist_ok=True)
+        now = int(time.time())
+        while True:
+            name = "speedvipbot-backup-%s.tar.gz" % time.strftime("%Y%m%d-%H%M%S", time.gmtime(now))
+            if not os.path.exists(os.path.join(backups, name)):
+                break
+            now += 1
+        manifest = json.dumps({"format": "speedvipbot-backup", "source": "cli"}).encode()
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            info = tarfile.TarInfo("manifest.json")
+            info.size = len(manifest)
+            tar.addfile(info, io.BytesIO(manifest))
+        with open(os.path.join(backups, name), "wb") as fh:
+            fh.write(buf.getvalue())
+        print("Backing up 12 tables ...")
+        if "--send" in argv:
+            print("Sent to 1 chat(s).")
+        print("OK /app/backups/%s %d" % (name, len(buf.getvalue())))
+    elif cmd == "inspect":
+        try:
+            with tarfile.open(host(argv[1])) as tar:
+                manifest = json.load(tar.extractfile("manifest.json"))
+            assert manifest["format"] == "speedvipbot-backup"
+        except Exception:
+            print("Invalid backup: this is not a SpeedVipBot backup file.")
+            sys.exit(2)
+        print("SpeedVipBot backup " + os.path.basename(argv[1]))
+        print("Created: 2026-10-20T10:00:00+00:00 | app 1.0.0 | users: 42")
+    elif cmd == "restore":
+        assert argv[2:] == ["--yes"], argv
+        with open(os.path.join(state, "restored.txt"), "a") as fh:
+            fh.write(argv[1] + "\n")
+        print("Restore complete: 12 tables, 1234 rows.")
+    elif cmd == "prune":
+        keep = int(argv[argv.index("--keep") + 1])
+        files = sorted((f for f in os.listdir(backups) if f.startswith("speedvipbot-backup-")), reverse=True)
+        for name in files[keep:]:
+            os.remove(os.path.join(backups, name))
+            print("Deleted " + name)
+    elif cmd == "auto":
+        path = os.path.join(state, "auto.json")
+        conf = json.load(open(path)) if os.path.exists(path) else {"enabled": True, "interval": 24, "keep": 10, "send": "on"}
+        rest = argv[1:]
+        for i, a in enumerate(rest):
+            if a == "--enable": conf["enabled"] = True
+            if a == "--disable": conf["enabled"] = False
+            if a == "--interval": conf["interval"] = int(rest[i + 1])
+            if a == "--keep": conf["keep"] = int(rest[i + 1])
+            if a == "--send": conf["send"] = rest[i + 1]
+        json.dump(conf, open(path, "w"))
+        print("Automatic backups: %s | every %sh | keep %s | send to Telegram: %s" % (
+            "enabled" if conf["enabled"] else "disabled", conf["interval"], conf["keep"], conf["send"]))
+    elif cmd == "list":
+        pass
+    else:
+        fail("unknown tool command")
+
+
 if os.environ.get("FAKE_DOCKER_MODE") == "fail":
     fail()
 if not args:
     fail("usage")
 if args[0] == "compose":
     rest = args[1:]
+    project = ""
     while rest and rest[0] in ("--project-directory", "-f"):
+        if rest[0] == "--project-directory":
+            project = rest[1]
         rest = rest[2:]
     cmd, rest = rest[0], rest[1:]
-    if os.environ.get("FAKE_COMPOSE_FAIL") == cmd:
-        fail("compose " + cmd + " failed")
+    fail_once(cmd)
     if cmd == "version":
         print("2.29.7" if "--short" in rest else "Docker Compose version v2.29.7")
     elif cmd == "ps":
+        crash = os.environ.get("FAKE_BOT_CRASH")
         if "-q" in rest:
-            print("cid_bot" if "bot" in rest else "cid_postgres\ncid_redis\ncid_bot\ncid_worker")
+            if "--status" in rest and os.environ.get("FAKE_BOT_STOPPED"):
+                pass
+            elif "bot" in rest:
+                print("cid_bot")
+            else:
+                print("cid_postgres\ncid_redis\ncid_bot\ncid_worker")
         elif any("ExitCode" in a for a in rest):
-            print("migrate exited 0\npostgres running 0\nredis running 0\nbot running 0\nworker running 0")
+            print("migrate exited 0\npostgres running 0\nredis running 0")
+            print("bot restarting 1" if crash else "bot running 0")
+            print("worker running 0")
         else:
             print("SERVICE    STATE     STATUS")
             print("bot        running   Up 2 hours")
@@ -70,16 +164,14 @@ if args[0] == "compose":
             print("postgres   running   Up 2 hours (healthy)")
             print("redis      running   Up 2 hours (healthy)")
             print("worker     running   Up 2 hours")
-    elif cmd == "exec":
+    elif cmd in ("exec", "run"):
         i = 0
         while rest[i].startswith("-"):
             i += 2 if rest[i] in ("-e", "--env", "-u", "--user", "-w", "--workdir") else 1
         service, command = rest[i], rest[i + 1:]
         prog = command[0]
-        if prog == "pg_dump":
-            if os.environ.get("FAKE_PGDUMP_FAIL"):
-                fail("pg_dump: error: connection to server on socket failed")
-            sys.stdout.write("--\n-- PostgreSQL database dump\n--\n\nCREATE TABLE demo (id integer);\n")
+        if command[:3] == ["python", "-m", "app.tools.backup"]:
+            tool(cmd, project, command[3:])
         elif prog == "psql":
             if "-Atc" in command:
                 print("8473 kB")
@@ -112,13 +204,13 @@ elif args[0] in ("image", "info"):
 elif args[0] == "volume":
     sys.exit(1)
 elif args[0] == "inspect":
-    print("running 0")
+    print("restarting 3" if os.environ.get("FAKE_BOT_CRASH") else "running 0")
 else:
     fail("unknown docker command " + args[0])
 """
 
 FAKE_CURL = r"""#!{python}
-import json, os, re, sys
+import json, os, re, shutil, sys
 
 argv = sys.argv[1:]
 state = os.environ["FAKE_STATE"]
@@ -145,6 +237,13 @@ if os.environ.get("FAKE_CURL_OFFLINE"):
     if "-w" in argv:
         sys.stdout.write("\n000")
     sys.exit(7)
+if "-o" in argv:  # download
+    target = argv[argv.index("-o") + 1]
+    if "missing" in url:
+        sys.stderr.write("curl: (22) The requested URL returned error: 404\n")
+        sys.exit(22)
+    shutil.copy(os.environ["FAKE_DOWNLOAD_FILE"], target)
+    sys.exit(0)
 code, body = 404, {"ok": False, "description": "Not Found"}
 m = re.search(r"/bot([^/]+)/(\w+)$", url)
 if m:
@@ -154,12 +253,6 @@ if m:
         code, body = 401, {"ok": False, "error_code": 401, "description": "Unauthorized"}
     elif method == "getMe":
         code, body = 200, {"ok": True, "result": {"id": 1, "is_bot": True, "username": "FakeVipBot"}}
-    elif method == "sendDocument":
-        blocked = os.environ.get("FAKE_TG_BLOCKED", "").split(",")
-        if forms.get("chat_id") in blocked:
-            code, body = 403, {"ok": False, "error_code": 403, "description": "Forbidden: bot was blocked by the user"}
-        else:
-            code, body = 200, {"ok": True, "result": {"message_id": 7}}
 elif url.endswith("/api/v1/key"):
     if os.environ.get("FAKE_OR_BAD"):
         code, body = 401, {"error": {"message": "No auth credentials found", "code": 401}}
@@ -206,24 +299,25 @@ def base_env(base: Path, stubs: Path, state: Path, **extra: str) -> dict[str, st
         "TERM": "dumb",
         "FAKE_STATE": str(state),
         "VIPBOT_ALLOW_NONROOT": "1",
+        "VIPBOT_WAIT_INTERVAL": "0",
         "GIT_CONFIG_NOSYSTEM": "1",
     }
     env.update(extra)
     return env
 
 
-def docker_calls(state: Path) -> list[list[str]]:
-    log = state / "docker.log"
-    if not log.exists():
+def read_jsonl(path: Path) -> list:
+    if not path.exists():
         return []
-    return [json.loads(line) for line in log.read_text().splitlines()]
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def docker_calls(state: Path) -> list[list[str]]:
+    return read_jsonl(state / "docker.log")
 
 
 def curl_calls(state: Path) -> list[dict]:
-    log = state / "curl.log"
-    if not log.exists():
-        return []
-    return [json.loads(line) for line in log.read_text().splitlines()]
+    return read_jsonl(state / "curl.log")
 
 
 def compose_calls(state: Path, project: Path) -> list[list[str]]:
@@ -254,6 +348,22 @@ def git(cwd: Path, *args: str, env: dict[str, str] | None = None) -> str:
     ).stdout.strip()
 
 
+def make_tool_backup(path: Path, valid: bool = True) -> Path:
+    """A file in the app backup format as far as the fake tool checks it (tar.gz with a manifest)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not valid:
+        path.write_bytes(gzip.compress(b"this is not a backup"))
+        return path
+    manifest = json.dumps({"format": "speedvipbot-backup"}).encode()
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        info = tarfile.TarInfo("manifest.json")
+        info.size = len(manifest)
+        tar.addfile(info, io.BytesIO(manifest))
+    path.write_bytes(buf.getvalue())
+    return path
+
+
 # ----------------------------------------------------------------------------- fixtures
 
 
@@ -261,6 +371,7 @@ class Cli:
     def __init__(self, base: Path, project: Path) -> None:
         self.base = base
         self.project = project
+        self.backups = project / "backups"
         self.stubs, self.state = make_stubs(base)
         self.env_file = project / ".env"
 
@@ -279,15 +390,29 @@ class Cli:
     def compose(self) -> list[list[str]]:
         return compose_calls(self.state, self.project)
 
+    def tool(self) -> list[dict]:
+        return read_jsonl(self.state / "tool.log")
+
+    def tool_args(self) -> list[list[str]]:
+        return [c["args"] for c in self.tool()]
+
     def curl(self) -> list[dict]:
         return curl_calls(self.state)
 
     def env(self) -> dict[str, str]:
         return env_lines(self.env_file.read_text())
 
+    def restored(self) -> list[str]:
+        path = self.state / "restored.txt"
+        return path.read_text().split() if path.exists() else []
+
 
 def write_project(project: Path) -> None:
     (project / "app").mkdir(parents=True)
+    (project / "migrations" / "versions").mkdir(parents=True)
+    (project / "migrations" / "versions" / "0001_initial.py").write_text("revision = '0001'\n")
+    (project / "scripts").mkdir()
+    shutil.copy(VIPBOT, project / "scripts" / "vipbot")
     shutil.copy(ROOT / "docker-compose.yml", project / "docker-compose.yml")
     shutil.copy(ROOT / "app" / "__init__.py", project / "app" / "__init__.py")
     shutil.copy(ROOT / ".gitignore", project / ".gitignore")
@@ -329,8 +454,7 @@ def repo_cli(tmp_path: Path) -> tuple[Cli, Path]:
     git(tmp_path, "clone", "-q", "--bare", str(seed), str(origin))
     project = tmp_path / "SpeedVipBot"
     git(tmp_path, "clone", "-q", str(origin), str(project))
-    shutil.rmtree(project / "app")
-    git(project, "checkout", "-q", "--", "app")
+    shutil.copy(seed / ".gitignore", project / ".gitignore")
     env_src = tmp_path / "envsrc"
     write_project(env_src)
     shutil.copy(env_src / ".env", project / ".env")
@@ -339,16 +463,18 @@ def repo_cli(tmp_path: Path) -> tuple[Cli, Path]:
     return Cli(tmp_path, project), pusher
 
 
-def push_update(pusher: Path, version: str = "1.0.1") -> str:
+def push_update(pusher: Path, version: str = "1.0.1", migration: bool = False) -> str:
     init = pusher / "app" / "__init__.py"
-    init.write_text(init.read_text().replace('"1.0.0"', f'"{version}"'))
-    git(pusher, "commit", "-q", "-am", f"Release {version}")
+    init.write_text(re.sub(r'__version__ = "[^"]+"', f'__version__ = "{version}"', init.read_text()))
+    if migration:
+        (pusher / "migrations" / "versions" / f"{version.replace('.', '_')}.py").write_text("revision = 'x'\n")
+    git(pusher, "add", "-A")
+    git(pusher, "commit", "-q", "-m", f"Release {version}")
     git(pusher, "push", "-q", "origin", "HEAD:main")
     return git(pusher, "rev-parse", "HEAD")
 
 
 # ----------------------------------------------------------------------------- static checks
-
 
 def test_scripts_parse_with_bash() -> None:
     for script in (VIPBOT, INSTALL):
@@ -375,7 +501,8 @@ def test_scripts_are_executable_and_english_only() -> None:
 def test_help_version_and_unknown_command(cli: Cli) -> None:
     result = cli.run("help")
     assert result.returncode == 0
-    for word in ("status", "backup [--send]", "update", "logs [service]", "restart", "version"):
+    for word in ("status", "backup [send]", "restore <file> [--yes]", "import <path|url>", "update [--yes]",
+                 "logs [service]", "restart", "version"):
         assert word in result.stdout
     assert f"Project directory: {cli.project}" in result.stdout
 
@@ -394,7 +521,7 @@ def test_main_menu_invalid_input_is_reported_and_menu_shown_again(cli: Cli) -> N
     out = result.stdout
     assert out.count("SpeedVipBot control panel (v1.0.0)") == 4
     assert out.count("Invalid option") == 3
-    for item in ("1) System Status", "2) Backup DB", "3) Update Bot", "4) Live Logs", "5) Settings",
+    for item in ("1) System Status", "2) Backup & Restore", "3) Update Bot", "4) Live Logs", "5) Settings",
                  "6) Uninstall", "0) Exit"):
         assert item in out
     assert "Goodbye." in out
@@ -417,8 +544,6 @@ def test_missing_installation_is_reported(tmp_path: Path) -> None:
 
 def test_project_dir_is_found_through_the_symlink(cli: Cli) -> None:
     scripts = cli.project / "scripts"
-    scripts.mkdir()
-    shutil.copy(VIPBOT, scripts / "vipbot")
     bindir = cli.base / "bin"
     bindir.mkdir()
     (bindir / "vipbot").symlink_to(scripts / "vipbot")
@@ -586,9 +711,15 @@ def test_settings_submenu_invalid_option(cli: Cli) -> None:
 # ----------------------------------------------------------------------------- status
 
 
+
+
+# ----------------------------------------------------------------------------- status
+
+
 def test_status_reports_every_section(cli: Cli) -> None:
     cli.env_file.write_text(cli.env_file.read_text().replace(
         f"REDIS_PASSWORD={REDIS_PASSWORD}", "REDIS_PASSWORD='se$cret pass'"))
+    make_tool_backup(cli.backups / "speedvipbot-backup-20261020-100000.tar.gz")
     result = cli.run(input="1\n\n0\n")
     out = result.stdout
     assert result.returncode == 0, out
@@ -601,6 +732,7 @@ def test_status_reports_every_section(cli: Cli) -> None:
     assert "Worker:" in out and "alive (last heartbeat" in out
     assert "Database:" in out and "8473 kB" in out
     assert "v1.0.0" in out
+    assert "Backups:" in out and "speedvipbot-backup-20261020-100000.tar.gz" in out
     assert "Unexpected error" not in out
     # the Redis password from .env (quoted, with `$` and a space) is passed to redis-cli verbatim
     redis_args = json.loads((cli.state / "redis_args.json").read_text())
@@ -623,134 +755,243 @@ def test_status_survives_docker_errors(cli: Cli) -> None:
     assert "Unexpected error" not in out
 
 
-# ----------------------------------------------------------------------------- backups
+# ----------------------------------------------------------------------------- backup & restore
+
+BACKUP_MENU = ["1) Create backup now", "2) Create backup and send to Telegram", "3) List backups",
+               "4) Restore a backup", "5) Import a backup file", "6) Automatic backups",
+               "7) Delete old backups", "0) Back"]
 
 
-def test_backup_now_creates_gzip_dump(cli: Cli) -> None:
-    result = cli.run(input="2\n1\n0\n0\n")
+def backups_in(cli: Cli, pattern: str = "speedvipbot-backup-*.tar.gz") -> list[Path]:
+    return sorted(cli.backups.glob(pattern))
+
+
+def test_backup_menu_and_create_with_the_app_tool(cli: Cli) -> None:
+    result = cli.run(input="2\n9\n1\n0\n0\n")
+    out = result.stdout
+    assert result.returncode == 0, out
+    for item in BACKUP_MENU:
+        assert item in out
+    assert "Invalid option" in out
+    [backup] = backups_in(cli)
+    assert f"Backup created: {backup}" in out
+    assert "OK /app/backups" not in out  # the machine-readable line is not shown
+    # the bot runs: the tool is executed in it as the app user
+    assert ["exec", "-T", "-u", "vipbot", "bot", *TOOL, "create", "--source", "cli"] in cli.compose()
+    assert stat.S_IMODE(cli.backups.stat().st_mode) == 0o750
+
+
+def test_backup_runs_one_off_container_when_the_bot_is_stopped(cli: Cli) -> None:
+    result = cli.run("backup", env={"FAKE_BOT_STOPPED": "1"})
     assert result.returncode == 0, result.stdout
-    [backup] = list((cli.project / "backups").glob("vipbot-*.sql.gz"))
-    assert backup.name[len("vipbot-"):-len(".sql.gz")].replace("-", "").isdigit()
-    assert "PostgreSQL database dump" in gzip.decompress(backup.read_bytes()).decode()
-    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
-    assert f"Backup created: {backup}" in result.stdout
-    assert ["exec", "-T", "postgres", "pg_dump", "-U", "vipbot", "-d", "vipbot", "--clean", "--if-exists"] \
-        in cli.compose()
-    assert not list((cli.project / "backups").glob("*.partial"))
+    calls = cli.compose()
+    up = ["up", "-d", "--wait", "postgres", "redis"]
+    run = ["run", "--rm", "--no-deps", "-T", "bot", *TOOL, "create", "--source", "cli"]
+    assert up in calls and run in calls and calls.index(up) < calls.index(run)
+    assert len(backups_in(cli)) == 1
 
 
-def test_backup_subcommand_and_failure(cli: Cli) -> None:
-    result = cli.run("backup")
-    assert result.returncode == 0
-    assert len(list((cli.project / "backups").glob("*.sql.gz"))) == 1
+def test_backup_send_and_failure(cli: Cli) -> None:
+    result = cli.run(input="2\n2\n0\n0\n")
+    assert "Sent to 1 chat(s)." in result.stdout
+    assert cli.tool_args() == [["create", "--source", "cli", "--send"]]
+    assert cli.run("backup", "send").returncode == 0
+    assert cli.tool_args()[-1] == ["create", "--source", "cli", "--send"]
 
-    result = cli.run("backup", env={"FAKE_PGDUMP_FAIL": "1"})
+    result = cli.run("backup", env={"FAKE_TOOL_FAIL": "create"})
     assert result.returncode == 1
-    assert "Backup failed" in result.stdout
-    assert "connection to server on socket failed" in result.stdout
-    assert len(list((cli.project / "backups").iterdir())) == 1  # no partial file left behind
-
+    assert "Creating the backup failed" in result.stdout
+    assert "database is not reachable" in result.stdout
     # in the menu a failure returns to the submenu
-    result = cli.run(input="2\n1\n0\n0\n", env={"FAKE_PGDUMP_FAIL": "1"})
+    result = cli.run(input="2\n1\n0\n0\n", env={"FAKE_TOOL_FAIL": "create"})
     assert result.returncode == 0
     assert result.stdout.count("1) Create backup now") == 2
+    assert "Unexpected error" not in result.stdout
 
 
-def test_backup_sent_to_every_admin(cli: Cli) -> None:
-    cli.env_file.write_text(cli.env_file.read_text().replace("ADMIN_IDS=1000", "ADMIN_IDS=1000,2000"))
-    result = cli.run(input="2\n2\n0\n0\n", env={"FAKE_TG_BLOCKED": "2000"})
-    assert result.returncode == 0, result.stdout
-    [backup] = list((cli.project / "backups").glob("vipbot-*.sql.gz"))
-    calls = cli.curl()
-    assert [c["forms"]["chat_id"] for c in calls] == ["1000", "2000"]
-    for call in calls:
-        assert call["url"] == f"https://api.telegram.org/bot{OLD_TOKEN}/sendDocument"
-        assert call["forms"]["document"] == f"@{backup};filename={backup.name}"
-        assert "SpeedVipBot database backup" in call["forms"]["caption"]
-        assert "Size:" in call["forms"]["caption"]
-        assert not any(OLD_TOKEN in arg for arg in call["argv"])
-    assert "Sent to admin 1000." in result.stdout
-    assert "Could not send to admin 2000: Forbidden: bot was blocked by the user" in result.stdout
-
-
-def test_backup_send_honors_custom_bot_api_url(cli: Cli) -> None:
-    cli.env_file.write_text(cli.env_file.read_text().replace(
-        "TELEGRAM_API_URL=", "TELEGRAM_API_URL=http://tg-local.example:8081/"))
-    result = cli.run("backup", "--send")
-    assert result.returncode == 0, result.stdout
-    [call] = cli.curl()
-    assert call["url"] == f"http://tg-local.example:8081/bot{OLD_TOKEN}/sendDocument"
-
-
-def make_backups(cli: Cli, count: int) -> list[Path]:
-    backups = cli.project / "backups"
-    backups.mkdir(exist_ok=True)
-    files = []
-    now = time.time()
-    for i in range(count):
-        path = backups / f"vipbot-2026010{i + 1}-120000.sql.gz"
-        path.write_bytes(gzip.compress(f"-- dump {i}\nSELECT {i};\n".encode()))
-        os.utime(path, (now - (count - i) * 3600, now - (count - i) * 3600))
-        files.append(path)
-    return files  # oldest first
-
-
-def test_list_backups(cli: Cli) -> None:
+def test_list_backups_shows_full_and_old_dumps(cli: Cli) -> None:
     result = cli.run(input="2\n3\n\n0\n0\n")
     assert "No backups found" in result.stdout
-    files = make_backups(cli, 3)
+    old = cli.backups / "vipbot-20250101-000000.sql.gz"
+    cli.backups.mkdir()
+    old.write_bytes(gzip.compress(b"-- PostgreSQL database dump\n"))
+    os.utime(old, (time.time() - 3600, time.time() - 3600))
+    full = make_tool_backup(cli.backups / "speedvipbot-backup-20261020-100000.tar.gz")
+    (cli.backups / "notes.txt").write_text("ignored")
     result = cli.run(input="2\n3\n\n0\n0\n")
     out = result.stdout
-    assert f" 1) {files[2].name}" in out
-    assert f" 3) {files[0].name}" in out
+    assert f" 1) {full.name}" in out and "full backup" in out
+    assert f" 2) {old.name}" in out and "old SQL dump" in out
+    assert "notes.txt" not in out
 
 
-def test_delete_old_backups_keeps_the_newest(cli: Cli) -> None:
-    files = make_backups(cli, 5)
-    result = cli.run(input="2\n5\nabc\n2\n5\n2\n0\n0\n0\n")  # bad number, then keep 2 but answer No
-    assert "Invalid number" in result.stdout
-    assert all(f.exists() for f in files)
+def test_restore_full_backup(cli: Cli) -> None:
+    older = make_tool_backup(cli.backups / "speedvipbot-backup-20261001-100000.tar.gz")
+    os.utime(older, (time.time() - 7200, time.time() - 7200))
+    newest = make_tool_backup(cli.backups / "speedvipbot-backup-20261020-100000.tar.gz")
 
-    result = cli.run(input="2\n5\n2\n1\n0\n0\n")
-    assert "Deleted 3 old backup(s); kept the newest 2." in result.stdout
-    assert [f.exists() for f in files] == [False, False, False, True, True]
-
-    result = cli.run(input="2\n5\n9\n0\n0\n")
-    assert "Nothing to delete" in result.stdout
-
-
-def test_restore_backup(cli: Cli) -> None:
-    files = make_backups(cli, 2)
-    # cancel at the confirmation: nothing is stopped
-    result = cli.run(input="2\n4\n1\n0\n0\n0\n")
+    # cancel at the confirmation: nothing is stopped or restored
+    result = cli.run(input="2\n4\n2\n0\n0\n0\n")
     assert "Restore cancelled" in result.stdout
-    assert not cli.compose()
+    assert "SpeedVipBot backup speedvipbot-backup-20261001-100000.tar.gz" in result.stdout  # inspect output
+    assert ["stop", "bot", "worker"] not in cli.compose()
+    assert cli.restored() == []
 
-    # invalid pick
     result = cli.run(input="2\n4\n7\n0\n0\n")
     assert "Invalid option" in result.stdout
 
     result = cli.run(input="2\n4\n1\n1\n0\n0\n")
-    assert result.returncode == 0, result.stdout
-    assert (cli.state / "restored.sql").read_text() == "-- dump 1\nSELECT 1;\n"
+    out = result.stdout
+    assert result.returncode == 0, out
+    assert "REPLACES ALL current data" in out
+    assert cli.restored() == [f"/app/backups/{newest.name}"]
     calls = cli.compose()
-    dump = ["exec", "-T", "postgres", "pg_dump", "-U", "vipbot", "-d", "vipbot", "--clean", "--if-exists"]
+    safety = ["exec", "-T", "-u", "vipbot", "bot", *TOOL, "create", "--source", "cli"]
     stop = ["stop", "bot", "worker"]
-    restore = ["exec", "-T", "postgres", "psql", "-U", "vipbot", "-d", "vipbot", "-v", "ON_ERROR_STOP=1",
-               "--single-transaction", "-q"]
+    db_up = ["up", "-d", "--wait", "postgres", "redis"]
+    restore = ["run", "--rm", "--no-deps", "-T", "bot", *TOOL, "restore", f"/app/backups/{newest.name}", "--yes"]
     start = ["up", "-d", "bot", "worker"]
-    assert [c for c in calls if c in (dump, stop, restore, start)] == [dump, stop, restore, start]
-    assert list((cli.project / "backups").glob("vipbot-*-pre-restore.sql.gz"))
-    assert f"Database restored from {files[1].name}" in result.stdout
+    assert [c for c in calls if c in (safety, stop, db_up, restore, start)] == [safety, stop, db_up, restore, start]
+    assert "Safety backup: speedvipbot-backup-" in out
+    assert len(backups_in(cli)) == 3
+    assert "The data was restored" in out
 
 
-def test_restore_refuses_damaged_file(cli: Cli) -> None:
-    backups = cli.project / "backups"
-    backups.mkdir()
-    (backups / "vipbot-20260101-000000.sql.gz").write_bytes(b"garbage")
+def test_restore_refuses_invalid_backup(cli: Cli) -> None:
+    make_tool_backup(cli.backups / "speedvipbot-backup-20261020-100000.tar.gz", valid=False)
     result = cli.run(input="2\n4\n1\n0\n0\n")
-    assert "is damaged" in result.stdout
-    assert not cli.compose()
+    assert "Invalid backup" in result.stdout
+    assert "is not a valid backup; it cannot be restored" in result.stdout
+    assert ["stop", "bot", "worker"] not in cli.compose()
+
+
+def test_restore_old_sql_dump(cli: Cli) -> None:
+    dump = "--\n-- PostgreSQL database dump\n--\nSELECT 1;\n"
+    (cli.backups).mkdir()
+    (cli.backups / "vipbot-20250101-000000.sql.gz").write_bytes(gzip.compress(dump.encode()))
+    result = cli.run("restore", "vipbot-20250101-000000.sql.gz", "--yes")
+    assert result.returncode == 0, result.stdout
+    assert (cli.state / "restored.sql").read_text() == dump
+    assert ["exec", "-T", "postgres", "psql", "-U", "vipbot", "-d", "vipbot", "-v", "ON_ERROR_STOP=1",
+            "--single-transaction", "-q"] in cli.compose()
+    assert ["up", "-d", "bot", "worker"] in cli.compose()
+
+
+def test_restore_subcommand_imports_files_from_elsewhere(cli: Cli) -> None:
+    outside = make_tool_backup(cli.base / "downloads" / "backup from telegram.tar.gz")
+    result = cli.run("restore", str(outside), "--yes")
+    assert result.returncode == 0, result.stdout
+    [restored] = cli.restored()
+    assert restored.startswith("/app/backups/speedvipbot-backup-")
+    assert (cli.backups / Path(restored).name).exists()
+    assert outside.exists()  # the original file is copied, not moved
+
+    result = cli.run("restore", "nope.tar.gz", "--yes")
+    assert result.returncode == 1
+    assert "Backup not found" in result.stdout
+
+
+def test_import_from_path_then_not_now(cli: Cli) -> None:
+    src = make_tool_backup(cli.base / "my backup (1).tar.gz")
+    result = cli.run(input=f"2\n5\n1\n{src}\n0\n0\n0\n")
+    out = result.stdout
+    assert result.returncode == 0, out
+    [imported] = backups_in(cli)
+    assert f"Imported as {imported}" in out
+    assert "The backup is valid. Restore it now?" in out
+    assert stat.S_IMODE(imported.stat().st_mode) == 0o600
+    if os.geteuid() == 0:
+        assert imported.stat().st_uid == 1000
+    assert ["inspect", f"/app/backups/{imported.name}"] in cli.tool_args()
+    assert cli.restored() == []
+
+    # a standard name is kept; importing the same file again never overwrites it
+    std = make_tool_backup(cli.base / "speedvipbot-backup-20260101-010101.tar.gz")
+    assert cli.run("import", str(std)).returncode == 0
+    assert (cli.backups / std.name).exists()
+    result = cli.run("import", str(std))
+    assert result.returncode == 0
+    assert len(backups_in(cli)) == 3
+    assert "Restore it with: vipbot restore speedvipbot-backup-" in result.stdout
+
+
+def test_import_invalid_file_is_deleted(cli: Cli) -> None:
+    bad = make_tool_backup(cli.base / "fake.tar.gz", valid=False)
+    result = cli.run(input=f"2\n5\n1\n{bad}\n0\n0\n")
+    assert "not a valid SpeedVipBot backup" in result.stdout
+    assert backups_in(cli) == []
+    junk = cli.base / "photo.jpg"
+    junk.write_bytes(b"\xff\xd8\xff not a backup")
+    result = cli.run("import", str(junk))
+    assert result.returncode == 2
+    assert "not a SpeedVipBot backup" in result.stdout
+    assert [p for p in cli.backups.iterdir()] == []
+    result = cli.run("import", str(cli.base / "missing.tar.gz"))
+    assert result.returncode == 1
+    assert "File not found" in result.stdout
+
+
+def test_import_from_url_and_restore_now(cli: Cli) -> None:
+    download = make_tool_backup(cli.base / "dl" / "file.bin")
+    url = "https://files.example.com/b/speedvipbot-backup-20261021-111111.tar.gz?token=SECRET"
+    result = cli.run(input=f"2\n5\n2\n{url}\n1\n1\n0\n0\n", env={"FAKE_DOWNLOAD_FILE": str(download)})
+    out = result.stdout
+    assert result.returncode == 0, out
+    assert (cli.backups / "speedvipbot-backup-20261021-111111.tar.gz").exists()
+    assert "/app/backups/speedvipbot-backup-20261021-111111.tar.gz" in cli.restored()
+    [dl] = [c for c in cli.curl() if "-o" in c["argv"]]
+    assert dl["url"] == url
+    assert not any("SECRET" in a for a in dl["argv"])  # the URL is passed through curl's config
+
+    # a link without a file name: the type is detected from the content
+    result = cli.run("import", "https://drive.example.com/download?id=42", env={"FAKE_DOWNLOAD_FILE": str(download)})
+    assert result.returncode == 0, result.stdout
+    assert len(backups_in(cli)) == 3  # two imports + the safety backup of the restore
+
+    result = cli.run("import", "https://files.example.com/missing.tar.gz")
+    assert result.returncode == 1
+    assert "The download failed" in result.stdout
+    result = cli.run("import", "https://bad url/x")
+    assert result.returncode == 1
+    assert "Invalid URL" in result.stdout
+    assert not list(cli.backups.glob(".import-*"))
+
+
+def test_import_old_sql_dump_keeps_a_safe_name(cli: Cli) -> None:
+    dump = cli.base / "old db.sql.gz"
+    dump.write_bytes(gzip.compress(b"--\n-- PostgreSQL database dump\n--\n"))
+    assert cli.run("import", str(dump)).returncode == 0
+    assert cli.run("import", str(dump)).returncode == 0
+    names = sorted(p.name for p in cli.backups.glob("*.sql.gz"))
+    assert names[0].startswith("old_db-") and names[1] == "old_db.sql.gz"
+
+
+def test_automatic_backup_settings(cli: Cli) -> None:
+    answers = "2\n6\n2\n3\n999\n3\n6\n4\n5\n5\n2\n1\n0\n0\n0\n"
+    result = cli.run(input=answers)
+    out = result.stdout
+    assert result.returncode == 0, out
+    assert ["auto"] in cli.tool_args()
+    for args in (["auto", "--disable"], ["auto", "--interval", "6"], ["auto", "--keep", "5"],
+                 ["auto", "--send", "off"], ["auto", "--enable"]):
+        assert args in cli.tool_args(), args
+    assert ["auto", "--interval", "999"] not in cli.tool_args()
+    assert "Invalid number: enter a value from 1 to 168." in out
+    assert "Automatic backups: enabled | every 6h | keep 5 | send to Telegram: off" in out
+
+
+def test_delete_old_backups_with_the_tool(cli: Cli) -> None:
+    for day in range(1, 5):
+        make_tool_backup(cli.backups / f"speedvipbot-backup-2026100{day}-100000.tar.gz")
+    result = cli.run(input="2\n7\nabc\n7\n2\n0\n0\n0\n")  # bad number; then keep 2 but answer No
+    assert "Invalid number" in result.stdout
+    assert len(backups_in(cli)) == 4
+    result = cli.run(input="2\n7\n2\n1\n0\n0\n")
+    assert ["prune", "--keep", "2"] in cli.tool_args()
+    assert [p.name for p in backups_in(cli)] == ["speedvipbot-backup-20261003-100000.tar.gz",
+                                                 "speedvipbot-backup-20261004-100000.tar.gz"]
+    result = cli.run(input="2\n7\n9\n0\n0\n")
+    assert "Nothing to delete" in result.stdout
 
 
 # ----------------------------------------------------------------------------- logs / restart
@@ -794,7 +1035,7 @@ def test_uninstall_cancel_does_nothing(cli: Cli) -> None:
 
 
 def test_uninstall_keeps_backups(cli: Cli) -> None:
-    make_backups(cli, 2)
+    make_tool_backup(cli.backups / "speedvipbot-backup-20261001-100000.tar.gz")
     bindir = cli.base / "bin"
     bindir.mkdir()
     (bindir / "vipbot").symlink_to(VIPBOT)
@@ -808,11 +1049,11 @@ def test_uninstall_keeps_backups(cli: Cli) -> None:
     assert not cli.project.exists()
     assert not (bindir / "vipbot").is_symlink()
     kept = sorted(p.name for p in keep.iterdir())
-    assert len(kept) == 3 and any(name.endswith("-final.sql.gz") for name in kept)
+    assert len(kept) == 2  # the old backup + the final one
 
 
 def test_uninstall_delete_backups(cli: Cli) -> None:
-    make_backups(cli, 1)
+    make_tool_backup(cli.backups / "speedvipbot-backup-20261001-100000.tar.gz")
     keep = cli.base / "kept-backups"
     result = cli.run(input="6\n1\n2\n", env={"VIPBOT_BACKUP_KEEP_DIR": str(keep),
                                              "VIPBOT_BIN_DIR": str(cli.base / "nobin")})
@@ -830,21 +1071,27 @@ def test_uninstall_aborts_when_docker_fails(cli: Cli) -> None:
 # ----------------------------------------------------------------------------- update (real git)
 
 
-def test_update_installs_new_commits(repo_cli: tuple[Cli, Path]) -> None:
+def test_update_installs_new_commits_and_restarts_the_cli(repo_cli: tuple[Cli, Path]) -> None:
     cli, pusher = repo_cli
+    bindir = cli.base / "bin"
     new_head = push_update(pusher)
-    result = cli.run(input="3\n1\n0\n")
+    result = cli.run(input="3\n1\n0\n", env={"VIPBOT_BIN_DIR": str(bindir)})
     out = result.stdout
     assert result.returncode == 0, out
-    assert "1 new commit(s) available on origin/main" in out
-    assert "Release 1.0.1" in out
+    assert "Installed version: v1.0.0" in out
+    assert "1 new commit(s) on origin/main" in out and "Release 1.0.1" in out
     assert git(cli.project, "rev-parse", "HEAD") == new_head
-    assert "SpeedVipBot is now v1.0.1" in out
+    assert "SpeedVipBot updated: v1.0.0" in out and "-> v1.0.1" in out
     calls = cli.compose()
-    assert ["build", "--pull"] in calls and ["up", "-d"] in calls
-    assert calls.index(["build", "--pull"]) < calls.index(["up", "-d"])
+    backup = ["exec", "-T", "-u", "vipbot", "bot", *TOOL, "create", "--source", "cli"]
+    order = [backup, ["build", "--pull"], ["up", "-d", "--remove-orphans"]]
+    assert [c for c in calls if c in order] == order
     assert ["image", "prune", "-f"] in docker_calls(cli.state)
-    assert list((cli.project / "backups").glob("vipbot-*-pre-update.sql.gz"))
+    assert "The bot and the worker are running." in out
+    # the CLI symlink is re-installed and the updated CLI is started again
+    assert (bindir / "vipbot").resolve() == (cli.project / "scripts" / "vipbot").resolve()
+    assert "Restarting vipbot with the updated version" in out
+    assert out.count("SpeedVipBot control panel (v1.0.1)") == 1
     assert git(cli.project, "status", "--porcelain") == ""  # .env and backups/ are ignored
 
 
@@ -858,50 +1105,120 @@ def test_update_can_be_cancelled(repo_cli: tuple[Cli, Path]) -> None:
     assert not cli.compose()
 
 
-def test_update_without_new_commits(repo_cli: tuple[Cli, Path]) -> None:
+def test_update_when_already_up_to_date(repo_cli: tuple[Cli, Path]) -> None:
     cli, _ = repo_cli
     result = cli.run(input="3\n0\n0\n")
-    assert "already up to date" in result.stdout
+    assert "Already up to date" in result.stdout
+    assert "1) Rebuild anyway" in result.stdout
     assert not cli.compose()
     result = cli.run(input="3\n1\n0\n")
     assert ["build", "--pull"] in cli.compose()
+    assert "Rebuilt and restarted v1.0.0." in result.stdout
+    assert cli.run("update", "--yes").returncode == 0
 
 
-def test_update_with_local_changes_offers_stash(repo_cli: tuple[Cli, Path]) -> None:
+def test_update_with_local_changes_stash_or_discard(repo_cli: tuple[Cli, Path]) -> None:
     cli, pusher = repo_cli
-    new_head = push_update(pusher)
+    push_update(pusher)
     compose_file = cli.project / "docker-compose.yml"
-    compose_file.write_text(compose_file.read_text() + "# local edit\n")
+    original = compose_file.read_text()
+    compose_file.write_text(original + "# local edit\n")
 
     result = cli.run(input="3\n0\n0\n")
     assert "changed locally" in result.stdout and "docker-compose.yml" in result.stdout
-    assert git(cli.project, "rev-parse", "HEAD") != new_head
+    assert "1) Stash and continue" in result.stdout and "2) Discard local changes" in result.stdout
+    assert "Update cancelled" in result.stdout
 
     # no git identity is configured for root on a fresh server: stashing must still work
     result = cli.run(input="3\n1\n1\n0\n")
     assert result.returncode == 0, result.stdout
     assert "Local changes stashed" in result.stdout
-    assert git(cli.project, "rev-parse", "HEAD") == new_head
     assert "vipbot update" in git(cli.project, "stash", "list")
+    assert "1.0.1" in (cli.project / "app" / "__init__.py").read_text()
+
+    push_update(pusher, "1.0.2")
+    compose_file.write_text("broken\n")
+    result = cli.run(input="3\n2\n1\n0\n")
+    assert "Local changes discarded." in result.stdout
+    assert compose_file.read_text() == original
+    assert "1.0.2" in (cli.project / "app" / "__init__.py").read_text()
 
 
-def test_update_subcommand_is_non_interactive(repo_cli: tuple[Cli, Path]) -> None:
+def test_update_diverged_history_can_be_reset(repo_cli: tuple[Cli, Path]) -> None:
     cli, pusher = repo_cli
     new_head = push_update(pusher)
-    result = cli.run("update")
+    (cli.project / "local.txt").write_text("local commit\n")
+    git(cli.project, "add", "local.txt")
+    git(cli.project, "commit", "-q", "-m", "Local hack")
+    result = cli.run(input="3\n1\n0\n0\n")
+    assert "has diverged" in result.stdout
+    assert "Update cancelled" in result.stdout
+    result = cli.run(input="3\n1\n1\n0\n")
     assert result.returncode == 0, result.stdout
     assert git(cli.project, "rev-parse", "HEAD") == new_head
-    assert ["up", "-d"] in cli.compose()
 
-    # local changes are never stashed without asking
+
+def test_update_failure_rolls_back(repo_cli: tuple[Cli, Path]) -> None:
+    cli, pusher = repo_cli
+    old_head = git(cli.project, "rev-parse", "HEAD")
+    push_update(pusher)
+    result = cli.run(input="3\n1\n1\n0\n", env={"FAKE_COMPOSE_FAIL_ONCE": "build"})
+    out = result.stdout
+    assert "The Docker build failed" in out
+    assert "Rolling back to commit" in out
+    assert git(cli.project, "rev-parse", "HEAD") == old_head
+    assert "Rolled back to v1.0.0" in out
+    assert "Restarting vipbot" not in out
+    assert cli.restored() == []  # no migrations ran: no database restore offered
+
+
+def test_update_failure_after_migrations_offers_the_pre_update_backup(repo_cli: tuple[Cli, Path]) -> None:
+    cli, pusher = repo_cli
+    old_head = git(cli.project, "rev-parse", "HEAD")
+    push_update(pusher, migration=True)
+    result = cli.run(input="3\n1\n1\n1\n0\n", env={"FAKE_BOT_CRASH": "1"})
+    out = result.stdout
+    assert "do not stay up" in out
+    assert "Last log lines" in out
+    assert ["logs", "--no-color", "--tail=40", "migrate", "bot", "worker"] in cli.compose()
+    assert git(cli.project, "rev-parse", "HEAD") == old_head
+    [pre_update] = [a for a in cli.tool_args() if a[0] == "create"]
+    assert "changed the database structure" in out
+    [restored] = cli.restored()
+    assert restored.startswith("/app/backups/speedvipbot-backup-")
+
+
+def test_update_failure_can_keep_the_new_version(repo_cli: tuple[Cli, Path]) -> None:
+    cli, pusher = repo_cli
+    new_head = push_update(pusher)
+    result = cli.run(input="3\n1\n0\n0\n", env={"FAKE_BOT_CRASH": "1"})
+    assert "The new version was kept" in result.stdout
+    assert git(cli.project, "rev-parse", "HEAD") == new_head
+
+
+def test_update_subcommand(repo_cli: tuple[Cli, Path]) -> None:
+    cli, pusher = repo_cli
+    new_head = push_update(pusher)
+    result = cli.run("update", "--yes")
+    assert result.returncode == 0, result.stdout
+    assert git(cli.project, "rev-parse", "HEAD") == new_head
+    assert ["up", "-d", "--remove-orphans"] in cli.compose()
+    assert "Restarting vipbot" not in result.stdout
+
+    # --yes stashes local changes (never discards them) and rolls back automatically on failure
     push_update(pusher, "1.0.2")
     (cli.project / "docker-compose.yml").write_text("changed\n")
-    result = cli.run("update")
+    result = cli.run("update", "--yes", env={"FAKE_COMPOSE_FAIL_ONCE": "build"})
     assert result.returncode == 1
-    assert "Run vipbot interactively" in result.stdout
+    assert "Local changes stashed" in result.stdout
+    assert git(cli.project, "rev-parse", "HEAD") == new_head
+
+    # without --yes the questions are read from stdin
+    result = cli.run("update", input="0\n")
+    assert "Update cancelled" in result.stdout
 
 
 def test_update_outside_git_checkout(cli: Cli) -> None:
-    result = cli.run("update")
+    result = cli.run("update", "--yes")
     assert result.returncode == 1
     assert "not a git checkout" in result.stdout
