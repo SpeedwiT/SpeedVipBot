@@ -131,68 +131,70 @@ async def checkout(
 
     Raises InsufficientBalance (nothing is changed) or DiscountError (code became invalid meanwhile).
     """
-    if quote.discount_code_id is not None:
-        code = (
-            await session.execute(
-                select(DiscountCode).where(DiscountCode.id == quote.discount_code_id).with_for_update()
-            )
-        ).scalar_one_or_none()
-        await _check_code(session, code, user_id=user_id, kind=kind)
+    # One savepoint: InsufficientBalance / DiscountError leave nothing behind (no orphan PAID invoice).
+    async with session.begin_nested():
+        if quote.discount_code_id is not None:
+            code = (
+                await session.execute(
+                    select(DiscountCode).where(DiscountCode.id == quote.discount_code_id).with_for_update()
+                )
+            ).scalar_one_or_none()
+            await _check_code(session, code, user_id=user_id, kind=kind)
 
-    invoice = await create_invoice(
-        session,
-        user_id=user_id,
-        kind=invoice_kind,
-        method=PaymentMethod.WALLET,
-        amount=quote.final_price,
-        status=InvoiceStatus.PAID,
-        original_amount=quote.base_price,
-        discount_code_id=quote.discount_code_id,
-        product_id=product_id,
-        service_id=service_id,
-        description=title,
-    )
-    if quote.final_price > 0:
-        await change_balance(
+        invoice = await create_invoice(
             session,
-            user_id,
-            -quote.final_price,
-            reason=invoice_kind.value,
+            user_id=user_id,
+            kind=invoice_kind,
+            method=PaymentMethod.WALLET,
+            amount=quote.final_price,
+            status=InvoiceStatus.PAID,
+            original_amount=quote.base_price,
+            discount_code_id=quote.discount_code_id,
+            product_id=product_id,
+            service_id=service_id,
             description=title,
-            invoice_id=invoice.id,
         )
-    if quote.discount_code_id is not None:
-        code.used_count += 1  # type: ignore[union-attr]  # locked above
-        session.add(DiscountUsage(code_id=quote.discount_code_id, user_id=user_id, invoice_id=invoice.id))
-
-    result = CheckoutResult(invoice=invoice)
-    buyer = await session.get(User, user_id)
-    if buyer is not None and buyer.referred_by and quote.final_price > 0:
-        enabled, percent = await app.settings.get(K.REFERRAL_ENABLED), await app.settings.get(K.REFERRAL_PERCENT)
-        commission = quote.final_price * int(percent or 0) // 100 if enabled else 0
-        if commission > 0:
-            reward = await create_invoice(
-                session,
-                user_id=buyer.referred_by,
-                kind=InvoiceKind.REFERRAL,
-                method=PaymentMethod.SYSTEM,
-                amount=commission,
-                status=InvoiceStatus.PAID,
-                description=f"پورسانت خرید زیرمجموعه ({invoice.code})",
-            )
+        if quote.final_price > 0:
             await change_balance(
                 session,
-                buyer.referred_by,
-                commission,
-                reason=InvoiceKind.REFERRAL.value,
-                description=reward.description,
-                invoice_id=reward.id,
+                user_id,
+                -quote.final_price,
+                reason=invoice_kind.value,
+                description=title,
+                invoice_id=invoice.id,
             )
-            referrer = await session.get(User, buyer.referred_by)
-            if referrer is not None:
-                referrer.referral_earned += commission
-            result.referrer_id, result.referral_amount = buyer.referred_by, commission
-    await session.flush()
+        if quote.discount_code_id is not None:
+            code.used_count += 1  # type: ignore[union-attr]  # locked above
+            session.add(DiscountUsage(code_id=quote.discount_code_id, user_id=user_id, invoice_id=invoice.id))
+
+        result = CheckoutResult(invoice=invoice)
+        buyer = await session.get(User, user_id)
+        if buyer is not None and buyer.referred_by and quote.final_price > 0:
+            enabled, percent = await app.settings.get(K.REFERRAL_ENABLED), await app.settings.get(K.REFERRAL_PERCENT)
+            commission = quote.final_price * int(percent or 0) // 100 if enabled else 0
+            if commission > 0:
+                reward = await create_invoice(
+                    session,
+                    user_id=buyer.referred_by,
+                    kind=InvoiceKind.REFERRAL,
+                    method=PaymentMethod.SYSTEM,
+                    amount=commission,
+                    status=InvoiceStatus.PAID,
+                    description=f"پورسانت خرید زیرمجموعه ({invoice.code})",
+                )
+                await change_balance(
+                    session,
+                    buyer.referred_by,
+                    commission,
+                    reason=InvoiceKind.REFERRAL.value,
+                    description=reward.description,
+                    invoice_id=reward.id,
+                )
+                referrer = await session.get(User, buyer.referred_by)
+                if referrer is not None:
+                    referrer.referral_earned += commission
+                result.referrer_id, result.referral_amount = buyer.referred_by, commission
+        await session.flush()
     return result
 
 
@@ -221,8 +223,20 @@ async def create_service(
     return service
 
 
-async def refund(session: AsyncSession, invoice: Invoice, *, reason: str, admin_id: int | None = None) -> Invoice | None:
-    """Give a paid purchase back to the wallet (e.g. automatic delivery failed). Returns the refund invoice."""
+async def refund(
+    session: AsyncSession,
+    invoice: Invoice,
+    *,
+    reason: str,
+    admin_id: int | None = None,
+    revert_extras: bool = True,
+) -> Invoice | None:
+    """Give a paid purchase back to the wallet (e.g. automatic delivery failed). Returns the refund invoice.
+
+    With `revert_extras` the discount-code use is released and the inviter's commission for this purchase
+    is taken back (never below a zero balance)."""
+    if revert_extras:
+        await _revert_extras(session, invoice)
     if invoice.amount <= 0:
         return None
     refund_invoice = await create_invoice(
@@ -247,3 +261,43 @@ async def refund(session: AsyncSession, invoice: Invoice, *, reason: str, admin_
         created_by=admin_id,
     )
     return refund_invoice
+
+
+async def _revert_extras(session: AsyncSession, invoice: Invoice) -> None:
+    usage = (
+        await session.execute(select(DiscountUsage).where(DiscountUsage.invoice_id == invoice.id))
+    ).scalar_one_or_none()
+    if usage is not None:
+        code = (
+            await session.execute(select(DiscountCode).where(DiscountCode.id == usage.code_id).with_for_update())
+        ).scalar_one_or_none()
+        if code is not None and code.used_count > 0:
+            code.used_count -= 1
+        await session.delete(usage)
+
+    reward = (
+        await session.execute(
+            select(Invoice).where(
+                Invoice.kind == InvoiceKind.REFERRAL.value,
+                Invoice.status == InvoiceStatus.PAID.value,
+                Invoice.description == f"پورسانت خرید زیرمجموعه ({invoice.code})",
+            )
+        )
+    ).scalar_one_or_none()
+    if reward is None or reward.amount <= 0:
+        return
+    referrer = await session.get(User, reward.user_id, with_for_update=True, populate_existing=True)
+    take = min(reward.amount, referrer.balance) if referrer is not None else 0
+    if take > 0:
+        await change_balance(
+            session,
+            reward.user_id,
+            -take,
+            reason=InvoiceKind.REFUND.value,
+            description=f"لغو پورسانت خرید {invoice.code} (بازگشت وجه)",
+            invoice_id=reward.id,
+        )
+    if referrer is not None:
+        referrer.referral_earned = max(0, referrer.referral_earned - reward.amount)
+    reward.status = InvoiceStatus.CANCELLED.value
+    reward.admin_note = "لغو به دلیل بازگشت وجه خرید"
