@@ -17,7 +17,7 @@ from pydantic import SecretStr
 from sqlalchemy import select, text
 
 from app.core.context import RESTORE_FLAG_KEY, build_app
-from app.db.enums import InvoiceKind, InvoiceStatus, PaymentMethod, ProductKind, ServiceStatus
+from app.db.enums import InvoiceKind, InvoiceStatus, PaymentMethod, ProductKind
 from app.db.models import Invoice, Panel, Service, Setting, User, VpsServer
 from app.jobs import backup as jobs
 from app.services import backup as svc
