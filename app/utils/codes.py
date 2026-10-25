@@ -43,9 +43,26 @@ def valid_username(value: str) -> bool:
     return bool(USERNAME_RE.match(value)) and "__" not in value
 
 
+_PASSWORD_SYMBOLS = "@#%+=_-"
+
+
 def random_password(length: int = 16) -> str:
+    """Strong random password (meets strict panel policies such as Pasarguard's: >= 12 chars, 2 upper,
+    2 lower, 2 digits, 1 symbol). Symbols are shell/URL friendly."""
+    length = max(length, 12)
+    required = [
+        secrets.choice(string.ascii_uppercase),
+        secrets.choice(string.ascii_uppercase),
+        secrets.choice(string.ascii_lowercase),
+        secrets.choice(string.ascii_lowercase),
+        secrets.choice(string.digits),
+        secrets.choice(string.digits),
+        secrets.choice(_PASSWORD_SYMBOLS),
+    ]
     alphabet = string.ascii_letters + string.digits
-    return "".join(secrets.choice(alphabet) for _ in range(length))
+    chars = required + [secrets.choice(alphabet) for _ in range(length - len(required))]
+    secrets.SystemRandom().shuffle(chars)
+    return "".join(chars)
 
 
 def qr_png(data: str, scale: int = 8) -> bytes:

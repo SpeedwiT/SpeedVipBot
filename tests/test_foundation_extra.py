@@ -111,3 +111,59 @@ async def test_restore_flag_blocks_updates_before_db(tg, app):
     await tg.send("/start")
     async with app.session_factory() as session:
         assert await session.get(User, 5001) is not None
+
+
+def test_random_password_policy():
+    import string
+
+    from app.utils.codes import random_password
+
+    for _ in range(200):
+        pw = random_password()
+        assert len(pw) >= 12
+        assert sum(c in string.ascii_uppercase for c in pw) >= 2
+        assert sum(c in string.ascii_lowercase for c in pw) >= 2
+        assert sum(c in string.digits for c in pw) >= 2
+        assert any(c in "@#%+=_-" for c in pw)
+
+
+async def test_checkout_insufficient_leaves_nothing_and_refund_reverts_extras(session, app):
+    from sqlalchemy import func
+
+    from app.db.enums import InvoiceKind, InvoiceStatus
+    from app.db.models import DiscountCode, DiscountUsage, Invoice
+    from app.services.purchase import checkout, quote_price, refund
+    from app.services.wallet import InsufficientBalance
+
+    inviter = await make_user(session, 7101, balance=0)
+    buyer = await make_user(session, 7102, balance=50_000)
+    buyer.referred_by = inviter.id
+    code = DiscountCode(code="OFF10", percent=10, is_active=True)
+    session.add(code)
+    await session.commit()
+    code_id = code.id
+
+    quote = await quote_price(session, user_id=buyer.id, kind=ProductKind.VPN, base_price=500_000, code="OFF10")
+    try:
+        await checkout(session, app, user_id=buyer.id, kind=ProductKind.VPN, quote=quote, title="x")
+        raise AssertionError("expected InsufficientBalance")
+    except InsufficientBalance:
+        pass
+    await session.commit()
+    assert await session.scalar(select(func.count()).select_from(Invoice)) == 0
+
+    quote = await quote_price(session, user_id=buyer.id, kind=ProductKind.VPN, base_price=40_000, code="OFF10")
+    result = await checkout(session, app, user_id=buyer.id, kind=ProductKind.VPN, quote=quote, title="x")
+    await session.commit()
+    await session.refresh(inviter)
+    assert inviter.balance == 3_600  # 10% of 36,000
+    await refund(session, result.invoice, reason="delivery failed")
+    await session.commit()
+    session.expire_all()
+    assert (await session.get(User, 7102)).balance == 50_000
+    inviter = await session.get(User, 7101)
+    assert inviter.balance == 0 and inviter.referral_earned == 0
+    assert (await session.get(DiscountCode, code_id)).used_count == 0
+    assert await session.scalar(select(func.count()).select_from(DiscountUsage)) == 0
+    reward = (await session.execute(select(Invoice).where(Invoice.kind == InvoiceKind.REFERRAL.value))).scalar_one()
+    assert reward.status == InvoiceStatus.CANCELLED.value
