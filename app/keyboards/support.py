@@ -67,7 +67,7 @@ class AttCB(CallbackData, prefix="att"):
 
 
 class AtaCB(CallbackData, prefix="ata"):
-    """Admin AI. action: home | toggle | limit | extra | extra_clear | test | kb | kb_file."""
+    """Admin AI. action: home | toggle | limit | extra | extra_clear | test | test_end | kb | kb_file."""
 
     action: str
 
@@ -365,7 +365,7 @@ def admin_ai_extra(has_extra: bool) -> InlineKeyboardMarkup:
 
 
 def admin_ai_test_answer() -> InlineKeyboardMarkup:
-    return Kb().row(red(texts.BTN_AI_TEST_END, AtaCB(action="home"))).markup()
+    return Kb().row(red(texts.BTN_AI_TEST_END, AtaCB(action="test_end"))).markup()
 
 
 def admin_ai_kb() -> InlineKeyboardMarkup:

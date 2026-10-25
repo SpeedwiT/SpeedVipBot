@@ -269,7 +269,7 @@ class OpenRouterClient:
                     except ValueError as exc:
                         raise AIBadResponse("response is not JSON") from exc
                     return parse_response(data)
-            except asyncio.TimeoutError as exc:
+            except TimeoutError as exc:
                 raise AITimeout() from exc
             except aiohttp.ClientError as exc:
                 last_error = AIConnectionError(str(exc) or exc.__class__.__name__)

@@ -131,7 +131,7 @@ async def test_service_view_live_data_qr_links_and_refresh(tg, session, app, pan
     text = screen.text
     assert "جزئیات سرویس" in text and "<code>ali12</code>" in text
     assert "20 گیگ (ویژه تانل)" in text and common.SERVICE_STATUS["active"] in text
-    assert "5 گیگ از 20 گیگ (25٪)" in text and "▰▰▰" in text
+    assert "5 گیگ از 20 گیگ (25٪)" in text and "▰▰▱▱▱▱▱▱▱▱" in text
     assert "10 روز" in text and "https://sub.example.com/sub/ali12-tok" in text and "آخرین اتصال" in text
     styles = {b.text: b.style for b in screen.buttons()}
     assert styles[texts.BTN_QR] == "primary" and styles[texts.BTN_REFRESH] == "primary"

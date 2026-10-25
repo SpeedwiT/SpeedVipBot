@@ -1,0 +1,193 @@
+"""Shared helpers for the wallet/payments tests (fake Zarinpal/NowPayments servers, factories)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.enums import InvoiceKind, InvoiceStatus, PaymentMethod
+from app.db.models import Invoice, PaymentCard, User
+from app.services import wallet
+from app.services.payments import nowpayments, zarinpal
+from app.services.settings import K
+
+def luhn_valid(prefix: str) -> str:
+    """Complete a 15-digit prefix into a Luhn-valid 16-digit number."""
+    for last in "0123456789":
+        number = prefix + last
+        total = 0
+        for i, ch in enumerate(reversed(number)):
+            d = int(ch)
+            if i % 2 == 1:
+                d *= 2
+                if d > 9:
+                    d -= 9
+            total += d
+        if total % 10 == 0:
+            return number
+    raise AssertionError
+
+
+async def make_card(session: AsyncSession, number: str | None = None, **fields: Any) -> PaymentCard:
+    card = PaymentCard(
+        card_number=number or luhn_valid("603799759999999"),
+        holder_name=fields.pop("holder_name", "مهدی نباتی"),
+        bank_name=fields.pop("bank_name", "بانک ملی"),
+        **fields,
+    )
+    session.add(card)
+    await session.commit()
+    return card
+
+
+async def make_invoice(
+    session: AsyncSession,
+    user_id: int,
+    *,
+    amount: int = 100_000,
+    kind: InvoiceKind = InvoiceKind.TOPUP,
+    method: PaymentMethod = PaymentMethod.CARD,
+    status: InvoiceStatus = InvoiceStatus.PENDING,
+    **fields: Any,
+) -> Invoice:
+    if await session.get(User, user_id) is None:
+        session.add(User(id=user_id, full_name=f"User {user_id}"))
+        await session.flush()
+    fields.setdefault("gateway_data", {})
+    if status == InvoiceStatus.PENDING:
+        fields.setdefault("expires_at", datetime.now(timezone.utc) + timedelta(hours=1))
+    invoice = await wallet.create_invoice(
+        session, user_id=user_id, kind=kind, method=method, amount=amount, status=status, **fields
+    )
+    await session.commit()
+    return invoice
+
+
+async def reload(session: AsyncSession, model: Any, ident: Any) -> Any:
+    return await session.get(model, ident, populate_existing=True)
+
+
+async def balance(session: AsyncSession, user_id: int) -> int:
+    user = await session.get(User, user_id, populate_existing=True)
+    return user.balance if user else 0
+
+
+async def invoices(session: AsyncSession) -> list[Invoice]:
+    query = select(Invoice).order_by(Invoice.id).execution_options(populate_existing=True)
+    return list((await session.execute(query)).scalars().all())
+
+
+# ---------------------------------------------------------------- fake gateways
+
+
+class FakeZarinpal:
+    def __init__(self) -> None:
+        self.requests: list[dict[str, Any]] = []
+        self.verifies: list[dict[str, Any]] = []
+        self.request_error: int | None = None
+        self.verify_code: int = -51  # not paid yet
+        self.authority = "A0000000000000000000000000000wwOGYpd"
+
+    def app(self) -> web.Application:
+        application = web.Application()
+        application.router.add_post("/pg/v4/payment/request.json", self._request)
+        application.router.add_post("/pg/v4/payment/verify.json", self._verify)
+        return application
+
+    async def _request(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        self.requests.append(body)
+        if self.request_error is not None:
+            return web.json_response({"data": [], "errors": {"code": self.request_error, "message": "err", "validations": []}}, status=400)
+        return web.json_response({"data": {"code": 100, "message": "Success", "authority": self.authority, "fee": 0}, "errors": []})
+
+    async def _verify(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        self.verifies.append(body)
+        if self.verify_code in (100, 101):
+            return web.json_response(
+                {"data": {"code": self.verify_code, "message": "Verified", "ref_id": 201, "card_pan": "502229******5995"}, "errors": []}
+            )
+        return web.json_response({"data": [], "errors": {"code": self.verify_code, "message": "err"}}, status=400)
+
+
+class FakeNowPayments:
+    def __init__(self) -> None:
+        self.created: list[dict[str, Any]] = []
+        self.headers: list[str | None] = []
+        self.status = "waiting"
+        self.create_error: tuple[int, str] | None = None
+        self.actually_paid = 0.0
+
+    def app(self) -> web.Application:
+        application = web.Application()
+        application.router.add_post("/payment", self._create)
+        application.router.add_get("/payment/{pid}", self._get)
+        return application
+
+    async def _create(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        self.headers.append(request.headers.get("x-api-key"))
+        self.created.append(body)
+        if self.create_error:
+            status, code = self.create_error
+            return web.json_response({"status": False, "statusCode": status, "code": code, "message": "x"}, status=status)
+        return web.json_response(
+            {
+                "payment_id": "5745459419",
+                "payment_status": "waiting",
+                "pay_address": "TXYZaddress1234567890",
+                "price_amount": body["price_amount"],
+                "price_currency": "usd",
+                "pay_amount": 1.512345,
+                "pay_currency": body["pay_currency"],
+                "order_id": body["order_id"],
+                "network": "trx",
+                "payin_extra_id": None,
+            },
+            status=201,
+        )
+
+    async def _get(self, request: web.Request) -> web.Response:
+        return web.json_response(
+            {
+                "payment_id": request.match_info["pid"],
+                "payment_status": self.status,
+                "pay_address": "TXYZaddress1234567890",
+                "pay_amount": 1.512345,
+                "actually_paid": self.actually_paid,
+                "pay_currency": "usdttrc20",
+            }
+        )
+
+
+@pytest.fixture
+async def fake_zarinpal(monkeypatch, app):
+    fake = FakeZarinpal()
+    server = TestServer(fake.app())
+    await server.start_server()
+    monkeypatch.setattr(zarinpal, "BASE_URL_OVERRIDE", str(server.make_url("")).rstrip("/"))
+    await app.settings.set(K.ZARINPAL_ENABLED, True)
+    await app.settings.set(K.ZARINPAL_MERCHANT, "11111111-2222-3333-4444-555555555555")
+    await app.settings.set(K.CARD_ENABLED, False)
+    yield fake
+    await server.close()
+
+
+@pytest.fixture
+async def fake_nowpayments(monkeypatch, app):
+    fake = FakeNowPayments()
+    server = TestServer(fake.app())
+    await server.start_server()
+    monkeypatch.setattr(nowpayments, "BASE_URL_OVERRIDE", str(server.make_url("")).rstrip("/"))
+    await app.settings.set(K.NOWPAYMENTS_ENABLED, True)
+    await app.settings.set(K.NOWPAYMENTS_API_KEY, "NP-KEY-0123456789ABCDEF")
+    await app.settings.set(K.CARD_ENABLED, False)
+    yield fake
+    await server.close()

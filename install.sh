@@ -778,6 +778,14 @@ configure_env() {
   setup_secrets
   chmod 600 -- "$ENV_FILE"
   ok "Settings saved in $ENV_FILE (mode 600)."
+  # Backups (made in the bot, by the worker or with vipbot) live here; the containers see it as
+  # /app/backups and run as uid 1000.
+  mkdir -p -- "$INSTALL_DIR/backups"
+  chmod 750 -- "$INSTALL_DIR/backups"
+  if [[ $EUID -eq 0 ]]; then
+    chown 1000:1000 -- "$INSTALL_DIR/backups" 2>/dev/null || true
+  fi
+  ok "Backups directory: $INSTALL_DIR/backups"
 }
 
 install_cli() {
@@ -883,10 +891,11 @@ Next steps:
     payment cards / gateways -> support group -> force-join channels -> emojis.
 
 Server control panel (English menu):
- vipbot                  status, backups, update, live logs, settings, uninstall
+ vipbot                  status, backup & restore, update, live logs, settings, uninstall
  vipbot status           quick health report
- vipbot backup --send    back up the database and send it to the admins
- vipbot update           update to the latest version
+ vipbot backup send      create a backup and send it to Telegram
+ vipbot import <file>    add a backup file (path on this server or https:// URL)
+ vipbot update           update to the latest version (with automatic rollback)
  vipbot logs bot         follow the bot logs (Ctrl+C to stop)
 
 Note: the server must be outside Iran, because the Telegram API is blocked there.

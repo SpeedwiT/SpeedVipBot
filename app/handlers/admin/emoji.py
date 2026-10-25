@@ -73,7 +73,10 @@ def premium_entity(message: Message) -> tuple[str, str] | None:
     entities: list[MessageEntity] = list(message.entities or message.caption_entities or [])
     for entity in entities:
         if entity.type == "custom_emoji" and entity.custom_emoji_id:
-            fallback = entity.extract_from(text).strip() or "⭐️"
+            try:
+                fallback = entity.extract_from(text).strip() or "⭐️"
+            except (UnicodeDecodeError, ValueError):
+                fallback = "⭐️"
             return fallback[:MAX_EMOJI_LEN], entity.custom_emoji_id[:64]
     return None
 

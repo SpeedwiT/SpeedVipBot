@@ -1,14 +1,346 @@
 """Tutorials admin (section='tutorials'): FSM add (title -> content), list, delete, tutorial channel.
 
 Owner: feature E.
+
+List in display order -> detail (preview, move up/down, enable/disable, delete with confirmation);
+add form: title -> content (text, or photo/video/document/animation with caption; formatting kept with
+`html_text`) -> confirmation; tutorial channel form (@username or https://t.me/… link; clear button).
 """
 
 from __future__ import annotations
 
-from aiogram import Router
+from aiogram import Bot, F, Router
+from aiogram.fsm.context import FSMContext
+from aiogram.types import CallbackQuery, Message
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.context import App
+from app.db.models import Tutorial
 from app.filters import IsAdmin
+from app.handlers.user.tutorials import channel_link, normalize_channel, plain, show_tutorial
+from app.keyboards import support as kb
+from app.keyboards.common import AdminCB
+from app.services.ai import knowledge
+from app.services.settings import K
+from app.states.support import AdminTutorialForm
+from app.texts import common
+from app.texts import support as texts
+from app.ui.screen import render
+from app.utils.jalali import jdate
+from app.utils.text import esc
 
 router = Router(name="admin.tutorials")
 router.message.filter(IsAdmin())
 router.callback_query.filter(IsAdmin())
+
+NOT_COMMAND = ~F.text.startswith("/")
+TITLE_MAX = 64
+PREVIEW_CHARS = 600
+MEDIA_KINDS = ("photo", "video", "animation", "document")
+
+
+async def ordered(session: AsyncSession) -> list[Tutorial]:
+    return list(
+        (await session.execute(select(Tutorial).order_by(Tutorial.sort_order, Tutorial.id))).scalars().all()
+    )
+
+
+async def list_screen(app: App, session: AsyncSession) -> tuple[str, object]:
+    items = await ordered(session)
+    display, url = channel_link(await app.settings.get(K.TUTORIAL_CHANNEL))
+    channel = esc(display or url) if url else texts.ADMIN_CHANNEL_NONE
+    text = texts.ADMIN_TUTORIALS.format(
+        total=len(items),
+        active=sum(1 for t in items if t.is_active),
+        channel=channel,
+        hint=texts.ADMIN_TUTORIALS_HINT if items else texts.ADMIN_TUTORIALS_EMPTY,
+    )
+    return text, kb.admin_tutorials(items)
+
+
+async def show_list(event: Message | CallbackQuery, app: App, session: AsyncSession, notice: str = "") -> None:
+    text, markup = await list_screen(app, session)
+    await render(event, app, notice + text, markup)  # type: ignore[arg-type]
+
+
+def _preview(tutorial: Tutorial) -> str:
+    if not tutorial.text:
+        return texts.ADMIN_TUTORIAL_NO_TEXT
+    return plain(tutorial.text)[:PREVIEW_CHARS] + ("…" if len(tutorial.text) > PREVIEW_CHARS else "")
+
+
+async def show_detail(call: CallbackQuery, app: App, session: AsyncSession, tutorial: Tutorial) -> None:
+    items = await ordered(session)
+    ids = [t.id for t in items]
+    position = ids.index(tutorial.id) + 1 if tutorial.id in ids else 1
+    text = texts.ADMIN_TUTORIAL_VIEW.format(
+        title=esc(tutorial.title),
+        status=texts.ADMIN_TUTORIAL_ACTIVE if tutorial.is_active else texts.ADMIN_TUTORIAL_INACTIVE,
+        kind=texts.CONTENT_KINDS.get(tutorial.media_type or "text", tutorial.media_type or ""),
+        position=position,
+        total=len(items),
+        created=jdate(tutorial.created_at, app.config.tz),
+        preview=_preview(tutorial),
+    )
+    await render(call, app, text, kb.admin_tutorial_view(tutorial, position == 1, position == len(items)))
+
+
+async def _get(call: CallbackQuery, session: AsyncSession, tutorial_id: int) -> Tutorial | None:
+    tutorial = await session.get(Tutorial, tutorial_id, populate_existing=True)
+    if tutorial is None:
+        await call.answer(common.NOT_FOUND, show_alert=True)
+    return tutorial
+
+
+# --------------------------------------------------------------------------------------------- list / detail
+
+
+@router.callback_query(AdminCB.filter(F.section == "tutorials"))
+@router.callback_query(kb.AtuCB.filter(F.action == "home"))
+async def tutorials_home(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
+    await state.clear()
+    await show_list(call, app, session)
+
+
+@router.callback_query(kb.AtuCB.filter(F.action == "view"))
+async def tutorial_detail(call: CallbackQuery, callback_data: kb.AtuCB, app: App, session: AsyncSession, state: FSMContext) -> None:
+    await state.clear()
+    tutorial = await _get(call, session, callback_data.id)
+    if tutorial is None:
+        await show_list(call, app, session)
+        return
+    await show_detail(call, app, session, tutorial)
+
+
+@router.callback_query(kb.AtuCB.filter(F.action == "preview"))
+async def tutorial_preview(call: CallbackQuery, callback_data: kb.AtuCB, bot: Bot, app: App, session: AsyncSession) -> None:
+    tutorial = await _get(call, session, callback_data.id)
+    if tutorial is None:
+        return
+    await show_tutorial(call, app, bot, tutorial, kb.admin_tutorial_preview_back(tutorial.id))
+
+
+@router.callback_query(kb.AtuCB.filter(F.action.in_({"up", "down"})))
+async def tutorial_move(call: CallbackQuery, callback_data: kb.AtuCB, app: App, session: AsyncSession) -> None:
+    items = await ordered(session)
+    ids = [t.id for t in items]
+    if callback_data.id not in ids:
+        await call.answer(common.NOT_FOUND, show_alert=True)
+        await show_list(call, app, session)
+        return
+    index = ids.index(callback_data.id)
+    target = index - 1 if callback_data.action == "up" else index + 1
+    if not 0 <= target < len(items):
+        await call.answer(texts.ADMIN_TUTORIAL_EDGE)
+        await show_detail(call, app, session, items[index])
+        return
+    items[index], items[target] = items[target], items[index]
+    for order, item in enumerate(items):  # normalise the order (also fixes duplicates)
+        item.sort_order = order
+    await session.flush()
+    await call.answer(texts.ADMIN_TUTORIAL_MOVED)
+    await knowledge.invalidate(app)
+    await show_detail(call, app, session, items[target])
+
+
+@router.callback_query(kb.AtuCB.filter(F.action == "toggle"))
+async def tutorial_toggle(call: CallbackQuery, callback_data: kb.AtuCB, app: App, session: AsyncSession) -> None:
+    tutorial = await _get(call, session, callback_data.id)
+    if tutorial is None:
+        await show_list(call, app, session)
+        return
+    tutorial.is_active = not tutorial.is_active
+    await session.flush()
+    await knowledge.invalidate(app)
+    await show_detail(call, app, session, tutorial)
+
+
+@router.callback_query(kb.AtuCB.filter(F.action == "del"))
+async def tutorial_delete_ask(call: CallbackQuery, callback_data: kb.AtuCB, app: App, session: AsyncSession) -> None:
+    tutorial = await _get(call, session, callback_data.id)
+    if tutorial is None:
+        await show_list(call, app, session)
+        return
+    await render(
+        call,
+        app,
+        texts.ADMIN_TUTORIAL_DELETE_CONFIRM.format(title=esc(tutorial.title)),
+        kb.admin_tutorial_delete(tutorial.id),
+    )
+
+
+@router.callback_query(kb.AtuCB.filter(F.action == "del_ok"))
+async def tutorial_delete(call: CallbackQuery, callback_data: kb.AtuCB, app: App, session: AsyncSession) -> None:
+    tutorial = await session.get(Tutorial, callback_data.id, populate_existing=True)
+    if tutorial is None:  # double click / another admin
+        await call.answer(common.NOT_FOUND)
+        await show_list(call, app, session)
+        return
+    title = tutorial.title
+    await session.delete(tutorial)
+    await session.flush()
+    await knowledge.invalidate(app)
+    await show_list(call, app, session, texts.ADMIN_TUTORIAL_DELETED.format(title=esc(title)))
+
+
+# --------------------------------------------------------------------------------------------- add form
+
+
+def _cancel() -> object:
+    return kb.form_cancel(kb.AtuCB(action="home"))
+
+
+@router.callback_query(kb.AtuCB.filter(F.action == "add"))
+async def tutorial_add(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.clear()
+    await state.set_state(AdminTutorialForm.title)
+    await render(call, app, texts.ADMIN_TUTORIAL_TITLE_ASK.format(max=TITLE_MAX), _cancel())  # type: ignore[arg-type]
+
+
+@router.message(AdminTutorialForm.title, NOT_COMMAND)
+async def tutorial_title(message: Message, app: App, state: FSMContext) -> None:
+    ask = texts.ADMIN_TUTORIAL_TITLE_ASK.format(max=TITLE_MAX)
+    title = " ".join((message.text or "").split())
+    if message.text is None:
+        error = common.SEND_TEXT
+    elif not title:
+        error = texts.ADMIN_TUTORIAL_TITLE_EMPTY
+    elif len(title) > TITLE_MAX:
+        error = texts.ADMIN_TUTORIAL_TITLE_TOO_LONG.format(max=TITLE_MAX, length=len(title))
+    else:
+        error = ""
+    if error:
+        await render(message, app, error + "\n\n" + ask, _cancel())  # type: ignore[arg-type]
+        return
+    await state.update_data(title=title)
+    await state.set_state(AdminTutorialForm.content)
+    await render(message, app, texts.ADMIN_TUTORIAL_CONTENT_ASK.format(title=esc(title)), _cancel())  # type: ignore[arg-type]
+
+
+def _content(message: Message) -> tuple[str | None, str | None, str] | None:
+    """(media_type, file_id, html text) of the admin's message, or None if not accepted."""
+    if message.text is not None:
+        return None, None, message.html_text
+    if message.photo:
+        return "photo", message.photo[-1].file_id, message.html_text if message.caption else ""
+    if message.video:
+        return "video", message.video.file_id, message.html_text if message.caption else ""
+    if message.animation:
+        return "animation", message.animation.file_id, message.html_text if message.caption else ""
+    if message.document:
+        return "document", message.document.file_id, message.html_text if message.caption else ""
+    return None
+
+
+@router.message(AdminTutorialForm.content, NOT_COMMAND)
+async def tutorial_content(message: Message, app: App, state: FSMContext) -> None:
+    data = await state.get_data()
+    title = data.get("title")
+    if not title:
+        await state.clear()
+        await render(message, app, texts.ADMIN_TUTORIAL_FORM_EXPIRED, _cancel())  # type: ignore[arg-type]
+        return
+    ask = texts.ADMIN_TUTORIAL_CONTENT_ASK.format(title=esc(title))
+    content = _content(message)
+    if content is None:
+        await render(message, app, texts.ADMIN_TUTORIAL_CONTENT_INVALID + "\n\n" + ask, _cancel())  # type: ignore[arg-type]
+        return
+    media_type, file_id, text = content
+    if media_type is None and not (message.text or "").strip():
+        await render(message, app, texts.ADMIN_TUTORIAL_CONTENT_EMPTY + "\n\n" + ask, _cancel())  # type: ignore[arg-type]
+        return
+    await state.update_data(media_type=media_type, file_id=file_id, text=text)
+    await state.set_state(AdminTutorialForm.confirm)
+    length = len(message.text or message.caption or "")
+    await render(
+        message,
+        app,
+        texts.ADMIN_TUTORIAL_CONFIRM.format(
+            title=esc(title), kind=texts.CONTENT_KINDS.get(media_type or "text", ""), length=length
+        ),
+        kb.admin_tutorial_confirm(),
+    )
+
+
+@router.message(AdminTutorialForm.confirm, NOT_COMMAND)
+async def tutorial_confirm_typed(message: Message, app: App, state: FSMContext) -> None:
+    data = await state.get_data()
+    await render(
+        message,
+        app,
+        common.UNKNOWN_INPUT
+        + "\n\n"
+        + texts.ADMIN_TUTORIAL_CONFIRM.format(
+            title=esc(data.get("title", "")),
+            kind=texts.CONTENT_KINDS.get(data.get("media_type") or "text", ""),
+            length=len(plain(data.get("text") or "")),
+        ),
+        kb.admin_tutorial_confirm(),
+    )
+
+
+@router.callback_query(kb.AtuCB.filter(F.action == "save"))
+async def tutorial_save(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
+    if await state.get_state() != AdminTutorialForm.confirm.state:
+        await call.answer(texts.ADMIN_TUTORIAL_FORM_EXPIRED, show_alert=True)
+        await show_list(call, app, session)
+        return
+    data = await state.get_data()
+    await state.clear()  # cleared first: a double click cannot add the tutorial twice
+    if not data.get("title"):
+        await show_list(call, app, session)
+        return
+    max_order = (await session.execute(select(func.max(Tutorial.sort_order)))).scalar_one_or_none()
+    tutorial = Tutorial(
+        title=data["title"],
+        text=data.get("text") or "",
+        media_type=data.get("media_type"),
+        file_id=data.get("file_id"),
+        sort_order=(max_order if max_order is not None else -1) + 1,
+        is_active=True,
+    )
+    session.add(tutorial)
+    await session.flush()
+    await knowledge.invalidate(app)
+    await show_list(call, app, session, texts.ADMIN_TUTORIAL_SAVED.format(title=esc(tutorial.title)))
+
+
+# --------------------------------------------------------------------------------------------- channel
+
+
+async def _channel_ask(app: App) -> tuple[str, bool]:
+    display, url = channel_link(await app.settings.get(K.TUTORIAL_CHANNEL))
+    current = esc(display or url) if url else texts.ADMIN_CHANNEL_NONE
+    return texts.ADMIN_CHANNEL_ASK.format(current=current), bool(url)
+
+
+@router.callback_query(kb.AtuCB.filter(F.action == "channel"))
+async def channel_start(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.set_state(AdminTutorialForm.channel)
+    text, has_channel = await _channel_ask(app)
+    await render(call, app, text, kb.admin_channel(has_channel))
+
+
+@router.message(AdminTutorialForm.channel, NOT_COMMAND)
+async def channel_save(message: Message, app: App, session: AsyncSession, state: FSMContext) -> None:
+    value = normalize_channel(message.text or "") if message.text else None
+    if value is None:
+        text, has_channel = await _channel_ask(app)
+        await render(message, app, texts.ADMIN_CHANNEL_INVALID + "\n\n" + text, kb.admin_channel(has_channel))
+        return
+    await app.settings.set(K.TUTORIAL_CHANNEL, value)
+    await knowledge.invalidate(app)
+    await state.clear()
+    await show_list(message, app, session, texts.ADMIN_CHANNEL_SAVED.format(channel=esc(value)))
+
+
+@router.callback_query(kb.AtuCB.filter(F.action == "channel_clear"))
+async def channel_clear(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
+    await state.clear()
+    await app.settings.set(K.TUTORIAL_CHANNEL, None)
+    await knowledge.invalidate(app)
+    await show_list(call, app, session, texts.ADMIN_CHANNEL_CLEARED)
+
+
+__all__ = ["router"]

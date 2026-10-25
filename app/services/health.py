@@ -90,7 +90,7 @@ async def tcp_probe(host: str, port: int, timeout: float | None = None) -> Probe
     started = time.perf_counter()
     try:
         _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout or DIRECT_TIMEOUT)
-    except (asyncio.TimeoutError, TimeoutError):
+    except TimeoutError:
         return Probe(False, error="timeout")
     except ConnectionRefusedError:
         return Probe(False, error="refused")
@@ -175,7 +175,7 @@ async def check_host_tcp(app: App, host: str, port: int) -> tuple[list[NodeResul
                 break
     except CheckHostError:
         raise
-    except (aiohttp.ClientError, asyncio.TimeoutError, TimeoutError, ValueError, KeyError, TypeError) as exc:
+    except (aiohttp.ClientError, TimeoutError, ValueError, KeyError, TypeError) as exc:
         raise CheckHostError(str(exc) or exc.__class__.__name__) from exc
 
     nodes: list[NodeResult] = []
