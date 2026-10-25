@@ -34,6 +34,11 @@ async def _previous(app: App, chat_id: int) -> int | None:
     return int(value) if value else None
 
 
+async def remember_screen(app: App, chat_id: int, message_id: int) -> None:
+    """Register a message sent outside `render()` (video/document screens) as the chat's current screen."""
+    await _remember(app, chat_id, message_id)
+
+
 async def forget_screen(app: App, chat_id: int) -> None:
     with contextlib.suppress(Exception):
         await app.redis.delete(_KEY.format(chat_id=chat_id))

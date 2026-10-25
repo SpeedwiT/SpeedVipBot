@@ -7,9 +7,9 @@ Prefix registry (callback_data prefixes must be unique):
   top TopupCB         open wallet top-up with an amount (foundation shortcut; wallet feature)
   fj  ForceJoinCB     force-join check                  (foundation)
   al  AdminListCB     admin data browser (users / invoices / orders / ledger), shared by F, A, H
-  Feature prefixes: w*/aw* wallet, v*/av* VPN, s*/as* VPS, d*/ad* domains, r*/ar* reseller,
-  t*/at* tickets, ai*/aai* AI, tu*/atu* tutorials, au* users, ab* broadcast, ae* emoji,
-  af* force-join admin, ast* settings, adm* admins.
+  Feature prefixes: w*/aw* wallet, v*/av* VPN, x*/ax* VPS, d*/ad* domains, r*/ar* reseller,
+  tk*/q*/u*/at* support + AI + tutorials, h* admin shell (hst hu hb hs hc he ht hf hm),
+  bk* backups, dc* data center.
 """
 
 from __future__ import annotations

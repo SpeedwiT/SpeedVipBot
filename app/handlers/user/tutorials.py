@@ -28,7 +28,7 @@ from app.keyboards import support as kb
 from app.keyboards.common import MenuCB
 from app.services.settings import K
 from app.texts import support as texts
-from app.ui.screen import _remember, render
+from app.ui.screen import remember_screen, render
 from app.utils.text import esc
 
 logger = logging.getLogger(__name__)
@@ -151,7 +151,7 @@ async def show_tutorial(call: CallbackQuery, app: App, bot: Bot, tutorial: Tutor
     except TelegramBadRequest as exc:
         logger.warning("Tutorial %s media could not be sent: %s", tutorial.id, exc)
         sent = await bot.send_message(chat_id, plain(tutorial_text(tutorial, TEXT_LIMIT)), reply_markup=markup)
-    await _remember(app, chat_id, sent.message_id)
+    await remember_screen(app, chat_id, sent.message_id)
 
 
 @router.callback_query(MenuCB.filter(F.action == "tutorials"))

@@ -354,3 +354,30 @@ def test_button_labels_fit():
     for name in dir(texts):
         if name.startswith("BTN_"):
             assert len(getattr(texts, name)) <= MAX_LABEL, name
+
+
+async def test_receipt_review_in_support_group(tg, admin, app, session):
+    """Receipts go to the support group; admins approve/reject there (no private-chat user row)."""
+    group = -1009001
+    await app.settings.set(K.SUPPORT_CHAT_ID, group)
+    await make_card(session)
+    await _open_card_invoice(tg)
+    await tg.send_photo("group-receipt")
+    (first,) = await invoices(session)
+    assert any(invoice_code_in(r, first.code) for r in tg.sent(SendPhoto, chat_id=group))
+    await admin.click(texts.BTN_APPROVE, chat_id=group)
+    assert (await reload(session, Invoice, first.id)).status == InvoiceStatus.PAID
+    assert "تایید شد" in tg.screen(group).text and tg.screen(group).labels() == []
+
+    await _open_card_invoice(tg)
+    await tg.send_photo("group-receipt-2")
+    second = (await invoices(session))[-1]
+    await admin.click(texts.BTN_REJECT, chat_id=group)
+    await admin.send("رسید تکراری است", chat_id=group)
+    second = await reload(session, Invoice, second.id)
+    assert second.status == InvoiceStatus.REJECTED and second.admin_note == "رسید تکراری است"
+    assert "رد شد" in tg.screen(group).text
+
+
+def invoice_code_in(request, code: str) -> bool:
+    return code in (request.caption or "")
