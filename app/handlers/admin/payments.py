@@ -1343,9 +1343,19 @@ async def msg_form_wrong_type(message: Message, app: App, state: FSMContext) -> 
 
 
 @router.message(CardForm.confirm, NOT_COMMAND)
+async def msg_card_confirm_wrong(message: Message, app: App, state: FSMContext) -> None:
+    await _card_confirm(message, app, state)
+
+
 @router.message(PaymentSettingsForm.limit_confirm, NOT_COMMAND)
-async def msg_use_buttons(message: Message) -> None:
-    await message.answer(texts.USE_BUTTONS)
+async def msg_limits_confirm_wrong(message: Message, app: App, state: FSMContext) -> None:
+    data = await state.get_data()
+    if data.get("min") is None or data.get("max") is None:
+        await state.clear()
+        await render(message, app, texts.FORM_EXPIRED, kb.back_to_payments())
+        return
+    text = texts.LIMITS_CONFIRM.format(min=money(int(data["min"])), max=money(int(data["max"])))
+    await render(message, app, _with_note(texts.USE_BUTTONS, text), kb.limits_confirm())
 
 
 __all__ = ["luhn_ok", "router"]

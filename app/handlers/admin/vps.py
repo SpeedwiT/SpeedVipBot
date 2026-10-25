@@ -510,7 +510,6 @@ async def form_input(message: Message, app: App, session: AsyncSession, state: F
     raw = message.text.strip()
     try:
         if field.strict:
-            await _choices(app, session, field)
             matches = [v for v in form.get("choices") or [] if str(v) == to_en_digits(raw)]
             if not matches:
                 raise FormError(T.E_CHOICE)
