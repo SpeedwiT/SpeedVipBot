@@ -32,7 +32,7 @@ from app.services.settings import K
 from app.states.backup import BackupStates
 from app.texts import backup as t
 from app.texts import common
-from app.ui.screen import _remember as remember_screen  # no public helper yet (see CHANGE REQUESTS)
+from app.ui.screen import remember_screen
 from app.ui.screen import render
 from app.utils.jalali import jdatetime_str
 from app.utils.text import esc, num, parse_int, to_en_digits

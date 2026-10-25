@@ -29,7 +29,7 @@ from app.services import backup as svc
 from app.services.notify import notify_admins, safe_send
 from app.services.settings import K
 from app.texts import backup as t
-from app.ui.screen import _remember as remember_screen  # no public helper yet
+from app.ui.screen import remember_screen
 from app.utils.jalali import jdatetime_str
 from app.utils.text import esc, num
 
