@@ -1,10 +1,14 @@
-"""WHOIS availability checks over TCP port 43 (RFC 3912), fully async.
+"""Domain availability checks: RDAP over HTTPS first (RFC 9082/9083), classic WHOIS on TCP port 43 as
+fallback (RFC 3912). Fully async.
 
     result = await whois.check("example.com")
     result.available   # True (free) / False (registered) / None (unknown: no server, timeout, odd reply)
 
-The WHOIS server of a TLD comes from a built-in map of common registries, otherwise it is asked from
-`whois.iana.org` (its `refer:` / `whois:` line) and cached per TLD for the life of the process.
+RDAP works on servers where outgoing port 43 is blocked (common on VPS providers): the registry's RDAP
+base URL comes from a small built-in map or IANA's bootstrap file (`data.iana.org/rdap/dns.json`, cached
+24h); `GET {base}domain/{name}` answers 200 (registered) or 404 (free). TLDs without RDAP (e.g. .ir) and
+RDAP failures fall back to WHOIS. The WHOIS server of a TLD comes from a built-in map of common
+registries, otherwise it is asked from `whois.iana.org` (its `refer:` / `whois:` line) and cached per TLD.
 Servers may be given as "host" or "host:port"; tests inject a client pointing at a local fake server
 with `set_client(WhoisClient(servers={...}, iana_server="127.0.0.1", port=...))`.
 """
@@ -27,6 +31,14 @@ MAX_RESPONSE = 128 * 1024
 EXCERPT_LINES = 24
 EXCERPT_CHARS = 1500
 IANA_CACHE_TTL = 24 * 3600
+IANA_RDAP_BOOTSTRAP = "https://data.iana.org/rdap/dns.json"
+
+# RDAP base URLs known without the bootstrap file (the rest comes from IANA's bootstrap).
+DEFAULT_RDAP_SERVERS: dict[str, str] = {
+    "com": "https://rdap.verisign.com/com/v1/",
+    "net": "https://rdap.verisign.com/net/v1/",
+    "org": "https://rdap.publicinterestregistry.org/rdap/",
+}
 
 # Registry WHOIS servers of common TLDs (the rest is discovered through IANA).
 DEFAULT_SERVERS: dict[str, str] = {
@@ -279,6 +291,9 @@ class WhoisClient:
         port: int = WHOIS_PORT,
         timeout: float = DEFAULT_TIMEOUT,
         query_formats: dict[str, str] | None = None,
+        rdap: bool = True,
+        rdap_servers: dict[str, str] | None = None,
+        rdap_bootstrap_url: str | None = IANA_RDAP_BOOTSTRAP,
     ) -> None:
         self.servers = {k.lower(): v for k, v in (DEFAULT_SERVERS if servers is None else servers).items()}
         self.iana_server = iana_server
@@ -286,6 +301,12 @@ class WhoisClient:
         self.timeout = timeout
         self.query_formats = dict(QUERY_FORMATS if query_formats is None else query_formats)
         self._iana_cache: dict[str, tuple[str | None, float]] = {}
+        self.rdap = rdap
+        self.rdap_servers = {
+            k.lower(): v for k, v in (DEFAULT_RDAP_SERVERS if rdap_servers is None else rdap_servers).items()
+        }
+        self.rdap_bootstrap_url = rdap_bootstrap_url
+        self._rdap_bootstrap: tuple[dict[str, str], float] | None = None
 
     async def raw_query(self, server: str, query: str) -> str:
         """Send one query and read the reply until the server closes the connection."""
@@ -346,9 +367,98 @@ class WhoisClient:
         host, _ = _split_hostport(server, self.port)
         return self.query_formats.get(host.lower(), "{domain}").format(domain=domain)
 
+    # ------------------------------------------------------------------ RDAP
+
+    async def _http_get(self, url: str) -> tuple[int, object]:
+        """(status, parsed JSON or None). Raises WhoisError on network problems."""
+        import aiohttp
+
+        try:
+            timeout = aiohttp.ClientTimeout(total=self.timeout)
+            async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
+                async with session.get(
+                    url, headers={"Accept": "application/rdap+json, application/json"}, allow_redirects=True
+                ) as resp:
+                    body: object = None
+                    if resp.status == 200:
+                        with contextlib.suppress(Exception):
+                            body = await resp.json(content_type=None)
+                    return resp.status, body
+        except asyncio.TimeoutError as exc:
+            raise WhoisError("timeout") from exc
+        except (aiohttp.ClientError, OSError, ValueError) as exc:
+            raise WhoisError("connection") from exc
+
+    async def rdap_base(self, tld: str) -> str | None:
+        """RDAP base URL of a TLD (built-in map, then IANA's bootstrap file); None when it has no RDAP."""
+        tld = tld.lower().strip(".")
+        if tld in self.rdap_servers:
+            return self.rdap_servers[tld]
+        if not self.rdap_bootstrap_url:
+            return None
+        if self._rdap_bootstrap is None or time.monotonic() - self._rdap_bootstrap[1] > IANA_CACHE_TTL:
+            try:
+                status, data = await self._http_get(self.rdap_bootstrap_url)
+            except WhoisError as exc:
+                logger.warning("RDAP bootstrap download failed: %s", exc.reason)
+                return None  # not cached: try again next time
+            mapping: dict[str, str] = {}
+            if status == 200 and isinstance(data, dict):
+                for entry in data.get("services") or []:
+                    if isinstance(entry, list) and len(entry) == 2 and entry[1]:
+                        urls = [u for u in entry[1] if isinstance(u, str)]
+                        base = next((u for u in urls if u.startswith("https://")), urls[0] if urls else None)
+                        for name in entry[0]:
+                            if base and isinstance(name, str):
+                                mapping[name.lower()] = base
+            if not mapping:
+                return None
+            self._rdap_bootstrap = (mapping, time.monotonic())
+        return self._rdap_bootstrap[0].get(tld)
+
+    async def rdap_check(self, domain: str) -> WhoisResult | None:
+        """RDAP answer, or None when the TLD has no RDAP service."""
+        base = await self.rdap_base(domain.rsplit(".", 1)[-1])
+        if not base:
+            return None
+        url = f"{base.rstrip('/')}/domain/{domain}"
+        try:
+            status, data = await self._http_get(url)
+        except WhoisError as exc:
+            logger.info("RDAP %s failed: %s", domain, exc.reason)
+            return WhoisResult(domain, None, base, error=exc.reason)
+        if status == 404:
+            return WhoisResult(domain, True, base, raw="RDAP: 404 Not Found (no registration)")
+        if status == 200 and isinstance(data, dict) and str(data.get("ldhName") or data.get("objectClassName") or ""):
+            expires = None
+            for event in data.get("events") or []:
+                if isinstance(event, dict) and str(event.get("eventAction", "")).lower() == "expiration":
+                    expires = str(event.get("eventDate") or "")[:10] or None
+            nameservers = tuple(
+                str(ns.get("ldhName")).lower().rstrip(".")
+                for ns in data.get("nameservers") or []
+                if isinstance(ns, dict) and ns.get("ldhName")
+            )
+            statuses = ", ".join(str(x) for x in data.get("status") or [])
+            raw = f"RDAP: {data.get('ldhName') or domain} registered" + (f" ({statuses})" if statuses else "")
+            return WhoisResult(domain, False, base, raw=raw, expires=expires, nameservers=nameservers)
+        return WhoisResult(domain, None, base, error="rate_limited" if status == 429 else "unparsed")
+
+    # ------------------------------------------------------------------ public
+
     async def check(self, domain: str) -> WhoisResult:
-        """Availability of an ASCII (punycode) domain name. Never raises for network problems."""
+        """Availability of an ASCII (punycode) domain name: RDAP first, WHOIS as fallback. Never raises."""
         domain = domain.strip().strip(".").lower()
+        rdap_result = await self.rdap_check(domain) if self.rdap else None
+        if rdap_result is not None and rdap_result.available is not None:
+            return rdap_result
+        whois_result = await self.whois_check(domain)
+        if whois_result.available is None and rdap_result is not None:
+            return rdap_result  # neither could decide: report the RDAP problem (https is the primary path)
+        return whois_result
+
+    async def whois_check(self, domain: str) -> WhoisResult:
+        """Classic WHOIS on TCP port 43."""
         tld = domain.rsplit(".", 1)[-1]
         server = await self.server_for(tld)
         if not server:
@@ -394,6 +504,7 @@ async def check(domain: str) -> WhoisResult:
 
 
 __all__ = [
+    "DEFAULT_RDAP_SERVERS",
     "DEFAULT_SERVERS",
     "WhoisClient",
     "WhoisError",

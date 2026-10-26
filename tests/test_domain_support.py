@@ -79,6 +79,7 @@ class FakeWhois:
             "iana_server": "127.0.0.1",
             "port": self.port,
             "timeout": 1.0,
+            "rdap": False,  # the WHOIS-path tests never touch the network; RDAP has its own tests
         }
         options.update(kwargs)
         return whois.WhoisClient(**options)

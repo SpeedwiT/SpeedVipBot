@@ -225,6 +225,7 @@ class PasarguardClient(BearerPanelClient):
         *,
         data_limit_bytes: int | None = None,
         users_limit: int | None = None,
+        expire_at: datetime | None = None,
     ) -> AdminAccount:
         role_id = await self._operator_role_id()
         payload: dict[str, Any] = {"username": username, "password": password}

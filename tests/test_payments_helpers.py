@@ -124,12 +124,29 @@ class FakeNowPayments:
         self.status = "waiting"
         self.create_error: tuple[int, str] | None = None
         self.actually_paid = 0.0
+        self.min_usd: float | None = 0.1  # GET /min-amount; None -> 500 (unavailable)
+        self.valid_keys = {"NP-KEY-0123456789ABCDEF"}
 
     def app(self) -> web.Application:
         application = web.Application()
         application.router.add_post("/payment", self._create)
         application.router.add_get("/payment/{pid}", self._get)
+        application.router.add_get("/min-amount", self._min_amount)
+        application.router.add_get("/merchant/coins", self._coins)
         return application
+
+    async def _min_amount(self, request: web.Request) -> web.Response:
+        if self.min_usd is None:
+            return web.json_response({"status": False, "code": "INTERNAL_ERROR"}, status=500)
+        return web.json_response({"currency_from": request.query.get("currency_from"),
+                                  "currency_to": request.query.get("currency_to"),
+                                  "min_amount": self.min_usd, "fiat_equivalent": self.min_usd})
+
+    async def _coins(self, request: web.Request) -> web.Response:
+        if request.headers.get("x-api-key") not in self.valid_keys:
+            return web.json_response({"status": False, "statusCode": 403, "code": "INVALID_API_KEY",
+                                      "message": "Invalid api key"}, status=403)
+        return web.json_response({"selectedCurrencies": ["usdttrc20", "trx", "ton"]})
 
     async def _create(self, request: web.Request) -> web.Response:
         body = await request.json()

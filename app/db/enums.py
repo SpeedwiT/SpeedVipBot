@@ -14,8 +14,9 @@ class ProductKind(StrEnum):
 
 class PanelType(StrEnum):
     MARZBAN = "marzban"
-    XUI = "xui"  # 3x-ui and compatible forks (HMPanel / Sanaei)
+    XUI = "xui"  # 3x-ui (MHSanaei) and forks that keep its API
     PASARGUARD = "pasarguard"
+    HMPANEL = "hmpanel"  # HMPanel: reseller/management layer on top of 3x-ui (username/password login only)
 
 
 class InvoiceKind(StrEnum):

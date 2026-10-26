@@ -62,7 +62,7 @@ DELIVERY_AUTO = "تحویل آنی ⚡"
 DELIVERY_MANUAL = "تحویل توسط پشتیبانی"
 STATUS_PENDING = "⏳ در انتظار تحویل"
 NO_VALUE = "—"
-PANEL_TYPE_LABELS = {"marzban": "Marzban", "pasarguard": "Pasarguard", "xui": "3x-ui"}
+PANEL_TYPE_LABELS = {"marzban": "Marzban", "pasarguard": "Pasarguard", "xui": "3x-ui", "hmpanel": "HMPanel"}
 
 # ======================================================================= user: menu & shop
 HOME = (
@@ -420,7 +420,7 @@ FORM_DELIVERY = (
     "✋ <b>دستی:</b> پس از خرید، یکی از ادمین‌ها اطلاعات پنل را برای کاربر ارسال می‌کند."
 )
 FORM_DELIVERY_NO_PANELS = (
-    "\n\n⚠️ هیچ پنل Marzban یا Pasarguard فعالی ثبت نشده است؛ فعلاً فقط تحویل دستی امکان‌پذیر است."
+    "\n\n⚠️ هیچ پنل Marzban، Pasarguard یا HMPanel فعالی ثبت نشده است؛ فعلاً فقط تحویل دستی امکان‌پذیر است."
 )
 FORM_PANEL_TYPE = "🖥 نوع پنل را بنویسید (به کاربر نمایش داده می‌شود):\nمثال: <code>Marzban</code>"
 FORM_DAYS = (

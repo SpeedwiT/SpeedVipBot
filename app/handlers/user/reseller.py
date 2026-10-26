@@ -55,7 +55,7 @@ router.callback_query.filter(IsPrivate())
 R = kb.ResellerCB
 KIND = ProductKind.RESELLER
 PAGE = 10
-AUTO_PANEL_TYPES = frozenset({PanelType.MARZBAN.value, PanelType.PASARGUARD.value})
+AUTO_PANEL_TYPES = frozenset({PanelType.MARZBAN.value, PanelType.PASARGUARD.value, PanelType.HMPANEL.value})
 API_TIMEOUT = 60  # seconds for one create_admin call
 USERNAME_RETRIES = 2  # extra random usernames tried when the panel says the username exists
 DELIVERY_LOCK = "vipbot:reseller:deliver:{id}"
@@ -248,14 +248,20 @@ class AutoResult:
 
 
 async def _create_admin(
-    client: PanelClient, username: str, password: str, data_limit: int | None, users_limit: int | None
+    client: PanelClient,
+    username: str,
+    password: str,
+    data_limit: int | None,
+    users_limit: int | None,
+    expire_at: datetime | None = None,
 ) -> AdminAccount:
     candidates = [username] + [_alternative_username(username) for _ in range(USERNAME_RETRIES)]
     last: UserExists | None = None
     for name in candidates:
         try:
             return await asyncio.wait_for(
-                client.create_admin(name, password, data_limit_bytes=data_limit, users_limit=users_limit),
+                client.create_admin(name, password, data_limit_bytes=data_limit, users_limit=users_limit,
+                                    expire_at=expire_at),
                 timeout=API_TIMEOUT,
             )
         except UserExists as exc:
@@ -308,6 +314,8 @@ async def _deliver_automatically(
         return AutoResult(False, reason=texts.REASON_PRODUCT_GONE)
 
     traffic_gb, users, _ = product_specs(product)
+    days = product.days or 0
+    expire_at = datetime.now(timezone.utc) + timedelta(days=days) if days > 0 else None
     username = account.username if account.username and valid_username(account.username) else random_username()
     password = random_password()
     await session.commit()  # never keep a transaction (and row locks) open during the API call
@@ -316,7 +324,7 @@ async def _deliver_automatically(
     try:
         client = panel_base.get_client(panel, app)
         created = await _create_admin(
-            client, username, password, gb_to_bytes(traffic_gb) if traffic_gb else None, users or None
+            client, username, password, gb_to_bytes(traffic_gb) if traffic_gb else None, users or None, expire_at
         )
     except NotSupported:
         return AutoResult(False, reason=texts.REASON_NOT_SUPPORTED.format(panel=panel_name))

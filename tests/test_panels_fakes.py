@@ -515,6 +515,9 @@ class FakeXui(FakeBase):
         self.fail_add_for: set[int] = set()  # classic addClient fails for these inbound ids
         self.inbounds: dict[int, dict[str, Any]] = {}
         self.records: dict[str, dict[str, Any]] = {}  # modern: email -> client record
+        # subscription settings served by /panel/setting/{defaultSettings,all}; None -> 404 (very old panels)
+        self.default_settings: dict[str, Any] | None = None
+        self.all_settings: dict[str, Any] | None = None
         self.status = {
             "cpu": 23.5, "cpuCores": 2, "logicalPro": 4, "cpuSpeedMhz": 2400,
             "mem": {"current": 1_073_741_824, "total": 4_294_967_296},
@@ -541,6 +544,8 @@ class FakeXui(FakeBase):
         b = self.base_path
         r.add_post(f"{b}/login", self.login)
         r.add_get(f"{b}/panel/api/inbounds/list", self.list_inbounds)
+        r.add_post(f"{b}/panel/setting/defaultSettings", self.setting_defaults)
+        r.add_post(f"{b}/panel/setting/all", self.setting_all)
         if status_route:
             r.add_get(f"{b}/panel/api/server/status", self.server_status)
         if mode == "classic":
@@ -685,6 +690,20 @@ class FakeXui(FakeBase):
         if (denied := self.guard(request)) is not None:
             return denied
         return self.ok(self.status)
+
+    async def setting_defaults(self, request: web.Request) -> web.Response:
+        if (denied := self.guard(request)) is not None:
+            return denied
+        if self.default_settings is None:
+            return web.Response(status=404, text="404 page not found")
+        return self.ok(self.default_settings)
+
+    async def setting_all(self, request: web.Request) -> web.Response:
+        if (denied := self.guard(request)) is not None:
+            return denied
+        if self.all_settings is None:
+            return web.Response(status=404, text="404 page not found")
+        return self.ok(self.all_settings)
 
     async def onlines(self, request: web.Request) -> web.Response:
         if (denied := self.guard(request)) is not None:

@@ -415,3 +415,27 @@ async def test_admin_user_rows_untouched(admin, session):
     await _payments(admin)
     await admin.click(texts.BTN_ADM_ALL_INVOICES)
     assert (await session.get(User, 7001, populate_existing=True)).balance == 0
+
+
+async def test_nowpayments_key_is_checked_before_saving(admin, app, session, monkeypatch):
+    from aiohttp.test_utils import TestServer
+
+    from app.services.payments import nowpayments
+    from tests.test_payments_helpers import FakeNowPayments
+
+    fake = FakeNowPayments()
+    server = TestServer(fake.app())
+    await server.start_server()
+    monkeypatch.setattr(nowpayments, "BASE_URL_OVERRIDE", str(server.make_url("")).rstrip("/"))
+    try:
+        await _payments(admin)
+        await admin.click(texts.BTN_ADM_NOWPAYMENTS)
+        await admin.click(texts.BTN_NP_KEY)
+        await admin.send("WRONG12-WRONG34-WRONG56-WRONG78")  # e.g. the IPN secret pasted by mistake
+        assert "این کلید را نپذیرفت" in admin.screen(ADMIN).text and "INVALID_API_KEY" in admin.screen(ADMIN).text
+        assert await app.settings.get(K.NOWPAYMENTS_API_KEY) is None
+        await admin.send("NP-KEY-0123456789ABCDEF")
+        assert texts.API_KEY_VERIFIED in admin.screen(ADMIN).text
+        assert await app.settings.get(K.NOWPAYMENTS_API_KEY) == "NP-KEY-0123456789ABCDEF"
+    finally:
+        await server.close()

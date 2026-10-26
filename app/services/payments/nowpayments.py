@@ -4,6 +4,9 @@
          {price_amount, price_currency: "usd", pay_currency, order_id, order_description}
          -> {payment_id, payment_status, pay_address, pay_amount, pay_currency, payin_extra_id, network, …}
     GET  {base}/payment/{id}     -> {payment_id, payment_status, actually_paid, …}
+    GET  {base}/min-amount?currency_from=usd&currency_to={coin}&fiat_equivalent=usd
+         -> {min_amount, fiat_equivalent}: the smallest payment NowPayments accepts for a coin (in USD)
+    GET  {base}/merchant/coins   -> 200 with a valid API key (used to check the key when the admin saves it)
 
 Errors look like `{"status": false, "statusCode": 400, "code": "AMOUNT_MINIMAL_ERROR", "message": "…"}`.
 `BASE_URL_OVERRIDE` (or the client's `base_url`) points the client at a fake server in tests.
@@ -42,6 +45,7 @@ class NowPaymentsError(Exception):
         self.code = code
         self.message = message
         self.status = status
+        self.min_usd: Decimal | None = None  # set for AMOUNT_MINIMAL_ERROR when the minimum is known
 
 
 @dataclass(frozen=True)
@@ -106,11 +110,15 @@ class NowPaymentsClient:
         self.api_key = api_key
         self.base = (base_url or api_base()).rstrip("/")
 
-    async def _call(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def _call(
+        self, method: str, path: str, body: dict[str, Any] | None = None, params: dict[str, str] | None = None
+    ) -> dict[str, Any]:
         url = f"{self.base}{path}"
         headers = {"x-api-key": self.api_key, "Accept": "application/json"}
         try:
-            async with self.http.request(method, url, json=body, headers=headers, timeout=TIMEOUT) as response:
+            async with self.http.request(
+                method, url, json=body, params=params, headers=headers, timeout=TIMEOUT
+            ) as response:
                 try:
                     payload = await response.json(content_type=None)
                 except (aiohttp.ContentTypeError, ValueError) as exc:
@@ -145,6 +153,30 @@ class NowPaymentsClient:
         if not payment.payment_id or not payment.pay_address:
             raise NowPaymentsError("invalid_response", "payment without id/address")
         return payment
+
+    async def min_amount_usd(self, pay_currency: str) -> Decimal | None:
+        """Smallest price (USD) NowPayments accepts for this coin; None when it cannot be read."""
+        try:
+            payload = await self._call(
+                "GET",
+                "/min-amount",
+                params={"currency_from": "usd", "currency_to": pay_currency, "fiat_equivalent": "usd"},
+            )
+        except NowPaymentsError as exc:
+            logger.info("NowPayments minimum for %s unavailable: %s", pay_currency, exc)
+            return None
+        for key in ("fiat_equivalent", "min_amount"):
+            try:
+                value = Decimal(str(payload.get(key)))
+            except (InvalidOperation, TypeError):
+                continue
+            if value > 0:
+                return value
+        return None
+
+    async def check_api_key(self) -> None:
+        """Raise NowPaymentsError (e.g. INVALID_API_KEY / HTTP_401 / network) unless the key works."""
+        await self._call("GET", "/merchant/coins")
 
     async def get_payment(self, payment_id: str) -> CryptoPayment:
         payload = await self._call("GET", f"/payment/{payment_id}")

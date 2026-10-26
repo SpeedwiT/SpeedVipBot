@@ -213,6 +213,7 @@ class MarzbanClient(BearerPanelClient):
         *,
         data_limit_bytes: int | None = None,
         users_limit: int | None = None,
+        expire_at: datetime | None = None,
     ) -> AdminAccount:
         payload = {"username": username, "password": password, "is_sudo": False, "telegram_id": None,
                    "discord_webhook": None}

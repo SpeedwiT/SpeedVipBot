@@ -299,7 +299,7 @@ async def test_product_add_manual_with_description_and_cancel(admin, app, sessio
     await admin.send("پنل اقتصادی")
     await admin.click(texts.BTN_UNLIMITED)
     await admin.send("50")
-    assert "Marzban یا Pasarguard فعالی ثبت نشده" in admin.screen().text
+    assert "Marzban، Pasarguard یا HMPanel فعالی ثبت نشده" in admin.screen().text
     await admin.click(texts.BTN_MANUAL_DELIVERY)
     assert texts.BTN_USE_SUGGESTED not in admin.screen().labels()
     await admin.send("Marzban")

@@ -118,7 +118,7 @@ async def test_client_connection_refused():
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
     sock.close()  # nothing listens on this port any more
-    client = whois.WhoisClient(servers={"com": f"127.0.0.1:{port}"}, iana_server=None, timeout=1)
+    client = whois.WhoisClient(servers={"com": f"127.0.0.1:{port}"}, iana_server=None, timeout=1, rdap=False)
     result = await client.check("example.com")
     assert result.available is None and result.error == "connection"
     assert (await client.check("example.org")).error == "no_server"
@@ -135,7 +135,7 @@ async def test_client_partial_answer_then_silence():
     server = await asyncio.start_server(handler, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     try:
-        client = whois.WhoisClient(servers={"com": "127.0.0.1"}, port=port, timeout=0.5)
+        client = whois.WhoisClient(servers={"com": "127.0.0.1"}, port=port, timeout=0.5, rdap=False)
         assert (await client.check("x.com")).available is True
     finally:
         server.close()
@@ -260,3 +260,88 @@ def test_known_buttons_include_domain_group():
 
 def test_fake_server_helper_is_usable():
     assert FakeWhois().client(timeout=0.3).timeout == 0.3
+
+
+
+# ------------------------------------------------------------------------------------------------ RDAP
+
+
+class FakeRdap:
+    """IANA bootstrap file + an RDAP registry: `/rdap/domain/{name}` -> 200 registered / 404 free."""
+
+    def __init__(self) -> None:
+        from aiohttp import web
+
+        self.registered = {"taken.xyz": {"ldhName": "TAKEN.XYZ", "objectClassName": "domain", "status": ["active"],
+                                          "events": [{"eventAction": "registration", "eventDate": "2020-01-02T00:00:00Z"},
+                                                     {"eventAction": "expiration", "eventDate": "2027-03-04T10:00:00Z"}],
+                                          "nameservers": [{"ldhName": "NS1.HOST.COM"}, {"ldhName": "ns2.host.com."}]}}
+        self.bootstrap_hits = 0
+        self.limited = False
+        self.app = web.Application()
+        self.app.router.add_get("/dns.json", self.bootstrap)
+        self.app.router.add_get("/rdap/domain/{name}", self.domain)
+
+    async def bootstrap(self, request):
+        from aiohttp import web
+
+        self.bootstrap_hits += 1
+        base = f"http://{request.host}/rdap/"
+        return web.json_response({"version": "1.0", "services": [[["xyz", "online"], [base]]]})
+
+    async def domain(self, request):
+        from aiohttp import web
+
+        if self.limited:
+            return web.Response(status=429)
+        record = self.registered.get(request.match_info["name"].lower())
+        if record is None:
+            return web.json_response({"errorCode": 404, "title": "Not Found"}, status=404)
+        return web.json_response(record, content_type="application/rdap+json")
+
+
+@pytest.fixture
+async def rdap_server():
+    from aiohttp.test_utils import TestServer
+
+    fake = FakeRdap()
+    server = TestServer(fake.app)
+    await server.start_server()
+    fake.url = f"http://{server.host}:{server.port}"
+    yield fake
+    await server.close()
+
+
+async def test_rdap_registered_and_free_without_port_43(rdap_server):
+    # port 43 is unusable (no WHOIS server reachable): RDAP alone decides
+    client = whois.WhoisClient(servers={}, iana_server=None, timeout=2, rdap_servers={},
+                               rdap_bootstrap_url=f"{rdap_server.url}/dns.json")
+    taken = await client.check("Taken.xyz")
+    assert taken.available is False and taken.expires == "2027-03-04"
+    assert taken.nameservers == ("ns1.host.com", "ns2.host.com") and "registered" in taken.raw
+    free = await client.check("free-name-123.xyz")
+    assert free.available is True and free.error is None
+    await client.check("other.online")
+    assert rdap_server.bootstrap_hits == 1  # the bootstrap file is cached
+
+
+async def test_rdap_rate_limit_and_tld_without_rdap_fall_back_to_whois(rdap_server, fake_whois):
+    fake_whois.responses["unknown-zz.xyz"] = "Hello, this is not a WHOIS answer\r\n"
+    client = whois.WhoisClient(servers={"com": "127.0.0.1", "xyz": "127.0.0.1"}, iana_server=None,
+                               port=fake_whois.port, timeout=2, rdap_servers={},
+                               rdap_bootstrap_url=f"{rdap_server.url}/dns.json")
+    # .com is not in this bootstrap: WHOIS on port 43 answers
+    result = await client.check("free-zz.com")
+    assert result.available is True and result.server == "127.0.0.1"
+    # RDAP rate-limited: WHOIS is asked; when it cannot decide either, the RDAP problem is reported
+    rdap_server.limited = True
+    result = await client.check("unknown-zz.xyz")
+    assert result.available is None and result.error in ("rate_limited", "unparsed")
+
+
+async def test_rdap_unreachable_bootstrap_is_not_cached():
+    client = whois.WhoisClient(servers={}, iana_server=None, timeout=0.5, rdap_servers={},
+                               rdap_bootstrap_url="http://127.0.0.1:9/dns.json")
+    result = await client.check("example.xyz")
+    assert result.available is None
+    assert client._rdap_bootstrap is None
