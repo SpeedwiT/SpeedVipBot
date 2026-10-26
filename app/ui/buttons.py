@@ -64,6 +64,18 @@ def red(text: str, callback: CallbackData | str | None = None, **kw) -> InlineKe
     return button(text, callback, style=Style.RED, **kw)
 
 
+def grid_width(labels: list[str], max_width: int = 3) -> int:
+    """Buttons per row for these labels: short labels three in a row, medium two, long ones alone."""
+    longest = max((len(label) for label in labels), default=0)
+    if longest <= 12:
+        width = 3
+    elif longest <= 20:
+        width = 2
+    else:
+        width = 1
+    return max(1, min(width, max_width))
+
+
 class Kb:
     """Tiny keyboard builder: Kb().row(a, b).row(c).back(cb).markup()."""
 
@@ -81,6 +93,11 @@ class Kb:
         for i in range(0, len(buttons), width):
             self.row(*buttons[i : i + width])
         return self
+
+    def grid(self, buttons: list[InlineKeyboardButton], max_width: int = 3) -> Kb:
+        """Add many buttons side by side; the number per row follows the label lengths (3 short, 2 medium,
+        1 long), so lists stay compact however many buttons are added."""
+        return self.rows(buttons, width=grid_width([b.text for b in buttons], max_width))
 
     def back(self, callback: CallbackData | str, text: str | None = None) -> Kb:
         from app.texts import common
