@@ -245,11 +245,25 @@ async def test_nowpayments_partially_paid(tg, app, bot, session, fake_nowpayment
 
 async def test_nowpayments_failed_status_expires(tg, app, bot, session, fake_nowpayments):
     await _crypto_invoice(tg, app)
-    fake_nowpayments.status = "expired"
+    fake_nowpayments.status = "failed"
     await tg.click(texts.BTN_CHECK_PAYMENT)
     assert "ناموفق بود یا منقضی شد" in tg.screen().text
     (invoice,) = await invoices(session)
     assert invoice.status == InvoiceStatus.EXPIRED
+
+
+async def test_nowpayments_expired_window_does_not_close_the_invoice(tg, app, bot, session, fake_nowpayments):
+    """NowPayments marks its own payment window "expired", yet coins sent late still arrive: the invoice stays
+    open (no "expired" message) and is credited when the payment finishes."""
+    await _crypto_invoice(tg, app)
+    fake_nowpayments.status = "expired"
+    await tg.click(texts.BTN_CHECK_PAYMENT)
+    assert "ناموفق بود یا منقضی شد" not in tg.screen().text
+    (invoice,) = await invoices(session)
+    assert invoice.status == InvoiceStatus.PENDING
+    fake_nowpayments.status = "finished"
+    assert await jobs.check_gateway_payments({"app": app, "bot": bot}) == 1
+    assert (await reload(session, Invoice, invoice.id)).status == InvoiceStatus.PAID
 
 
 async def test_nowpayments_amount_too_small(tg, app, session, fake_nowpayments):
