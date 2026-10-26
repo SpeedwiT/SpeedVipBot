@@ -129,7 +129,7 @@ def back_to_section() -> InlineKeyboardMarkup:
     return Kb().back(AlicCB(action="home"), t.BTN_ADM_BACK_SECTION).markup()
 
 
-FILTERS = ("all", "active", "unused", "expired", "revoked")
+FILTERS = ("all", "active", "unused", "lapsed", "expired", "revoked")
 
 
 def admin_list(items: list[tuple[str, int]], filt: str, page: int, pages: int) -> InlineKeyboardMarkup:

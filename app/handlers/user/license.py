@@ -27,7 +27,7 @@ from app.states.license import LicenseCode
 from app.texts import common
 from app.texts import license as t
 from app.ui.screen import render
-from app.utils.jalali import jdate
+from app.utils.jalali import jdate, jdatetime_str
 from app.utils.text import esc, money
 
 router = Router(name="user.license")
@@ -45,7 +45,12 @@ async def show_home(event: Message | CallbackQuery, app: App, session: AsyncSess
     state = await lic.state_of(session, user.id)
     if state.active and state.expires_at:
         days = max(0, (state.expires_at - lic.now()).days)
-        text = t.HOME_ACTIVE.format(expires=jdate(state.expires_at, app.config.tz), days=days, user_id=user.id)
+        item = state.license
+        text = t.HOME_ACTIVE.format(
+            code=esc(item.code) if item else "—",
+            activated=jdatetime_str(item.activated_at, app.config.tz) if item and item.activated_at else "—",
+            expires=jdatetime_str(state.expires_at, app.config.tz), days=days, user_id=user.id,
+        )
     else:
         last = t.HOME_EXPIRED_LINE.format(date=jdate(state.expires_at, app.config.tz)) if state.expires_at else ""
         text = t.HOME_INACTIVE.format(info=await license_info(app), last=last)

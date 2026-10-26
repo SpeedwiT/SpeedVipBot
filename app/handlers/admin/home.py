@@ -27,6 +27,7 @@ from app.db.models import Invoice, Product, Service, Ticket, User
 from app.filters import IsAdmin, IsPrivate
 from app.keyboards import admin as kb
 from app.keyboards.common import AdminCB
+from app.services import botlicense
 from app.services.settings import K
 from app.texts import admin as t
 from app.ui.screen import render
@@ -321,7 +322,10 @@ async def show_home(event: Message | CallbackQuery, app: App, session: AsyncSess
         backup=await last_backup_text(app),
         now=now_text(app),
     )
-    await render(event, app, text, kb.admin_home())
+    user_id = event.from_user.id if event.from_user else None
+    vendor = botlicense.is_vendor(app) and app.config.is_super_admin(user_id)
+    creator = not vendor and await botlicense.is_creator(app, user_id)
+    await render(event, app, text, kb.admin_home(vendor=vendor, creator=creator))
 
 
 @router.message(Command("admin"))

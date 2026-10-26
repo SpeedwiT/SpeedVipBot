@@ -17,7 +17,9 @@ from app.keyboards.common import MenuCB
 from app.middlewares.base import Handler
 from app.services import license as lic
 
-OPEN_ROUTERS = frozenset({"user.license", "user.wallet", "user.support", "user.tutorials", "fallback"})
+OPEN_ROUTERS = frozenset(
+    {"user.license", "user.wallet", "user.support", "user.tutorials", "user.botshop", "botlicense", "fallback"}
+)
 OPEN_START_ACTIONS = frozenset({"home", "account"})  # from user.start; "my services" stays locked
 
 

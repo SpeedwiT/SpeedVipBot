@@ -23,7 +23,7 @@ from app.ui.buttons import Kb, blue, green, red
 
 class MenuCB(CallbackData, prefix="m"):
     """Main-menu entry points. action: home | buy | cat | test | vps | domain | reseller | services |
-    renew | wallet | referral | account | tutorials | support | admin | license | virtual. `arg` carries an id (e.g. category)."""
+    renew | wallet | referral | account | tutorials | support | admin | license | virtual | botlic (seller's bot: buy a bot license). `arg` carries an id (e.g. category)."""
 
     action: str
     arg: int = 0

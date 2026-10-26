@@ -1,4 +1,4 @@
-"""Router registry. Order matters: admin routers, feature routers, start, then the fallback."""
+"""Router registry. Order matters: bot license screens, admin routers, feature routers, start, then the fallback."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from aiogram import Router
 
 
 def get_routers() -> list[Router]:
-    from app.handlers import fallback
+    from app.handlers import botlicense, fallback
     from app.handlers.admin import admins as admin_admins
     from app.handlers.admin import backup as admin_backup
     from app.handlers.admin import data as admin_data
@@ -27,12 +27,14 @@ def get_routers() -> list[Router]:
     from app.handlers.admin import tickets as admin_tickets
     from app.handlers.admin import tutorials as admin_tutorials
     from app.handlers.admin import users as admin_users
+    from app.handlers.admin import vendor as admin_vendor
     from app.handlers.admin import virtual as admin_virtual
     from app.handlers.admin import vpn as admin_vpn
     from app.handlers.admin import vps as admin_vps
-    from app.handlers.user import ai, domain, license, referral, reseller, start, support, tutorials, virtual, vpn, vps, wallet
+    from app.handlers.user import ai, botshop, domain, license, referral, reseller, start, support, tutorials, virtual, vpn, vps, wallet
 
     return [
+        botlicense.router,
         admin_home.router,
         admin_users.router,
         admin_broadcast.router,
@@ -56,6 +58,8 @@ def get_routers() -> list[Router]:
         admin_data.router,
         admin_license.router,
         admin_virtual.router,
+        admin_vendor.router,
+        botshop.router,
         license.router,
         wallet.router,
         referral.router,

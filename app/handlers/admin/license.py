@@ -47,7 +47,7 @@ async def show_section(event: Event, app: App, session: AsyncSession, note: str 
     plans = await session.scalar(select(func.count()).select_from(LicensePlan).where(LicensePlan.is_active.is_(True)))
     text = t.SECTION.format(
         state=t.STATE_ON if enabled else t.STATE_OFF, hint=t.HINT_ON if enabled else t.HINT_OFF,
-        active=counts["active"], unused=counts["unused"], expired=counts["expired"], revoked=counts["revoked"],
+        active=counts["active"], unused=counts["unused"], lapsed=counts["lapsed"], expired=counts["expired"], revoked=counts["revoked"],
         plans=plans or 0,
     )
     await render(event, app, _with_note(note, text), kb.section(enabled))
@@ -196,6 +196,17 @@ async def msg_gen_count(message: Message, app: App, state: FSMContext) -> None:
         await render(message, app, _with_note(t.ERR_COUNT, t.ASK_GEN_COUNT), kb.form_step())
         return
     await state.update_data(gen_count=count)
+    await state.set_state(LicenseAdmin.gen_deadline)
+    await render(message, app, t.ASK_GEN_DEADLINE, kb.form_step())
+
+
+@router.message(LicenseAdmin.gen_deadline, F.text, NOT_COMMAND)
+async def msg_gen_deadline(message: Message, app: App, state: FSMContext) -> None:
+    deadline = parse_int(message.text)
+    if deadline is None or not 1 <= deadline <= lic.MAX_DEADLINE_DAYS:
+        await render(message, app, _with_note(t.ERR_DEADLINE, t.ASK_GEN_DEADLINE), kb.form_step())
+        return
+    await state.update_data(gen_deadline=deadline)
     await state.set_state(LicenseAdmin.gen_note)
     await render(message, app, t.ASK_GEN_NOTE, kb.form_step(skip=True))
 
@@ -203,7 +214,9 @@ async def msg_gen_count(message: Message, app: App, state: FSMContext) -> None:
 async def _gen_summary(event: Event, app: App, state: FSMContext, note: str | None) -> None:
     data = await state.update_data(gen_note=note)
     await state.set_state(LicenseAdmin.gen_confirm)
-    text = t.GEN_SUMMARY.format(days=data["gen_days"], count=data["gen_count"], note=esc(note or "—"))
+    text = t.GEN_SUMMARY.format(
+        days=data["gen_days"], count=data["gen_count"], deadline=data["gen_deadline"], note=esc(note or "—")
+    )
     await render(event, app, text, kb.form_confirm())
 
 
@@ -238,14 +251,18 @@ async def cb_ok(
         return
     if current == LicenseAdmin.gen_confirm.state and data.get("gen_days"):
         days, count = data["gen_days"], data["gen_count"]
-        items = await lic.generate(session, days=days, count=count, admin_id=call.from_user.id, note=data.get("gen_note"))
+        items = await lic.generate(
+            session, days=days, count=count, admin_id=call.from_user.id, note=data.get("gen_note"),
+            deadline_days=data.get("gen_deadline") or 30,
+        )
         codes = [item.code for item in items]
+        deadline = jdatetime_str(items[0].activate_before, app.config.tz)
         await session.commit()
         if count <= CODES_INLINE:
-            text = t.GEN_DONE.format(count=count, days=days, codes="\n".join(f"<code>{code}</code>" for code in codes))
+            text = t.GEN_DONE.format(count=count, days=days, deadline=deadline, codes="\n".join(f"<code>{code}</code>" for code in codes))
             await render(call, app, text, kb.back_to_section())
         else:
-            await render(call, app, t.GEN_DONE_FILE.format(count=count, days=days), kb.back_to_section())
+            await render(call, app, t.GEN_DONE_FILE.format(count=count, days=days, deadline=deadline), kb.back_to_section())
             await bot.send_document(
                 call.from_user.id,
                 BufferedInputFile(("\n".join(codes) + "\n").encode(), filename=f"licenses-{days}d-{count}.txt"),
@@ -260,7 +277,12 @@ async def cb_ok(
 def _filter_clause(filt: str):  # noqa: ANN202 - SQLAlchemy expression
     moment = lic.now()
     if filt == "unused":
-        return (License.user_id.is_(None), License.revoked.is_(False))
+        return (
+            License.user_id.is_(None), License.revoked.is_(False),
+            or_(License.activate_before.is_(None), License.activate_before > moment),
+        )
+    if filt == "lapsed":
+        return (License.user_id.is_(None), License.revoked.is_(False), License.activate_before <= moment)
     if filt == "active":
         return (License.user_id.is_not(None), License.revoked.is_(False), License.expires_at > moment)
     if filt == "expired":
@@ -302,7 +324,8 @@ async def show_card(event: Event, app: App, session: AsyncSession, item: License
     text = t.CARD.format(
         code=esc(item.code), status=t.STATUS[lic.status_of(item)], days=item.days, user=user,
         activated=jdatetime_str(item.activated_at, tz) if item.activated_at else "—",
-        expires=jdate(item.expires_at, tz) if item.expires_at else "—",
+        expires=jdatetime_str(item.expires_at, tz) if item.expires_at else "—",
+        deadline=jdatetime_str(item.activate_before, tz) if item.activate_before else t.NO_DEADLINE,
         source=t.SOURCE.get(item.source, item.source), note=esc(item.note or "—"),
         created=jdatetime_str(item.created_at, tz),
     )
@@ -420,6 +443,7 @@ async def msg_info(message: Message, app: App, session: AsyncSession, state: FSM
 @router.message(LicenseAdmin.plan_price, NOT_COMMAND)
 @router.message(LicenseAdmin.gen_days, NOT_COMMAND)
 @router.message(LicenseAdmin.gen_count, NOT_COMMAND)
+@router.message(LicenseAdmin.gen_deadline, NOT_COMMAND)
 @router.message(LicenseAdmin.gen_note, NOT_COMMAND)
 @router.message(LicenseAdmin.search, NOT_COMMAND)
 @router.message(LicenseAdmin.extend, NOT_COMMAND)

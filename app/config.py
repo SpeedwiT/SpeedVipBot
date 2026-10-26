@@ -51,6 +51,9 @@ class Settings(BaseSettings):
     # ---- Security ----
     # Fernet key used to encrypt secrets stored in the database (panel passwords, API tokens, ...).
     secret_key: SecretStr
+    # Seller only: Ed25519 private key that signs bot license codes (see app.core.vendor). Customers leave it
+    # empty; their bot then needs a license code to work.
+    license_signing_key: SecretStr | None = None
 
     # ---- AI (OpenRouter, OpenAI-compatible API) ----
     openrouter_api_key: SecretStr | None = None
@@ -145,6 +148,10 @@ class Settings(BaseSettings):
     @property
     def ai_enabled(self) -> bool:
         return self.openrouter_api_key is not None
+
+    @property
+    def bot_id(self) -> int:
+        return int(self.bot_token.get_secret_value().split(":", 1)[0])
 
     @property
     def tz(self) -> ZoneInfo:

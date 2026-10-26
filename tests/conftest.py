@@ -9,7 +9,23 @@ from __future__ import annotations
 import os
 from typing import Any
 
+import base64
+
 from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+
+# Tests sign bot licenses with their own key; by default the bot runs as the seller's bot (licensed).
+TEST_SIGNING_KEY = Ed25519PrivateKey.generate()
+TEST_PRIVATE = _b64(
+    TEST_SIGNING_KEY.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())
+)
+TEST_PUBLIC = _b64(TEST_SIGNING_KEY.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw))
 
 os.environ.update(
     {
@@ -25,6 +41,7 @@ os.environ.update(
         "REDIS_DB": os.getenv("TEST_REDIS_DB", "15"),
         "SECRET_KEY": Fernet.generate_key().decode(),
         "OPENROUTER_API_KEY": "",
+        "LICENSE_SIGNING_KEY": TEST_PRIVATE,
     }
 )
 
@@ -41,6 +58,9 @@ from app.db import models  # noqa: E402,F401
 from app.db.base import Base  # noqa: E402
 from app.db.session import create_session_factory  # noqa: E402
 from tests.tg import MockSession, TgClient  # noqa: E402
+from app.core import vendor  # noqa: E402
+
+vendor.VENDOR_PUBLIC_KEY = TEST_PUBLIC
 
 ADMIN_ID = 1000
 USER_ID = 5001

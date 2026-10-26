@@ -136,12 +136,22 @@ def selected(label: str, is_selected: bool) -> str:
 # ---------------------------------------------------------------- admin home
 
 
-def admin_home() -> InlineKeyboardMarkup:
+def admin_home(*, vendor: bool = False, creator: bool = False) -> InlineKeyboardMarkup:
+    """`vendor`: the seller's bot (creator panel for selling bot licenses); `creator`: a logged-in creator."""
+
     def b(label: str, section: str) -> InlineKeyboardButton:
         return blue(label, AdminCB(section=section))
 
+    from app.keyboards.botlicense import BlCB
+    from app.texts import botlicense as bl
+
+    kb = Kb()
+    if vendor:
+        kb.row(green(bl.BTN_CR_PANEL, AdminCB(section="vendor")))
+    elif creator:
+        kb.row(green(bl.BTN_CR_PANEL, BlCB(action="creator")))
     return (
-        Kb()
+        kb
         .row(b(t.BTN_STATS, "stats"), b(t.BTN_USERS, "users"))
         .row(b(t.BTN_DATA, "data"), b(t.BTN_BACKUP, "backup"))
         .row(b(t.BTN_PAYMENTS, "payments"), b(t.BTN_DISCOUNTS, "discounts"))
@@ -153,7 +163,7 @@ def admin_home() -> InlineKeyboardMarkup:
         .row(b(t.BTN_TUTORIALS, "tutorials"), b(t.BTN_BROADCAST, "broadcast"))
         .row(b(t.BTN_FORCE_JOIN, "force_join"), b(t.BTN_EMOJI, "emoji"))
         .row(b(t.BTN_THEME, "theme"), b(t.BTN_SETTINGS, "settings"))
-        .row(b(t.BTN_ADMINS, "admins"))
+        .row(b(t.BTN_ADMINS, "admins"), b(bl.BTN_BL_STATUS, "botlicense"))
         .row(red(t.BTN_BOT_MENU, MenuCB(action="home")))
         .markup()
     )

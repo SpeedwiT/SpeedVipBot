@@ -18,6 +18,7 @@ class LicenseAdmin(StatesGroup):
     plan_confirm = State()
     gen_days = State()
     gen_count = State()
+    gen_deadline = State()
     gen_note = State()
     gen_confirm = State()
     search = State()

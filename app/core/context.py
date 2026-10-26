@@ -49,11 +49,12 @@ class App:
     # ---- admins ----
 
     async def admin_ids(self) -> frozenset[int]:
-        """Super admins from .env plus admins added in the panel."""
+        """Super admins from .env, admins added in the panel and logged-in creators (see botlicense)."""
         if time.monotonic() - self._admins_at > ADMIN_CACHE_TTL:
             async with self.session_factory() as session:
                 rows = (await session.execute(select(Admin.user_id))).scalars().all()
-            self._admins = frozenset(rows)
+            creators = await self.settings.get("creator_ids") or []
+            self._admins = frozenset(rows) | frozenset(int(x) for x in creators)
             self._admins_at = time.monotonic()
         return self.config.admin_ids | self._admins
 

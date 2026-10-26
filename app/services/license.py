@@ -27,10 +27,11 @@ CODE_PREFIX = "SVB"
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O/1/I look-alikes
 MAX_DAYS = 3650
 MAX_BATCH = 100
+MAX_DEADLINE_DAYS = 365
 
 
 class LicenseError(Exception):
-    """reason: not_found | revoked | used_by_other | already_yours | plan_unavailable"""
+    """reason: not_found | revoked | used_by_other | already_yours | deadline | plan_unavailable"""
 
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
@@ -102,14 +103,21 @@ async def _unique_code(session: AsyncSession) -> str:
 
 
 async def generate(
-    session: AsyncSession, *, days: int, count: int, admin_id: int | None, note: str | None = None
+    session: AsyncSession, *, days: int, count: int, admin_id: int | None, note: str | None = None,
+    deadline_days: int | None = None,
 ) -> list[License]:
-    """Unused codes for admins to hand out."""
+    """Unused codes for admins to hand out; with `deadline_days` a code must be activated within that time."""
     if not 1 <= days <= MAX_DAYS or not 1 <= count <= MAX_BATCH:
         raise ValueError("days/count out of range")
+    if deadline_days is not None and not 1 <= deadline_days <= MAX_DEADLINE_DAYS:
+        raise ValueError("deadline out of range")
+    deadline = now() + timedelta(days=deadline_days) if deadline_days else None
     created: list[License] = []
     for _ in range(count):
-        item = License(code=await _unique_code(session), days=days, created_by=admin_id, note=note, source="admin")
+        item = License(
+            code=await _unique_code(session), days=days, created_by=admin_id, note=note, source="admin",
+            activate_before=deadline,
+        )
         session.add(item)
         created.append(item)
     await session.flush()
@@ -127,6 +135,8 @@ async def activate(session: AsyncSession, user_id: int, code: str) -> License:
         raise LicenseError("revoked")
     if item.user_id is not None:
         raise LicenseError("already_yours" if item.user_id == user_id else "used_by_other")
+    if item.activate_before is not None and item.activate_before <= now():
+        raise LicenseError("deadline")
     await lock_user(session, user_id)  # serialises two activations of the same user
     start = await _period_end(session, user_id)
     item.user_id = user_id
@@ -192,13 +202,15 @@ async def set_revoked(session: AsyncSession, license_id: int, revoked: bool) -> 
 
 async def counts(session: AsyncSession) -> dict[str, int]:
     moment = now()
-    rows = (await session.execute(select(License.user_id, License.expires_at, License.revoked))).all()
-    result = {"total": len(rows), "unused": 0, "active": 0, "expired": 0, "revoked": 0}
-    for user_id, expires_at, revoked in rows:
+    rows = (
+        await session.execute(select(License.user_id, License.expires_at, License.revoked, License.activate_before))
+    ).all()
+    result = {"total": len(rows), "unused": 0, "lapsed": 0, "active": 0, "expired": 0, "revoked": 0}
+    for user_id, expires_at, revoked, deadline in rows:
         if revoked:
             result["revoked"] += 1
         elif user_id is None:
-            result["unused"] += 1
+            result["lapsed" if deadline is not None and deadline <= moment else "unused"] += 1
         elif expires_at and expires_at > moment:
             result["active"] += 1
         else:
@@ -207,10 +219,12 @@ async def counts(session: AsyncSession) -> dict[str, int]:
 
 
 def status_of(item: License, *, at: datetime | None = None) -> str:
-    """unused | active | expired | revoked"""
+    """unused | lapsed (activation deadline passed) | active | expired | revoked"""
     if item.revoked:
         return "revoked"
     if item.user_id is None:
+        if item.activate_before is not None and item.activate_before <= (at or now()):
+            return "lapsed"
         return "unused"
     if item.expires_at and item.expires_at > (at or now()):
         return "active"

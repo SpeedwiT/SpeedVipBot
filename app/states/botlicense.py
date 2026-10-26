@@ -1,0 +1,28 @@
+"""FSM states of the bot license, the creator login and the seller panel/shop."""
+
+from __future__ import annotations
+
+from aiogram.fsm.state import State, StatesGroup
+
+
+class BotLicenseForm(StatesGroup):
+    code = State()
+    creator = State()
+    lock_reason = State()
+
+
+class VendorForm(StatesGroup):
+    bot_id = State()
+    days = State()
+    deadline = State()
+    note = State()
+    confirm = State()
+    token_bot = State()
+    plan_title = State()
+    plan_days = State()
+    plan_price = State()
+    plan_confirm = State()
+
+
+class BotShop(StatesGroup):
+    bot_id = State()

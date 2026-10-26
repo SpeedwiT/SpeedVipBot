@@ -705,7 +705,7 @@ def test_show_settings_masks_secrets(cli: Cli) -> None:
 
 
 def test_settings_submenu_invalid_option(cli: Cli) -> None:
-    result = cli.run(input="5\n7\nx\n0\n0\n")
+    result = cli.run(input="5\n8\nx\n0\n0\n")
     assert result.stdout.count("Invalid option") == 2
     assert result.stdout.count("1) Change bot token") == 3
 

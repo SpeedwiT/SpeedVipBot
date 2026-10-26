@@ -1724,6 +1724,38 @@ set_timezone() {
   apply_settings
 }
 
+set_signing_key() {
+  local key
+  require_env_file
+  cat <<EOF
+Creator signing key (only on the seller's own server).
+With this key the bot runs without a license and its admin panel gets the
+creator panel: issue bot license codes, sell them and make creator login
+tokens. Never put it on a customer's server and never share it.
+EOF
+  if [[ -n $(env_get LICENSE_SIGNING_KEY) ]]; then
+    info "A key is already set."
+  fi
+  read_line key "Paste the signing key (leave empty to cancel, '-' to remove it): "
+  trim_var key
+  if [[ -z $key ]]; then
+    info "Cancelled. Nothing was changed."
+    return 0
+  fi
+  if [[ $key == "-" ]]; then
+    save_setting LICENSE_SIGNING_KEY ""
+    apply_settings
+    return 0
+  fi
+  if [[ ! $key =~ ^[A-Za-z0-9_-]{43}=?$ ]]; then
+    err "Invalid key format: it is 43 characters of letters, digits, - and _."
+    return 0
+  fi
+  save_setting LICENSE_SIGNING_KEY "$key"
+  apply_settings
+  info "If the bot logs 'LICENSE_SIGNING_KEY does not match', this is not the right key."
+}
+
 show_settings() {
   local key value
   require_env_file
@@ -1740,6 +1772,11 @@ show_settings() {
   kv "TIMEZONE" "$(env_get TIMEZONE Asia/Tehran)"
   kv "LOG_LEVEL" "$(env_get LOG_LEVEL INFO)"
   kv "Bot API URL" "$(env_get TELEGRAM_API_URL "(default: $DEFAULT_TG_API)")"
+  if [[ -n $(env_get LICENSE_SIGNING_KEY) ]]; then
+    kv "License" "seller's bot (signing key set)"
+  else
+    kv "License" "activated in Telegram (admin: /start)"
+  fi
   kv "POSTGRES_DB" "$(pg_db)"
   kv "POSTGRES_USER" "$(pg_user)"
   for key in POSTGRES_PASSWORD REDIS_PASSWORD SECRET_KEY; do
@@ -1757,6 +1794,7 @@ menu_settings() {
       "4) Change AI model" \
       "5) Change timezone" \
       "6) Show current settings" \
+      "7) Creator signing key (seller only)" \
       "0) Back"
     case $CHOICE in
       1) set_bot_token ;;
@@ -1765,6 +1803,7 @@ menu_settings() {
       4) set_ai_model ;;
       5) set_timezone ;;
       6) show_settings ;;
+      7) set_signing_key ;;
       0) return 0 ;;
       *) warn "Invalid option" ;;
     esac
