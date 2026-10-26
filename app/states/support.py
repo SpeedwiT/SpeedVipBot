@@ -26,6 +26,9 @@ class AdminAiForm(StatesGroup):
     limit = State()
     extra = State()
     test = State()
+    api_key = State()
+    model = State()
+    base_url = State()
 
 
 class AdminTutorialForm(StatesGroup):

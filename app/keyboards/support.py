@@ -351,10 +351,20 @@ def admin_ai_home(enabled: bool) -> InlineKeyboardMarkup:
         kb.row(red(texts.BTN_AI_DISABLE, AtaCB(action="toggle")))
     else:
         kb.row(blue(texts.BTN_AI_ENABLE, AtaCB(action="toggle")))
+    kb.row(blue(texts.BTN_AI_KEY, AtaCB(action="api_key")), blue(texts.BTN_AI_MODEL, AtaCB(action="model")))
+    kb.row(blue(texts.BTN_AI_BASE_URL, AtaCB(action="base_url")))
     kb.row(blue(texts.BTN_AI_LIMIT, AtaCB(action="limit")), blue(texts.BTN_AI_EXTRA, AtaCB(action="extra")))
     kb.row(blue(texts.BTN_AI_TEST, AtaCB(action="test")))
     kb.row(blue(texts.BTN_AI_KB, AtaCB(action="kb")))
     return kb.back(AdminCB(section="home")).markup()
+
+
+def admin_ai_setting(has_value: bool) -> InlineKeyboardMarkup:
+    """Form for the API key / model / address: cancel, plus "back to the .env value" when one is set."""
+    kb = Kb()
+    if has_value:
+        kb.row(red(texts.BTN_AI_SETTING_RESET, AtaCB(action="setting_reset")))
+    return kb.cancel(AtaCB(action="home")).markup()
 
 
 def admin_ai_extra(has_extra: bool) -> InlineKeyboardMarkup:

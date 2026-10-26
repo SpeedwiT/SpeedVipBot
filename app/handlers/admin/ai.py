@@ -25,13 +25,13 @@ from app.filters import IsAdmin
 from app.keyboards import support as kb
 from app.keyboards.common import AdminCB
 from app.services.ai import assistant, knowledge
-from app.services.ai.client import AIError
+from app.services.ai.client import AIError, AIHTTPError, OpenRouterClient, ai_settings
 from app.services.settings import K
 from app.states.support import AdminAiForm
 from app.texts import common
 from app.texts import support as texts
 from app.ui.screen import render
-from app.utils.text import esc, fit, num, parse_int
+from app.utils.text import esc, fit, mask, num, parse_int
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +48,8 @@ KB_PREVIEW = 3000
 
 async def home_text(app: App, session: AsyncSession) -> str:
     enabled = bool(await app.settings.get(K.AI_ENABLED))
-    has_key = bool(app.config.ai_enabled)
+    ai = await ai_settings(app)
+    has_key = bool(ai.api_key)
     if enabled and has_key:
         status = texts.ADMIN_AI_ON
     elif enabled:
@@ -59,8 +60,14 @@ async def home_text(app: App, session: AsyncSession) -> str:
     used, users, chats = await assistant.usage_today(session, app)
     extra = (await app.settings.get(K.AI_EXTRA_PROMPT) or "").strip()
     return texts.ADMIN_AI_HOME.format(
-        key=texts.ADMIN_AI_KEY_SET if has_key else texts.ADMIN_AI_KEY_MISSING,
-        model=esc(app.config.ai_model),
+        key=(
+            texts.ADMIN_AI_KEY_SET.format(masked=esc(mask(ai.api_key, 4)))
+            + (texts.ADMIN_AI_KEY_FROM_ENV if ai.key_source == "env" else "")
+            if has_key
+            else texts.ADMIN_AI_KEY_MISSING
+        ),
+        model=esc(ai.model),
+        base_url=esc(ai.base_url),
         status=status,
         limit=texts.ADMIN_AI_LIMIT_VALUE.format(value=num(limit)) if limit else texts.ADMIN_AI_UNLIMITED,
         used=num(used),
@@ -103,6 +110,103 @@ async def ai_toggle(call: CallbackQuery, app: App, session: AsyncSession, state:
     await app.settings.set(K.AI_ENABLED, enabled)
     notice = texts.ADMIN_AI_TOGGLED_ON if enabled else texts.ADMIN_AI_TOGGLED_OFF
     await show_home(call, app, session, notice + "\n\n")
+
+
+# --------------------------------------------------------------------------------------------- API settings
+
+SETTING_KEYS = {"api_key": K.AI_API_KEY, "model": K.AI_MODEL, "base_url": K.AI_BASE_URL}
+MODEL_MAX = 120
+
+
+async def _setting_ask(app: App, field: str) -> tuple[str, bool]:
+    ai = await ai_settings(app)
+    stored = bool(str(await app.settings.get(SETTING_KEYS[field]) or "").strip())
+    if field == "api_key":
+        current = f"<code>{esc(mask(ai.api_key, 4))}</code>" if ai.api_key else texts.ADMIN_AI_EXTRA_EMPTY
+        return texts.ADMIN_AI_KEY_ASK.format(current=current), stored
+    if field == "model":
+        return texts.ADMIN_AI_MODEL_ASK.format(current=esc(ai.model)), stored
+    return texts.ADMIN_AI_BASE_URL_ASK.format(current=esc(ai.base_url)), stored
+
+
+@router.callback_query(kb.AtaCB.filter(F.action.in_(set(SETTING_KEYS))))
+async def ai_setting_start(call: CallbackQuery, app: App, state: FSMContext, callback_data: kb.AtaCB) -> None:
+    field = callback_data.action
+    await state.set_state(getattr(AdminAiForm, field))
+    await state.update_data(ai_field=field)
+    text, stored = await _setting_ask(app, field)
+    await render(call, app, text, kb.admin_ai_setting(stored))
+
+
+@router.callback_query(kb.AtaCB.filter(F.action == "setting_reset"))
+async def ai_setting_reset(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
+    field = (await state.get_data()).get("ai_field")
+    await state.clear()
+    if field in SETTING_KEYS:
+        await app.settings.set(SETTING_KEYS[field], "")
+    await show_home(call, app, session, texts.ADMIN_AI_SETTING_RESET_DONE)
+
+
+async def _delete(message: Message) -> None:
+    with contextlib.suppress(TelegramBadRequest):
+        await message.delete()
+
+
+@router.message(AdminAiForm.api_key, NOT_COMMAND)
+async def ai_key_save(message: Message, app: App, session: AsyncSession, state: FSMContext) -> None:
+    value = (message.text or "").strip()
+    await _delete(message)  # never leave the key in the chat
+    text, stored = await _setting_ask(app, "api_key")
+    if not value or len(value) > 300 or any(ch.isspace() for ch in value):
+        await render(message, app, texts.ADMIN_AI_KEY_INVALID + "\n\n" + text, kb.admin_ai_setting(stored))
+        return
+    ai = await ai_settings(app)
+    client = OpenRouterClient(app.http, api_key=value, base_url=ai.base_url, model=ai.model)
+    notice = texts.ADMIN_AI_KEY_SAVED
+    try:
+        await client.check_key()
+    except AIHTTPError as exc:
+        if exc.status in (401, 403):
+            error = texts.ADMIN_AI_KEY_REJECTED.format(code=exc.status, message=esc(fit(exc.message, 200)))
+            await render(message, app, error + "\n\n" + text, kb.admin_ai_setting(stored))
+            return
+        notice = texts.ADMIN_AI_KEY_SAVED_UNCHECKED.format(error=esc(f"HTTP {exc.status}"))
+    except AIError as exc:
+        notice = texts.ADMIN_AI_KEY_SAVED_UNCHECKED.format(error=esc(fit(str(exc), 120)))
+    await app.settings.set(K.AI_API_KEY, value)
+    await state.clear()
+    await show_home(message, app, session, notice)
+
+
+@router.message(AdminAiForm.model, NOT_COMMAND)
+async def ai_model_save(message: Message, app: App, session: AsyncSession, state: FSMContext) -> None:
+    value = (message.text or "").strip()
+    if not value or len(value) > MODEL_MAX or any(ch.isspace() for ch in value):
+        text, stored = await _setting_ask(app, "model")
+        await render(message, app, texts.ADMIN_AI_MODEL_INVALID + "\n\n" + text, kb.admin_ai_setting(stored))
+        return
+    await app.settings.set(K.AI_MODEL, value)
+    await state.clear()
+    await show_home(message, app, session, texts.ADMIN_AI_MODEL_SAVED)
+
+
+@router.message(AdminAiForm.base_url, NOT_COMMAND)
+async def ai_base_url_save(message: Message, app: App, session: AsyncSession, state: FSMContext) -> None:
+    from urllib.parse import urlsplit
+
+    value = (message.text or "").strip().rstrip("/")
+    try:
+        parts = urlsplit(value)
+        valid = parts.scheme == "https" and bool(parts.hostname) and len(value) <= 256 and " " not in value
+    except ValueError:
+        valid = False
+    if not valid:
+        text, stored = await _setting_ask(app, "base_url")
+        await render(message, app, texts.ADMIN_AI_BASE_URL_INVALID + "\n\n" + text, kb.admin_ai_setting(stored))
+        return
+    await app.settings.set(K.AI_BASE_URL, value)
+    await state.clear()
+    await show_home(message, app, session, texts.ADMIN_AI_BASE_URL_SAVED)
 
 
 # --------------------------------------------------------------------------------------------- daily limit
@@ -183,7 +287,7 @@ async def ai_extra_clear(call: CallbackQuery, app: App, session: AsyncSession, s
 
 @router.callback_query(kb.AtaCB.filter(F.action == "test"))
 async def ai_test_start(call: CallbackQuery, app: App, state: FSMContext) -> None:
-    if not app.config.ai_enabled:
+    if not (await ai_settings(app)).api_key:
         await state.clear()
         await render(call, app, texts.ADMIN_AI_TEST_NO_KEY, kb.form_cancel(kb.AtaCB(action="home")))
         return

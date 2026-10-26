@@ -81,6 +81,13 @@ async def openrouter(app, monkeypatch):
     fake = FakeOpenRouter()
     web_app = web.Application()
     web_app.router.add_post("/api/v1/chat/completions", fake.handle)
+
+    async def models(request: web.Request) -> web.Response:
+        if request.headers.get("Authorization") == "Bearer sk-bad":
+            return web.json_response({"error": {"message": "No auth credentials found"}}, status=401)
+        return web.json_response({"data": []})
+
+    web_app.router.add_get("/api/v1/models", models)
     server = TestServer(web_app)
     await server.start_server()
     monkeypatch.setattr(app.config, "openrouter_api_key", SecretStr("sk-test"))
@@ -536,10 +543,47 @@ async def test_admin_ai_test_error_and_no_key(admin, app, monkeypatch, openroute
     monkeypatch.setattr(app.config, "openrouter_api_key", None)
     await admin.click(texts.BTN_AI_TEST_END)
     await admin.click(texts.BTN_AI_TEST)
-    assert "کلید OpenRouter تنظیم نشده" in admin.screen().text
+    assert "کلید API تنظیم نشده" in admin.screen().text
 
 
 async def test_regular_user_cannot_open_admin_ai(tg, app):
     await tg.send("/start")
     await tg.click_data(AdminCB(section="ai"))
     assert "هوش مصنوعی" not in (tg.screen().text or "")
+
+
+async def test_admin_sets_ai_key_model_and_address_in_the_bot(admin, app, monkeypatch, openrouter):
+    """No terminal needed: the key, the model and the API address are set in the AI section."""
+    from aiogram.methods import DeleteMessage
+
+    from app.services.ai.client import ai_settings
+    from app.services.settings import K
+
+    monkeypatch.setattr(app.config, "openrouter_api_key", None)
+    await admin.send("/start")
+    await admin.click_data(AdminCB(section="ai"))
+    assert "تنظیم نشده" in admin.screen().text
+    await admin.click(texts.BTN_AI_KEY)
+    await admin.send("sk-bad")
+    assert "این کلید را نپذیرفت" in admin.screen().text
+    assert await app.settings.get(K.AI_API_KEY) == ""
+    await admin.send("sk-or-good-123456")
+    assert "کلید API ذخیره شد و کار می‌کند" in admin.screen().text and "3456" in admin.screen().text
+    assert admin.sent(DeleteMessage)  # the key never stays in the chat
+    assert (await ai_settings(app)).api_key == "sk-or-good-123456"
+    await admin.click(texts.BTN_AI_MODEL)
+    await admin.send("openai/gpt-4o-mini")
+    assert "openai/gpt-4o-mini" in admin.screen().text
+    await admin.click(texts.BTN_AI_TEST)
+    await admin.send("سلام")
+    assert openrouter.last_body["model"] == "openai/gpt-4o-mini"
+    assert openrouter.requests[-1]["headers"]["Authorization"] == "Bearer sk-or-good-123456"
+    await admin.click(texts.BTN_AI_TEST_END)
+    await admin.click(texts.BTN_AI_BASE_URL)
+    await admin.send("http://insecure.example")
+    assert texts.ADMIN_AI_BASE_URL_INVALID in admin.screen().text
+    await admin.send("https://api.example.com/v1/")
+    assert (await ai_settings(app)).base_url == "https://api.example.com/v1"
+    await admin.click(texts.BTN_AI_BASE_URL)
+    await admin.click(texts.BTN_AI_SETTING_RESET)
+    assert (await ai_settings(app)).base_url == app.config.ai_base_url

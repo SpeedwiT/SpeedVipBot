@@ -34,6 +34,7 @@ from urllib.parse import urlsplit
 
 from app.db.enums import PanelType
 from app.services.panels._common import (
+    strip_client_sub_id,
     AuthState,
     BearerPanelClient,
     Response,
@@ -158,7 +159,7 @@ class HmPanelClient(BearerPanelClient):
         if not key:
             return None
         if self.panel.sub_url and self.panel.sub_url.strip():
-            return f"{self.panel.sub_url.strip().rstrip('/')}/{path_quote(key)}"
+            return f"{strip_client_sub_id(self.panel.sub_url).rstrip('/')}/{path_quote(key)}"
         return f"{_origin(self.panel.base_url)}/s/{path_quote(key)}"
 
     async def _info(self, record: Any) -> VpnUserInfo:
