@@ -32,6 +32,8 @@ EXCERPT_LINES = 24
 EXCERPT_CHARS = 1500
 IANA_CACHE_TTL = 24 * 3600
 IANA_RDAP_BOOTSTRAP = "https://data.iana.org/rdap/dns.json"
+# DNS-over-HTTPS resolvers (JSON API) for the last-resort check when neither RDAP nor WHOIS decides.
+DOH_RESOLVERS = ("https://dns.google/resolve", "https://cloudflare-dns.com/dns-query")
 
 # RDAP base URLs known without the bootstrap file (the rest comes from IANA's bootstrap).
 DEFAULT_RDAP_SERVERS: dict[str, str] = {
@@ -75,6 +77,7 @@ DEFAULT_SERVERS: dict[str, str] = {
     "in": "whois.registry.in",
     "cc": "ccwhois.verisign-grs.com",
     "tv": "tvwhois.verisign-grs.com",
+    "tr": "whois.trabis.gov.tr",
 }
 
 # Verisign answers "domain <name>" with the domain record only (no host/registrar records).
@@ -120,7 +123,7 @@ _AVAILABLE = [
 _REGISTERED = [
     re.compile(p, _FLAGS)
     for p in (
-        r"^\s*domain name:\s*\S",
+        r"^\W*domain name:\s*\S",  # also TRABIS (.tr): "** Domain Name: x.tr"
         r"^\s*domain:\s*\S",
         r"^\s*registrar:\s*\S",
         r"^\s*registry domain id:\s*\S",
@@ -134,7 +137,7 @@ _REGISTERED = [
 
 _EXPIRY = re.compile(
     r"^\s*(registry expiry date|registrar registration expiration date|expiration date|expiry date|"
-    r"expire[sd]?( on| date)?|expire-date|paid-till|renewal date|valid until)\s*:\s*(?P<value>\S.*?)\s*$",
+    r"expire[sd]?( on| date)?\.*|expire-date|paid-till|renewal date|valid until)\s*:\s*(?P<value>\S.*?)\.?\s*$",
     _FLAGS,
 )
 _NAMESERVER = re.compile(r"^\s*(name server|nserver|nameservers?)\s*:\s*(?P<value>[A-Za-z0-9.-]+)", _FLAGS)
@@ -294,6 +297,7 @@ class WhoisClient:
         rdap: bool = True,
         rdap_servers: dict[str, str] | None = None,
         rdap_bootstrap_url: str | None = IANA_RDAP_BOOTSTRAP,
+        doh_resolvers: tuple[str, ...] | None = DOH_RESOLVERS,
     ) -> None:
         self.servers = {k.lower(): v for k, v in (DEFAULT_SERVERS if servers is None else servers).items()}
         self.iana_server = iana_server
@@ -307,6 +311,7 @@ class WhoisClient:
         }
         self.rdap_bootstrap_url = rdap_bootstrap_url
         self._rdap_bootstrap: tuple[dict[str, str], float] | None = None
+        self.doh_resolvers = tuple(doh_resolvers or ())
 
     async def raw_query(self, server: str, query: str) -> str:
         """Send one query and read the reply until the server closes the connection."""
@@ -369,16 +374,15 @@ class WhoisClient:
 
     # ------------------------------------------------------------------ RDAP
 
-    async def _http_get(self, url: str) -> tuple[int, object]:
+    async def _http_get(self, url: str, *, params: dict[str, str] | None = None,
+                        accept: str = "application/rdap+json, application/json") -> tuple[int, object]:
         """(status, parsed JSON or None). Raises WhoisError on network problems."""
         import aiohttp
 
         try:
             timeout = aiohttp.ClientTimeout(total=self.timeout)
             async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
-                async with session.get(
-                    url, headers={"Accept": "application/rdap+json, application/json"}, allow_redirects=True
-                ) as resp:
+                async with session.get(url, params=params, headers={"Accept": accept}, allow_redirects=True) as resp:
                     body: object = None
                     if resp.status == 200:
                         with contextlib.suppress(Exception):
@@ -444,6 +448,40 @@ class WhoisClient:
             return WhoisResult(domain, False, base, raw=raw, expires=expires, nameservers=nameservers)
         return WhoisResult(domain, None, base, error="rate_limited" if status == 429 else "unparsed")
 
+    # ------------------------------------------------------------------ DNS (last resort)
+
+    async def dns_check(self, domain: str) -> WhoisResult | None:
+        """Ask public DNS-over-HTTPS resolvers whether the name is delegated.
+
+        NXDOMAIN under a TLD that answers -> nobody holds the name (available); NS records (or any
+        answer) -> it is registered. Works on servers where WHOIS port 43 is blocked and for TLDs
+        without RDAP (e.g. .tr, .ir). None when no resolver answered."""
+        for resolver in self.doh_resolvers:
+            try:
+                status, data = await self._http_get(
+                    resolver, params={"name": domain, "type": "NS"}, accept="application/dns-json"
+                )
+            except WhoisError as exc:
+                logger.info("DNS check of %s via %s failed: %s", domain, resolver, exc.reason)
+                continue
+            if status != 200 or not isinstance(data, dict) or not isinstance(data.get("Status"), int):
+                continue
+            rcode = data["Status"]
+            if rcode == 3:  # NXDOMAIN: the registry has no such name
+                return WhoisResult(domain, True, "dns", raw="DNS: NXDOMAIN (no delegation for this name)")
+            if rcode == 0:
+                nameservers = tuple(
+                    str(a.get("data", "")).lower().rstrip(".")
+                    for a in data.get("Answer") or []
+                    if isinstance(a, dict) and a.get("type") == 2 and a.get("data")
+                )
+                if nameservers or data.get("Answer"):
+                    return WhoisResult(domain, False, "dns", raw="DNS: the name is delegated (registered)",
+                                       nameservers=nameservers)
+                # NOERROR without records: the name exists in some form but has no NS of its own.
+                return WhoisResult(domain, False, "dns", raw="DNS: the name exists (registered)")
+        return None
+
     # ------------------------------------------------------------------ public
 
     async def check(self, domain: str) -> WhoisResult:
@@ -453,8 +491,13 @@ class WhoisClient:
         if rdap_result is not None and rdap_result.available is not None:
             return rdap_result
         whois_result = await self.whois_check(domain)
-        if whois_result.available is None and rdap_result is not None:
-            return rdap_result  # neither could decide: report the RDAP problem (https is the primary path)
+        if whois_result.available is not None:
+            return whois_result
+        dns_result = await self.dns_check(domain) if self.doh_resolvers else None
+        if dns_result is not None:
+            return dns_result
+        if rdap_result is not None:
+            return rdap_result  # nothing could decide: report the RDAP problem (https is the primary path)
         return whois_result
 
     async def whois_check(self, domain: str) -> WhoisResult:

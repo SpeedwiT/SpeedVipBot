@@ -118,7 +118,7 @@ async def test_client_connection_refused():
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
     sock.close()  # nothing listens on this port any more
-    client = whois.WhoisClient(servers={"com": f"127.0.0.1:{port}"}, iana_server=None, timeout=1, rdap=False)
+    client = whois.WhoisClient(servers={"com": f"127.0.0.1:{port}"}, iana_server=None, timeout=1, rdap=False, doh_resolvers=())
     result = await client.check("example.com")
     assert result.available is None and result.error == "connection"
     assert (await client.check("example.org")).error == "no_server"
@@ -135,7 +135,7 @@ async def test_client_partial_answer_then_silence():
     server = await asyncio.start_server(handler, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     try:
-        client = whois.WhoisClient(servers={"com": "127.0.0.1"}, port=port, timeout=0.5, rdap=False)
+        client = whois.WhoisClient(servers={"com": "127.0.0.1"}, port=port, timeout=0.5, rdap=False, doh_resolvers=())
         assert (await client.check("x.com")).available is True
     finally:
         server.close()
@@ -315,7 +315,7 @@ async def rdap_server():
 async def test_rdap_registered_and_free_without_port_43(rdap_server):
     # port 43 is unusable (no WHOIS server reachable): RDAP alone decides
     client = whois.WhoisClient(servers={}, iana_server=None, timeout=2, rdap_servers={},
-                               rdap_bootstrap_url=f"{rdap_server.url}/dns.json")
+                               rdap_bootstrap_url=f"{rdap_server.url}/dns.json", doh_resolvers=())
     taken = await client.check("Taken.xyz")
     assert taken.available is False and taken.expires == "2027-03-04"
     assert taken.nameservers == ("ns1.host.com", "ns2.host.com") and "registered" in taken.raw
@@ -329,7 +329,7 @@ async def test_rdap_rate_limit_and_tld_without_rdap_fall_back_to_whois(rdap_serv
     fake_whois.responses["unknown-zz.xyz"] = "Hello, this is not a WHOIS answer\r\n"
     client = whois.WhoisClient(servers={"com": "127.0.0.1", "xyz": "127.0.0.1"}, iana_server=None,
                                port=fake_whois.port, timeout=2, rdap_servers={},
-                               rdap_bootstrap_url=f"{rdap_server.url}/dns.json")
+                               rdap_bootstrap_url=f"{rdap_server.url}/dns.json", doh_resolvers=())
     # .com is not in this bootstrap: WHOIS on port 43 answers
     result = await client.check("free-zz.com")
     assert result.available is True and result.server == "127.0.0.1"
@@ -341,7 +341,54 @@ async def test_rdap_rate_limit_and_tld_without_rdap_fall_back_to_whois(rdap_serv
 
 async def test_rdap_unreachable_bootstrap_is_not_cached():
     client = whois.WhoisClient(servers={}, iana_server=None, timeout=0.5, rdap_servers={},
-                               rdap_bootstrap_url="http://127.0.0.1:9/dns.json")
+                               rdap_bootstrap_url="http://127.0.0.1:9/dns.json", doh_resolvers=())
     result = await client.check("example.xyz")
     assert result.available is None
     assert client._rdap_bootstrap is None
+
+
+
+# ------------------------------------------------------------------------------------------------ DNS fallback
+
+
+@pytest.fixture
+async def doh_server():
+    """DNS-over-HTTPS JSON API (dns.google / cloudflare style)."""
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+
+    zones = {"it.tr": ["ns1.example.net.", "ns2.example.net."], "parked.tr": []}
+
+    async def resolve(request):
+        name = request.query["name"].lower().rstrip(".")
+        if name in zones:
+            answer = [{"name": name + ".", "type": 2, "TTL": 300, "data": ns} for ns in zones[name]]
+            return web.json_response({"Status": 0, **({"Answer": answer} if answer else {})})
+        return web.json_response({"Status": 3, "Authority": [{"name": "tr.", "type": 6, "data": "ns.trabis"}]})
+
+    app = web.Application()
+    app.router.add_get("/resolve", resolve)
+    server = TestServer(app)
+    await server.start_server()
+    yield f"http://{server.host}:{server.port}/resolve"
+    await server.close()
+
+
+async def test_dns_fallback_decides_when_rdap_and_whois_cannot(doh_server):
+    # .tr has no RDAP and WHOIS (port 43) is unreachable here: DNS decides
+    client = whois.WhoisClient(servers={"tr": "127.0.0.1:9"}, iana_server=None, timeout=0.5, rdap_servers={},
+                               rdap_bootstrap_url=None, doh_resolvers=("http://127.0.0.1:9/down", doh_server))
+    taken = await client.check("it.tr")
+    assert taken.available is False and taken.server == "dns" and taken.nameservers == ("ns1.example.net", "ns2.example.net")
+    assert (await client.check("parked.tr")).available is False
+    free = await client.check("zz-free-91.tr")
+    assert free.available is True and "NXDOMAIN" in free.raw
+
+
+def test_trabis_whois_format():
+    reply = ("** Domain Name: google.com.tr\nFrozen Status: -\n** Registrant:\n   Google LLC\n"
+             "** Additional Info:\nCreated on..............: 2001-Aug-23.\nExpires on..............: 2027-Aug-22.\n")
+    assert whois.parse_availability(reply) is False
+    assert whois.parse_expiry(reply) == "2027-Aug-22"
+    assert whois.parse_availability('No match found for "zz-free-91.tr"') is True
+    assert whois.WhoisClient().servers["tr"] == "whois.trabis.gov.tr"
