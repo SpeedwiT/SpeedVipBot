@@ -888,7 +888,10 @@ summary() {
   cat <<EOF
 
 Next steps:
- 1. Open ${link:-your bot} in Telegram and send /start.
+ 1. Open ${link:-your bot} in Telegram and send /start. The bot asks for its
+    license: send the bot ID it shows to the seller (or use "Buy bot license")
+    and send the license code (SVL-...) right there. Until then the bot does not
+    work for users.
  2. Open the admin panel from the main menu (the admin button is shown to the
     admin IDs only) or send /admin.
  3. Set up the shop step by step: VPN panels -> categories -> plans ->

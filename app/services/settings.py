@@ -82,6 +82,12 @@ class K:
     LICENSE_ENABLED = "license_enabled"  # users need an active license to use the bot's services
     LICENSE_INFO = "license_info"  # text shown on the license screen
 
+    # ---- bot (installation) license, see app.services.botlicense ----
+    CREATOR_IDS = "creator_ids"  # Telegram IDs that logged in with a signed creator token (full access)
+    BOT_LOCKED = "bot_locked"  # stopped by a creator (independent of the license period)
+    BOT_LOCK_REASON = "bot_lock_reason"
+    BOT_LICENSE_CLOCK = "bot_license_clock"  # latest server time seen (unix), against clock rollback
+
     # ---- backups (feature H) ----
     BACKUP_AUTO_ENABLED = "backup_auto_enabled"  # worker creates backups automatically
     BACKUP_INTERVAL_HOURS = "backup_interval_hours"  # hours between automatic backups
@@ -154,6 +160,10 @@ DEFAULTS: dict[str, Any] = {
         "🔑 برای استفاده از خدمات ربات به لایسنس فعال نیاز دارید. لایسنس روی آیدی تلگرام شما فعال می‌شود "
         "و تا پایان مدت آن می‌توانید از همه‌ی خدمات استفاده کنید."
     ),
+    K.CREATOR_IDS: [],
+    K.BOT_LOCKED: False,
+    K.BOT_LOCK_REASON: "",
+    K.BOT_LICENSE_CLOCK: 0,
     K.BACKUP_AUTO_ENABLED: True,
     K.BACKUP_INTERVAL_HOURS: 24,
     K.BACKUP_KEEP: 10,

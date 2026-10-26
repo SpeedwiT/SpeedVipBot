@@ -27,7 +27,8 @@ class InvoiceKind(StrEnum):
     REFUND = "refund"
     ADMIN = "admin"  # manual balance change by an admin
     REFERRAL = "referral"  # commission for an invited user's purchase
-    LICENSE = "license"  # bot license bought with the wallet
+    LICENSE = "license"  # user license bought with the wallet
+    BOT_LICENSE = "bot_license"  # seller's bot: a bot license sold to a customer
 
 
 class InvoiceStatus(StrEnum):

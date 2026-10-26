@@ -2,7 +2,7 @@
 
 from app.db.models.catalog import Category, DomainTld, Panel, Product
 from app.db.models.finance import DiscountCode, DiscountUsage, Invoice, PaymentCard, WalletTransaction
-from app.db.models.license import License, LicensePlan
+from app.db.models.license import BotLicenseActivation, BotLicensePlan, IssuedBotLicense, License, LicensePlan
 from app.db.models.service import (
     DomainOrder,
     ResellerAccount,
@@ -20,6 +20,8 @@ __all__ = [
     "Admin",
     "AiChat",
     "AiMessage",
+    "BotLicenseActivation",
+    "BotLicensePlan",
     "Broadcast",
     "Category",
     "DiscountCode",
@@ -29,6 +31,7 @@ __all__ = [
     "EmojiReplacement",
     "ForceJoinChannel",
     "Invoice",
+    "IssuedBotLicense",
     "License",
     "LicensePlan",
     "Panel",

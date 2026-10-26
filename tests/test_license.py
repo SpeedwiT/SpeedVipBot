@@ -150,7 +150,7 @@ async def test_extend_and_counts(session):
     await lic.extend(session, unused.id, 5)
     assert used.expires_at == before + timedelta(days=5)
     assert unused.days == 15
-    assert await lic.counts(session) == {"total": 2, "unused": 1, "active": 1, "expired": 0, "revoked": 0}
+    assert await lic.counts(session) == {"total": 2, "unused": 1, "lapsed": 0, "active": 1, "expired": 0, "revoked": 0}
 
 
 async def test_reminders_once_and_only_latest(session, app, bot, mock_session):
@@ -282,6 +282,9 @@ async def test_admin_section_toggle_plans_generate(admin, app, session):
     await admin.click(t.BTN_ADM_GENERATE)
     await admin.send("30")
     await admin.send("3")
+    await admin.send("0")
+    assert t.ERR_DEADLINE in admin.screen().text
+    await admin.send("14")
     await admin.click(t.BTN_ADM_SKIP)
     await admin.click(t.BTN_ADM_CONFIRM)
     assert "3 کد لایسنس ساخته شد" in admin.screen().text
@@ -294,6 +297,7 @@ async def test_admin_generate_many_sends_file(admin, session):
     await admin.click(t.BTN_ADM_GENERATE)
     await admin.send("7")
     await admin.send("25")
+    await admin.send("10")
     await admin.send("فروش عمده")
     await admin.click(t.BTN_ADM_CONFIRM)
     assert admin.sent(SendDocument, chat_id=ADMIN_ID)
@@ -365,3 +369,31 @@ async def test_gate_lets_force_join_check_through(tg, app):
     await tg.send("/start")
     await tg.click_data(ForceJoinCB())
     assert "این بخش نیاز به لایسنس" not in tg.screen().text
+
+
+async def test_activation_deadline(session, monkeypatch):
+    await make_user(session, USER_ID)
+    (item,) = await lic.generate(session, days=30, count=1, admin_id=ADMIN_ID, deadline_days=2)
+    await session.commit()
+    assert item.activate_before is not None and lic.status_of(item) == "unused"
+    real_now = lic.now
+    monkeypatch.setattr(lic, "now", lambda: real_now() + timedelta(days=3))
+    assert lic.status_of(item) == "lapsed"
+    assert (await lic.counts(session))["lapsed"] == 1
+    with pytest.raises(lic.LicenseError) as exc:
+        await lic.activate(session, USER_ID, item.code)
+    assert exc.value.reason == "deadline"
+
+
+async def test_card_and_home_show_dates(admin, tg, app, session):
+    await make_user(session, USER_ID)
+    (item,) = await lic.generate(session, days=30, count=1, admin_id=ADMIN_ID, deadline_days=5)
+    await lic.activate(session, USER_ID, item.code)
+    await session.commit()
+    await admin.send("/start")
+    await admin.click_data(AlicCB(action="card", id=item.id))
+    text = admin.screen().text
+    assert "مهلت فعال‌سازی" in text and "تاریخ فعال‌سازی" in text and "تاریخ انقضا" in text
+    await tg.send("/start")
+    await tg.click_data(MenuCB(action="license"))
+    assert item.code in tg.screen().text and "تاریخ فعال‌سازی" in tg.screen().text
