@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import ForeignKey, String, Text
+from sqlalchemy import ForeignKey, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin, bool_column
@@ -55,7 +56,8 @@ class Product(TimestampMixin, Base):
     category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id", ondelete="SET NULL"), index=True)
     title: Mapped[str] = mapped_column(String(64))
     description: Mapped[str] = mapped_column(Text, default="", server_default="")
-    price: Mapped[int]  # Toman
+    price: Mapped[int]  # Toman (follows price_usd and the dollar rate when price_usd is set)
+    price_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     # VPN
     data_gb: Mapped[int] = mapped_column(default=0, server_default="0")  # 0 = unlimited
     days: Mapped[int] = mapped_column(default=0, server_default="0")  # 0 = unlimited

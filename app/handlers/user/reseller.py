@@ -43,7 +43,7 @@ from app.texts import common
 from app.texts import reseller as texts
 from app.ui.screen import render
 from app.utils.codes import random_password, random_username, valid_username
-from app.utils.jalali import jdate, remaining_days
+from app.utils.jalali import jdate, jdatetime_str, remaining_days
 from app.utils.text import esc, fit, gb, gb_to_bytes, money, num, to_en_digits
 
 logger = logging.getLogger(__name__)
@@ -412,7 +412,7 @@ async def notify_manual_order(bot: Bot, app: App, session: AsyncSession, service
         if account.username and account.delivered_at is None
         else ""
     )
-    text = texts.NOTIFY_MANUAL.format(
+    text = texts.NOTIFY_MANUAL.format(time=jdatetime_str(datetime.now(timezone.utc), app.config.tz), 
         id=service.id,
         user=await describe_user(session, service.user_id),
         title=esc(service.title),
@@ -810,7 +810,7 @@ async def _after_auto_delivery(
         app, session, service, account, title_line=texts.TITLE_READY, password=outcome.password, code=code
     )
     await render(call, app, text, kb.delivered_kb(service.id, valid_url(account.panel_url)))
-    note = texts.NOTIFY_AUTO.format(
+    note = texts.NOTIFY_AUTO.format(time=jdatetime_str(datetime.now(timezone.utc), app.config.tz), 
         id=service.id,
         user=await describe_user(session, service.user_id),
         title=esc(service.title),

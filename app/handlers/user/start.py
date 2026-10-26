@@ -20,13 +20,11 @@ from app.filters import IsPrivate
 from app.keyboards.common import AdminCB, ForceJoinCB, MenuCB, ServiceCB
 from app.middlewares.base import force_join_keyboard, missing_channels
 from app.services import botlicense
-from app.services import license as lic
 from app.services import virtual as virtual_shop
 from app.services.notify import safe_send
 from app.services.settings import K
 from app.texts import common
 from app.texts import botlicense as botlicense_texts
-from app.texts import license as license_texts
 from app.texts import virtual as virtual_texts
 from app.ui.buttons import Kb, blue, green, red
 from app.ui.screen import render
@@ -54,7 +52,6 @@ async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> I
         )
     ).scalars().all()
     virtual_enabled = bool(await virtual_shop.shop_categories(session))
-    license_enabled = await lic.enabled(app)
 
     kb = Kb()
     for category in featured:
@@ -78,8 +75,6 @@ async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> I
         blue(common.BTN_ACCOUNT, MenuCB(action="account")),
     )
     kb.row(green(common.BTN_TUTORIALS, MenuCB(action="tutorials")), green(common.BTN_SUPPORT, MenuCB(action="support")))
-    if license_enabled:
-        kb.row(blue(license_texts.BTN_MY_LICENSE, MenuCB(action="license")))
     if botlicense.is_vendor(app) and await session.scalar(
         select(BotLicensePlan.id).where(BotLicensePlan.is_active.is_(True)).limit(1)
     ):

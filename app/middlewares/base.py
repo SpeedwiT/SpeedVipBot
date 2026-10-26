@@ -1,7 +1,7 @@
 """Incoming-update middlewares.
 
 Order (outer -> inner): Throttling -> DbSession -> User -> BotLicense (app.middlewares.botlicense) ->
-ForceJoin -> License (user licenses).
+ForceJoin.
 Handlers receive: `app: App`, `session: AsyncSession`, `user: User` (private chats), `is_admin: bool`.
 """
 

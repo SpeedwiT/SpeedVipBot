@@ -39,7 +39,7 @@ from app.services.settings import K
 from app.texts import common
 from app.texts import vpn as texts
 from app.utils.codes import random_username, valid_username
-from app.utils.jalali import jdate
+from app.utils.jalali import jdate, jdatetime_str
 from app.utils.text import esc, fit, gb_to_bytes, money
 
 logger = logging.getLogger(__name__)
@@ -992,7 +992,7 @@ async def notify_sale(
     await notify_admins(
         bot,
         app,
-        texts.ADMIN_SALE.format(
+        texts.ADMIN_SALE.format(time=jdatetime_str(datetime.now(timezone.utc), app.config.tz), 
             user=esc(user.mention),
             user_id=user.id,
             plan=esc(order.plan_label),

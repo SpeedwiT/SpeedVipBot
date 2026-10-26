@@ -45,6 +45,7 @@ from app.keyboards.admin_vpn import (
     toggle_button,
 )
 from app.keyboards.common import AdminCB
+from app.services import rates
 from app.services.notify import safe_send
 from app.services.settings import K
 from app.states.admin_vpn import CategoryForm, FieldEdit, PlanForm, TestReset
@@ -291,6 +292,19 @@ async def _show_money(value: Any, ctx: Ctx) -> str:
     return money(int(value or 0))
 
 
+async def _show_price(value: Any, ctx: Ctx) -> str:
+    if isinstance(value, Product):
+        value = value.price
+    return rates.show_price_input(value)
+
+
+async def _parse_price(text: str, ctx: Ctx) -> int | str:
+    value = rates.price_input(text, 1_000, 1_000_000_000)
+    if value is None:
+        raise Invalid(t.ERR_PRICE)
+    return value
+
+
 async def _show_stock(value: Any, ctx: Ctx) -> str:
     return _stock(value)
 
@@ -466,7 +480,7 @@ PLAN_FIELDS: tuple[Field, ...] = (
     Field(
         "user_limit", t.PLAN_LABELS["user_limit"], t.PLAN_ASK_USERS, _show_users, parse=_int_parser(1, 1000, t.ERR_USERS), unlimited=True
     ),
-    Field("price", t.PLAN_LABELS["price"], t.PLAN_ASK_PRICE, _show_money, parse=_int_parser(1_000, 1_000_000_000, t.ERR_PRICE)),
+    Field("price", t.PLAN_LABELS["price"], t.PLAN_ASK_PRICE, _show_price, parse=_parse_price),
     Field(
         "panel_id", t.PLAN_LABELS["panel_id"], _plan_panel_prompt, _show_plan_panel, choices=_plan_panel_choices, convert=_to_panel
     ),
@@ -728,7 +742,7 @@ async def _save_plan(ctx: Ctx) -> Product:
         category_id=category.id,
         title=title,
         description=values.get("description") or "",
-        price=int(values["price"]),
+        price=values["price"],  # int Toman or "$12.5" (dollar price, see app.db.pricing)
         data_gb=int(values.get("data_gb") or 0),
         days=int(values.get("days") or 0),
         user_limit=int(values.get("user_limit") or 0),
@@ -1252,7 +1266,7 @@ async def show_plan(event: Message | CallbackQuery, app: App, session: AsyncSess
         gb=gb(plan.data_gb),
         days=_days(plan.days),
         users=_users(plan.user_limit),
-        price=money(plan.price),
+        price=rates.item_price(plan),
         panel=await _show_plan_panel(plan.panel_id, ctx),
         stock=_stock(plan.stock),
         description=esc(fit(plan.description, 300)) if plan.description else t.NONE,

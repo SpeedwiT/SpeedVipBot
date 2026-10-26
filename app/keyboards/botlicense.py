@@ -6,7 +6,7 @@ from aiogram.filters.callback_data import CallbackData
 from aiogram.types import InlineKeyboardMarkup
 
 from app.db.models import BotLicensePlan, IssuedBotLicense
-from app.keyboards.common import AdminCB, MenuCB
+from app.keyboards.common import AdminCB, MenuCB, ServiceCB
 from app.texts import botlicense as t
 from app.texts import common
 from app.ui.buttons import Kb, blue, green, red
@@ -20,20 +20,20 @@ class BlCB(CallbackData, prefix="bl"):
 
 
 class VdCB(CallbackData, prefix="vd"):
-    """Seller panel. action: home | issue | perm | skip | ok | issued | card | token | token_all | plans | plan |
-    plan_add | plan_toggle | plan_del | plan_del_ok | cancel."""
+    """Seller panel. action: home | issue | nobot | perm | skip | ok | issued | card | revoke | unrevoke | unbind |
+    extend | token | token_all | plans | plan | plan_add | plan_toggle | plan_del | plan_del_ok | shopinfo | cancel."""
 
     action: str
     id: int = 0
 
 
 class BsCB(CallbackData, prefix="bs"):
-    """Seller shop. action: plans | plan | pay. bot = customer's bot id."""
+    """Seller shop («خرید ربات»). action: plans | plan | pay; svc = the service being renewed (0 = new)."""
 
     action: str
-    bot: int = 0
     id: int = 0
     token: str = ""
+    svc: int = 0
 
 
 def kind(days: int) -> str:
@@ -91,16 +91,19 @@ def lock_reason() -> InlineKeyboardMarkup:
 def vendor_home() -> InlineKeyboardMarkup:
     return (
         Kb()
-        .row(green(t.BTN_VD_ISSUE, VdCB(action="issue")))
-        .row(blue(t.BTN_VD_ISSUED, VdCB(action="issued")), blue(t.BTN_VD_PLANS, VdCB(action="plans")))
+        .row(green(t.BTN_VD_ISSUE, VdCB(action="issue")), blue(t.BTN_VD_ISSUED, VdCB(action="issued")))
+        .row(blue(t.BTN_VD_PLANS, VdCB(action="plans")), blue(t.BTN_VD_SHOP_INFO, VdCB(action="shopinfo")))
         .row(blue(t.BTN_VD_TOKEN, VdCB(action="token")))
         .back(AdminCB(section="home"))
         .markup()
     )
 
 
-def vd_step(*, permanent: bool = False, skip: bool = False, all_bots: bool = False) -> InlineKeyboardMarkup:
+def vd_step(*, permanent: bool = False, skip: bool = False, all_bots: bool = False,
+            no_bot: bool = False) -> InlineKeyboardMarkup:
     kb = Kb()
+    if no_bot:
+        kb.row(blue(t.BTN_VD_NO_BOT, VdCB(action="nobot")))
     if permanent:
         kb.row(blue(t.BTN_VD_PERMANENT, VdCB(action="perm")))
     if skip:
@@ -121,8 +124,10 @@ def vd_back() -> InlineKeyboardMarkup:
 def issued_list(items: list[IssuedBotLicense], page: int, pages: int) -> InlineKeyboardMarkup:
     kb = Kb()
     for item in items:
-        label = t.ISSUED_BUTTON.format(bot_id=item.bot_id, kind=kind(item.days), id=item.id)
-        kb.row(blue(fit(label, 40), VdCB(action="card", id=item.id)))
+        mark = "⛔️ " if item.revoked else ("🟢 " if item.bound_bot_id else "⚪️ ")
+        label = t.ISSUED_BUTTON.format(mark=mark, id=item.id, kind=kind(item.days),
+                                       bot=item.bound_username or item.bound_bot_id or item.note or "—")
+        kb.row(blue(fit(label, 28), VdCB(action="card", id=item.id)))
     kb.row(
         blue(common.BTN_PREV, VdCB(action="issued", id=page - 1)) if page > 0 else None,
         blue(common.BTN_NEXT, VdCB(action="issued", id=page + 1)) if page + 1 < pages else None,
@@ -130,8 +135,16 @@ def issued_list(items: list[IssuedBotLicense], page: int, pages: int) -> InlineK
     return kb.back(VdCB(action="home"), t.BTN_VD_BACK).markup()
 
 
-def issued_card() -> InlineKeyboardMarkup:
-    return Kb().back(VdCB(action="issued")).markup()
+def issued_card(item: IssuedBotLicense) -> InlineKeyboardMarkup:
+    kb = Kb()
+    kb.row(
+        green(t.BTN_VD_UNREVOKE, VdCB(action="unrevoke", id=item.id)) if item.revoked
+        else red(t.BTN_VD_REVOKE, VdCB(action="revoke", id=item.id)),
+        green(t.BTN_VD_EXTEND, VdCB(action="extend", id=item.id)) if item.bound_bot_id and not item.revoked else None,
+    )
+    if item.bound_bot_id is not None and item.bot_id == 0:
+        kb.row(blue(t.BTN_VD_UNBIND, VdCB(action="unbind", id=item.id)))
+    return kb.back(VdCB(action="issued")).markup()
 
 
 def vd_plans(items: list[BotLicensePlan]) -> InlineKeyboardMarkup:
@@ -139,7 +152,7 @@ def vd_plans(items: list[BotLicensePlan]) -> InlineKeyboardMarkup:
     for plan in items:
         label = t.VD_PLAN_BUTTON.format(mark="" if plan.is_active else "⏸ ", title=plan.title, kind=kind(plan.days),
                                         price=money(plan.price))
-        kb.row(blue(fit(label, 40), VdCB(action="plan", id=plan.id)))
+        kb.row(blue(fit(label, 28), VdCB(action="plan", id=plan.id)))
     kb.row(green(t.BTN_VD_ADD_PLAN, VdCB(action="plan_add")))
     return kb.back(VdCB(action="home"), t.BTN_VD_BACK).markup()
 
@@ -161,22 +174,20 @@ def vd_plan_delete(plan_id: int) -> InlineKeyboardMarkup:
 # ---------------------------------------------------------------------------- seller shop
 
 
-def shop_plans(bot_id: int, items: list[BotLicensePlan]) -> InlineKeyboardMarkup:
+def shop_plans(items: list[BotLicensePlan], svc: int = 0) -> InlineKeyboardMarkup:
     kb = Kb()
     for plan in items:
-        label = t.VD_PLAN_BUTTON.format(mark="", title=plan.title, kind=kind(plan.days), price=money(plan.price))
-        kb.row(green(fit(label, 40), BsCB(action="plan", bot=bot_id, id=plan.id)))
-    return kb.back(MenuCB(action="home")).markup()
+        label = t.SHOP_PLAN_BUTTON.format(title=plan.title, price=money(plan.price))
+        kb.row(green(fit(label, 30), BsCB(action="plan", id=plan.id, svc=svc)))
+    back = ServiceCB(kind="botlicense", id=svc) if svc else MenuCB(action="home")
+    return kb.back(back).markup()
 
 
-def shop_confirm(bot_id: int, plan_id: int, token: str) -> InlineKeyboardMarkup:
+def shop_confirm(plan_id: int, token: str, svc: int = 0) -> InlineKeyboardMarkup:
+    back = ServiceCB(kind="botlicense", id=svc, action="renew") if svc else BsCB(action="plans")
     return (
         Kb()
-        .row(green(t.BTN_SHOP_PAY, BsCB(action="pay", bot=bot_id, id=plan_id, token=token)))
-        .back(BsCB(action="plans", bot=bot_id))
+        .row(green(t.BTN_SHOP_PAY, BsCB(action="pay", id=plan_id, token=token, svc=svc)))
+        .back(back)
         .markup()
     )
-
-
-def shop_ask_bot() -> InlineKeyboardMarkup:
-    return Kb().cancel(MenuCB(action="home")).markup()

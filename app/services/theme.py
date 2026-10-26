@@ -28,7 +28,7 @@ GROUP_TITLES = {
     "admin": "پنل مدیریت",
     "backup": "پشتیبان‌گیری",
     "data": "مرکز داده",
-    "license": "لایسنس ربات",
+    "botlicense": "لایسنس ربات",
     "virtual": "خدمات مجازی",
 }
 

@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # SpeedVipBot one-line installer for Ubuntu 22.04 / 24.04 / 26.04.
 #
+# Customers install from the seller's license server with their license code:
+#   bash <(curl -fsSL http://<seller license server>/install)
+# The seller installs from GitHub with the signing key (the bot then runs without a license and serves
+# the license server):
 #   bash <(curl -fsSL https://raw.githubusercontent.com/SpeedwiT/SpeedVipBot/HEAD/install.sh)
-#   curl -fsSL https://raw.githubusercontent.com/SpeedwiT/SpeedVipBot/HEAD/install.sh | sudo bash
 #
 # It installs the prerequisites (ca-certificates, curl, git, openssl, gzip, Docker Engine + Compose),
 # configures a Docker Hub mirror when Docker Hub is blocked, downloads the bot, creates .env (asks for
@@ -15,6 +18,9 @@
 #   --dir PATH          VIPBOT_DIR      install directory (default /opt/SpeedVipBot)
 #   --repo URL          VIPBOT_REPO     git repository (default https://github.com/SpeedwiT/SpeedVipBot.git;
 #                                       a local path or file:// URL works too)
+#   --license CODE      VIPBOT_LICENSE_CODE       customer: the license code (asked when missing)
+#   --signing-key KEY   VIPBOT_SIGNING_KEY        seller: the signing key (asked when missing)
+#   --public-url URL    VIPBOT_PUBLIC_URL         seller: public address of the license server
 #   --non-interactive   VIPBOT_NONINTERACTIVE=1   never ask; values come from the variables below
 # Environment:
 #   BOT_TOKEN, ADMIN_IDS, OPENROUTER_API_KEY   values for .env (asked for when missing)
@@ -28,6 +34,8 @@
 #   VIPBOT_TTY                     file that answers the questions instead of /dev/tty
 #   VIPBOT_DOCKER_DAEMON_JSON      Docker daemon config (default /etc/docker/daemon.json)
 #   VIPBOT_WAIT_INTERVAL           seconds between start-up checks (default 3)
+#   VIPBOT_ALLOW_UNLICENSED=1      git install without the signing key (the bot then asks for a license)
+#   VIPBOT_SKIP_AGENT=1            do not install the updater agent (systemd path unit / cron)
 
 if [ -z "${BASH_VERSINFO:-}" ] || [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
   echo "This installer needs bash 4 or newer: bash <(curl -fsSL ...)" >&2
@@ -46,6 +54,13 @@ readonly TOKEN_RE='^[0-9]{5,}:[A-Za-z0-9_-]{30,}$'
 readonly SUPPORTED_UBUNTU="22.04 24.04 26.04"
 
 REPO=${VIPBOT_REPO:-$DEFAULT_REPO}
+# The seller's license server fills this in when it serves the installer (GET /install).
+LICENSE_SERVER=${VIPBOT_LICENSE_SERVER:-}
+LICENSE_CODE=${VIPBOT_LICENSE_CODE:-}
+SIGNING_KEY=${VIPBOT_SIGNING_KEY:-}
+PUBLIC_URL=${VIPBOT_PUBLIC_URL:-}
+MODE=git
+VENDOR_BOT=""
 BRANCH=${VIPBOT_BRANCH:-}
 INSTALL_DIR=${VIPBOT_DIR:-/opt/SpeedVipBot}
 BIN_DIR=${VIPBOT_BIN_DIR:-/usr/local/bin}
@@ -84,11 +99,15 @@ usage() {
   cat <<EOF
 SpeedVipBot installer
 
-Usage: install.sh [--branch NAME] [--dir PATH] [--repo URL] [--non-interactive]
+Usage: install.sh [--branch NAME] [--dir PATH] [--repo URL] [--license CODE] [--signing-key KEY]
+                  [--public-url URL] [--non-interactive]
 
   --branch NAME       git branch to install (default: the repository's default branch)
   --dir PATH          install directory (default: /opt/SpeedVipBot)
   --repo URL          git repository (default: $DEFAULT_REPO)
+  --license CODE      license code (customers installing from the seller's license server)
+  --signing-key KEY   seller's signing key (installing from GitHub)
+  --public-url URL    seller: address customers use to reach the license server
   --non-interactive   do not ask questions; use BOT_TOKEN, ADMIN_IDS and OPENROUTER_API_KEY
   -h, --help          show this help
 EOF
@@ -295,7 +314,7 @@ tg_get_me() {
 parse_args() {
   while (($# > 0)); do
     case $1 in
-      --branch | --dir | --repo)
+      --branch | --dir | --repo | --license | --signing-key | --public-url)
         if (($# < 2)) || [[ -z $2 ]]; then
           die "$1 needs a value (see --help)."
         fi
@@ -303,6 +322,9 @@ parse_args() {
           --branch) BRANCH=$2 ;;
           --dir) INSTALL_DIR=$2 ;;
           --repo) REPO=$2 ;;
+          --license) LICENSE_CODE=$2 ;;
+          --signing-key) SIGNING_KEY=$2 ;;
+          --public-url) PUBLIC_URL=$2 ;;
         esac
         shift 2
         ;;
@@ -340,6 +362,10 @@ parse_args() {
     die "Refusing to install into /."
   fi
   ENV_FILE="$INSTALL_DIR/.env"
+  LICENSE_SERVER=${LICENSE_SERVER%/}
+  if [[ -n $LICENSE_SERVER ]]; then
+    MODE=package
+  fi
 }
 
 check_root() {
@@ -596,6 +622,202 @@ fetch_code() {
   fi
 }
 
+# ----------------------------------------------------------------------------- license (customers)
+
+# license_api PATH JSON [OUTFILE] - POST to the seller's license server; sets HTTP_CODE and HTTP_BODY.
+license_api() {
+  local path=$1 body=$2 out=${3:-}
+  if [[ -n $out ]]; then
+    HTTP_CODE=$(curl -sS --connect-timeout 15 --max-time 600 -o "$out" -w '%{http_code}' \
+      -H 'Content-Type: application/json' --data "$body" "$LICENSE_SERVER$path" 2>/dev/null) || HTTP_CODE=000
+    HTTP_BODY=""
+    if [[ $HTTP_CODE != 200 && -f $out ]]; then
+      HTTP_BODY=$(head -c 4000 "$out")
+    fi
+    if [[ ! $HTTP_CODE =~ ^[0-9]{3}$ ]]; then
+      HTTP_CODE=000
+    fi
+  else
+    http_request "$LICENSE_SERVER$path" --max-time 30 -H 'Content-Type: application/json' --data "$body"
+  fi
+}
+
+license_refusal() {
+  local code message
+  code=$(json_string error "$HTTP_BODY")
+  message=$(json_string message "$HTTP_BODY")
+  printf '%s' "${message:-HTTP $HTTP_CODE}${code:+ ($code)}"
+}
+
+valid_license() { [[ $1 =~ ^SVL-[A-Za-z0-9_-]{20,400}$ ]]; }
+
+setup_license() {
+  local code=${LICENSE_CODE//[[:space:]]/}
+  step "Checking the license"
+  info "License server: $LICENSE_SERVER"
+  if [[ -z $code ]]; then
+    code=$(env_get LICENSE_CODE 2>/dev/null) || code=""
+  fi
+  while true; do
+    if [[ -z $code ]]; then
+      if [[ $NONINTERACTIVE == 1 ]]; then
+        die "The license code is required (VIPBOT_LICENSE_CODE=SVL-... or --license)."
+      fi
+      info "Enter the license code you received from the seller (it starts with SVL-)."
+      ask code "License code: "
+      code=${code//[[:space:]]/}
+      continue
+    fi
+    if ! valid_license "$code"; then
+      err "That is not a license code (it starts with SVL-)."
+      [[ $NONINTERACTIVE == 1 ]] && exit 1
+      code=""
+      continue
+    fi
+    license_api /api/v1/verify "{\"code\":\"$code\"}"
+    if [[ $HTTP_CODE == 200 && $HTTP_BODY =~ \"ok\"[[:space:]]*:[[:space:]]*true ]]; then
+      LICENSE_CODE=$code
+      VENDOR_BOT=$(json_string vendor_bot "$HTTP_BODY")
+      ok "The license code is valid."
+      return 0
+    fi
+    if [[ $HTTP_CODE == 000 ]]; then
+      die "Could not reach the license server ($LICENSE_SERVER). Check this server's internet connection and try again."
+    fi
+    err "The license server refused the code: $(license_refusal)"
+    [[ $NONINTERACTIVE == 1 ]] && exit 1
+    code=""
+  done
+}
+
+# replace_code SRC DST - put the new code in DST, keeping settings, data and local files.
+replace_code() {
+  local src=$1 dst=$2 name
+  local -a keep=(.env .env.bak backups control .previous docker-compose.override.yml docker-compose.license.yml)
+  shopt -s dotglob nullglob
+  for name in "$dst"/*; do
+    case " ${keep[*]} " in
+      *" $(basename -- "$name") "*) continue ;;
+    esac
+    rm -rf -- "$name"
+  done
+  shopt -u dotglob nullglob
+  cp -a -- "$src/." "$dst/"
+}
+
+fetch_package() {
+  local tmp
+  step "Downloading SpeedVipBot"
+  if [[ -d $INSTALL_DIR/.git ]]; then
+    die "$INSTALL_DIR is a git installation; install into another directory with --dir."
+  fi
+  if [[ -e $INSTALL_DIR && ! -d $INSTALL_DIR ]]; then
+    die "$INSTALL_DIR exists and is not a directory."
+  fi
+  if [[ -d $INSTALL_DIR && -n $(ls -A -- "$INSTALL_DIR" 2>/dev/null) && ! -f $INSTALL_DIR/.install-mode ]]; then
+    die "$INSTALL_DIR already exists and is not a SpeedVipBot installation. Remove it or choose another directory with --dir."
+  fi
+  tmp=$(mktemp -d)
+  license_api /api/v1/package "{\"code\":\"$LICENSE_CODE\"}" "$tmp/package.tar.gz"
+  if [[ $HTTP_CODE != 200 ]]; then
+    rm -rf -- "$tmp"
+    die "The license server refused the download: $(license_refusal)"
+  fi
+  if ! tar -xzf "$tmp/package.tar.gz" -C "$tmp" || [[ ! -f $tmp/SpeedVipBot/docker-compose.yml ]]; then
+    rm -rf -- "$tmp"
+    die "The downloaded package is damaged; run the installer again."
+  fi
+  mkdir -p -- "$INSTALL_DIR"
+  replace_code "$tmp/SpeedVipBot" "$INSTALL_DIR"
+  rm -rf -- "$tmp"
+  ok "Downloaded into $INSTALL_DIR (build $(cat "$INSTALL_DIR/BUILD" 2>/dev/null || echo unknown))."
+}
+
+# check_license_for_bot TOKEN - the code must not belong to another bot.
+check_license_for_bot() {
+  local bot_id=${1%%:*}
+  license_api /api/v1/verify "{\"code\":\"$LICENSE_CODE\",\"bot_id\":$bot_id}"
+  if [[ $HTTP_CODE == 200 ]]; then
+    return 0
+  fi
+  if [[ $HTTP_CODE == 000 ]]; then
+    warn "Could not reach the license server to check the code for this bot; the bot checks it at start."
+    return 0
+  fi
+  die "This license code cannot be used with this bot: $(license_refusal)"
+}
+
+# ----------------------------------------------------------------------------- seller
+
+valid_signing_key() { [[ $1 =~ ^[A-Za-z0-9_-]{43}=?$ ]]; }
+
+setup_seller() {
+  local key=${SIGNING_KEY//[[:space:]]/} current
+  current=$(env_get LICENSE_SIGNING_KEY)
+  if [[ -z $key && -n $current ]]; then
+    info "Keeping the seller signing key."
+  else
+    if [[ -z $key ]]; then
+      if [[ ${VIPBOT_ALLOW_UNLICENSED:-0} == 1 ]]; then
+        warn "No signing key: this bot will ask for a license code in Telegram."
+        return 0
+      fi
+      if [[ $NONINTERACTIVE == 1 ]]; then
+        die "This installer is for the seller of SpeedVipBot (VIPBOT_SIGNING_KEY is required). Customers install with the link they received with their license."
+      fi
+      info "This installer is for the seller of SpeedVipBot. Customers install with the link they"
+      info "received with their license code."
+      while true; do
+        ask key "Seller signing key: "
+        key=${key//[[:space:]]/}
+        if valid_signing_key "$key"; then
+          break
+        fi
+        err "Invalid signing key (43 characters of letters, digits, - and _)."
+      done
+    fi
+    if ! valid_signing_key "$key"; then
+      die "Invalid signing key (43 characters of letters, digits, - and _)."
+    fi
+    env_set LICENSE_SIGNING_KEY "$key"
+    ok "Seller signing key saved: this bot runs without a license and serves the license server."
+  fi
+  setup_license_server
+}
+
+write_license_compose() {
+  cat >"$INSTALL_DIR/docker-compose.license.yml" <<EOF
+# Seller only: publishes the license server; customers install from it (vipbot -> Settings changes it).
+services:
+  bot:
+    ports:
+      - "$1:$1"
+EOF
+}
+
+setup_license_server() {
+  local url=${PUBLIC_URL:-} port ip default
+  port=$(env_get LICENSE_SERVER_PORT)
+  port=${port:-8787}
+  url=${url:-$(env_get LICENSE_PUBLIC_URL)}
+  if [[ -z $url ]]; then
+    ip=$(curl -fsS --max-time 8 https://api.ipify.org 2>/dev/null </dev/null) || ip=""
+    default="http://${ip:-SERVER-IP}:$port"
+    if [[ $NONINTERACTIVE == 1 ]]; then
+      url=$default
+    else
+      info "Customers download and activate the bot from this server (port $port must be reachable)."
+      ask url "Public address of the license server [$default]: "
+      url=${url:-$default}
+    fi
+  fi
+  url=${url%/}
+  env_set LICENSE_PUBLIC_URL "$url"
+  env_set LICENSE_SERVER_PORT "$port"
+  write_license_compose "$port"
+  ok "License server: $url (customers install with: bash <(curl -fsSL $url/install))"
+}
+
 setup_token() {
   local token="" origin="" rc
   token=$(env_get BOT_TOKEN)
@@ -773,9 +995,20 @@ configure_env() {
     done <"$INSTALL_DIR/.env.example"
   fi
   setup_token
+  if [[ $MODE == package ]]; then
+    check_license_for_bot "$(env_get BOT_TOKEN)"
+    env_set LICENSE_CODE "$LICENSE_CODE"
+    env_set LICENSE_SERVER "$LICENSE_SERVER"
+    if [[ -n $VENDOR_BOT ]]; then
+      env_set LICENSE_VENDOR_BOT "$VENDOR_BOT"
+    fi
+  fi
   setup_admins
   setup_openrouter
   setup_secrets
+  if [[ $MODE == git ]]; then
+    setup_seller
+  fi
   chmod 600 -- "$ENV_FILE"
   ok "Settings saved in $ENV_FILE (mode 600)."
   # Backups (made in the bot, by the worker or with vipbot) live here; the containers see it as
@@ -786,6 +1019,12 @@ configure_env() {
     chown 1000:1000 -- "$INSTALL_DIR/backups" 2>/dev/null || true
   fi
   ok "Backups directory: $INSTALL_DIR/backups"
+  # Requests of the in-bot updater to `vipbot agent` (see scripts/vipbot) and its answers.
+  mkdir -p -- "$INSTALL_DIR/control"
+  chmod 750 -- "$INSTALL_DIR/control"
+  if [[ $EUID -eq 0 ]]; then
+    chown 1000:1000 -- "$INSTALL_DIR/control" 2>/dev/null || true
+  fi
 }
 
 install_cli() {
@@ -797,10 +1036,18 @@ install_cli() {
   mkdir -p -- "$BIN_DIR"
   ln -sfn -- "$INSTALL_DIR/scripts/vipbot" "$BIN_DIR/vipbot"
   ok "Installed $BIN_DIR/vipbot"
+  if [[ ${VIPBOT_SKIP_AGENT:-0} != 1 ]]; then
+    if VIPBOT_DIR="$INSTALL_DIR" VIPBOT_BIN_DIR="$BIN_DIR" bash "$INSTALL_DIR/scripts/vipbot" agent setup >/dev/null 2>&1 </dev/null; then
+      ok "Installed the updater agent (in-bot updates from the admin panel)."
+    else
+      warn "Could not install the updater agent; in-bot updates need: vipbot agent setup"
+    fi
+  fi
 }
 
 compose() {
   local files=(-f "$INSTALL_DIR/docker-compose.yml")
+  [[ -f $INSTALL_DIR/docker-compose.license.yml ]] && files+=(-f "$INSTALL_DIR/docker-compose.license.yml")
   [[ -f $INSTALL_DIR/docker-compose.override.yml ]] && files+=(-f "$INSTALL_DIR/docker-compose.override.yml")
   docker compose --project-directory "$INSTALL_DIR" "${files[@]}" "$@"
 }
@@ -867,6 +1114,16 @@ start_stack() {
   ok "SpeedVipBot is running."
 }
 
+license_note() {
+  if [[ $MODE == package ]]; then
+    printf '\n    The license code was entered during the installation; the bot activates it at start.'
+  elif [[ -n $(env_get LICENSE_SIGNING_KEY) ]]; then
+    printf '\n    Seller bot: the admin panel has the creator panel. Customers install with:\n    bash <(curl -fsSL %s/install)' "$(env_get LICENSE_PUBLIC_URL)"
+  else
+    printf '\n    The bot asks for its license code (SVL-...) in Telegram.'
+  fi
+}
+
 summary() {
   local link=""
   if [[ -n $BOT_USERNAME ]]; then
@@ -888,10 +1145,7 @@ summary() {
   cat <<EOF
 
 Next steps:
- 1. Open ${link:-your bot} in Telegram and send /start. The bot asks for its
-    license: send the bot ID it shows to the seller (or use "Buy bot license")
-    and send the license code (SVL-...) right there. Until then the bot does not
-    work for users.
+ 1. Open ${link:-your bot} in Telegram and send /start.$(license_note)
  2. Open the admin panel from the main menu (the admin button is shown to the
     admin IDs only) or send /admin.
  3. Set up the shop step by step: VPN panels -> categories -> plans ->
@@ -918,7 +1172,12 @@ main() {
   install_packages
   install_docker
   check_docker_hub
-  fetch_code
+  if [[ $MODE == package ]]; then
+    setup_license
+    fetch_package
+  else
+    fetch_code
+  fi
   configure_env
   install_cli
   start_stack

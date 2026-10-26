@@ -305,3 +305,31 @@ async def test_card_method_hidden_when_gateways_only(tg, app, session, fake_zari
     await tg.click(texts.BTN_TOPUP)
     labels = tg.screen().labels()
     assert texts.BTN_METHOD_ZARINPAL in labels and texts.BTN_METHOD_CARD not in labels
+
+
+async def test_late_gateway_payment_on_expired_invoice_is_credited_by_the_job(app, bot, session, fake_zarinpal):
+    """The invoice expired (unpaid at that moment) but the payment went through: the job still credits it."""
+    invoice = await make_invoice(
+        session,
+        6400,
+        method=PaymentMethod.ZARINPAL,
+        gateway_ref="A9",
+        gateway_data={"amount_rial": 1_000_000},
+        status=InvoiceStatus.EXPIRED,
+        expires_at=datetime.now(timezone.utc) - timedelta(hours=3),
+    )
+    fake_zarinpal.verify_code = 100
+    assert await jobs.check_gateway_payments({"app": app, "bot": bot}) == 1
+    assert (await reload(session, Invoice, invoice.id)).status == InvoiceStatus.PAID
+    assert await balance(session, 6400) == 100_000
+
+
+async def test_coin_screen_shows_rate_and_per_coin_amounts(tg, app, session, fake_nowpayments):
+    await app.settings.set(K.TOPUP_PRESETS, [150_000])
+    await tg.send("/start")
+    await tg.click(common.BTN_WALLET)
+    await tg.click(texts.BTN_TOPUP)
+    await tg.click(texts.BTN_METHOD_CRYPTO)
+    await tg.click("150,000 تومان")
+    text = tg.screen().text
+    assert "1.50$" in text and "نرخ دلار" in text

@@ -19,13 +19,15 @@ TEXT_ONLY = "❗️ لطفاً پاسخ را به‌صورت متن ارسال �
 BTN_CONTINUE = "ادامه ⬅️"
 BTN_DELETE_CONFIRM = "بله، حذف شود 🗑"
 
-KIND_TITLES = {"vpn": "VPN", "vps": "سرور مجازی", "domain": "دامنه", "reseller": "پنل نمایندگی", "virtual": "خدمات مجازی"}
-KIND_ICONS = {"vpn": "🔐", "vps": "🖥", "domain": "🌐", "reseller": "💎", "virtual": "✨"}
+KIND_TITLES = {"vpn": "VPN", "vps": "سرور مجازی", "domain": "دامنه", "reseller": "پنل نمایندگی", "virtual": "خدمات مجازی", "botlicense": "لایسنس ربات"}
+KIND_ICONS = {"vpn": "🔐", "vps": "🖥", "domain": "🌐", "reseller": "💎", "virtual": "✨", "botlicense": "🤖"}
 
 # ================================================================ admin home
 BTN_STATS = "آمار 📊"
 BTN_USERS = "کاربران 👥"
 BTN_PAYMENTS = "مالی و پرداخت 💳"
+BTN_RATES = "نرخ دلار 💵"
+BTN_UPDATER = "آپدیت ربات 🔄"
 BTN_DISCOUNTS = "کدهای تخفیف 🏷"
 BTN_PANELS = "پنل‌های VPN 🖧"
 BTN_VPN = "محصولات VPN 🔐"
@@ -34,7 +36,6 @@ BTN_DOMAINS = "دامنه 🌐"
 BTN_RESELLER = "پنل نمایندگی 💎"
 BTN_REFERRAL = "زیرمجموعه‌گیری 👥"
 BTN_VIRTUAL = "خدمات مجازی ✨"
-BTN_LICENSE = "لایسنس کاربران 🎫"
 BTN_TICKETS = "تیکت‌ها 🎫"
 BTN_AI = "هوش مصنوعی 🤖"
 BTN_TUTORIALS = "آموزش‌ها 📚"

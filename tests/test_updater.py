@@ -1,0 +1,108 @@
+"""In-bot updater: requests to `vipbot agent`, the admin screen and the result message after an update."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app.handlers.admin import updater as handler
+from app.handlers.admin.updater import UpCB
+from app.jobs.updater import update_watch
+from app.keyboards.common import AdminCB
+from app.services import updater
+from app.services.settings import K
+from app.texts import updater as t
+
+
+@pytest.fixture
+def dirs(app, tmp_path):
+    control, source = tmp_path / "control", tmp_path / "source"
+    control.mkdir()
+    source.mkdir()
+    app.config = app.config.model_copy(update={"control_dir": str(control), "source_dir": str(source)})
+    return control, source
+
+
+def write_status(control, **fields):
+    data = {"id": "x", "action": "check", "state": "done", "mode": "git", "current": "aaa1111", "latest": "aaa1111",
+            "changes": "", "message": "", "at": "2026-10-26T10:00:00Z", **fields}
+    (control / "status.json").write_text(json.dumps(data))
+
+
+async def test_request_and_status(app, dirs):
+    control, source = dirs
+    (source / ".install-mode").write_text("package\n")
+    (source / "BUILD").write_text("b0c0d0e0f0a0\n")
+    assert updater.install_mode(app) == "package" and updater.current_build(app) == "b0c0d0e0f0a0"
+    request_id = await updater.send_request(app, "check", 1000)
+    data = json.loads((control / "request.json").read_text())
+    assert data == {**data, "id": request_id, "action": "check", "by": 1000}
+    assert updater.request_pending(app)
+    write_status(control, id=request_id, latest="ffff999", changes="ffff999 New feature\nabc Fix")
+    status = updater.read_status(app)
+    assert status.update_available and status.changes == ["ffff999 New feature", "abc Fix"]
+    with pytest.raises(ValueError):
+        await updater.send_request(app, "rm -rf", 1000)
+
+
+async def test_admin_screen_check_and_install(admin, app, dirs, monkeypatch):
+    control, _ = dirs
+    (control / "agent.json").write_text("{}")
+    monkeypatch.setattr(handler, "POLL", 0.05)
+
+    async def fake_agent():
+        for _ in range(100):
+            await asyncio.sleep(0.02)
+            if (control / "request.json").exists():
+                request = json.loads((control / "request.json").read_text())
+                (control / "request.json").unlink()
+                write_status(control, id=request["id"], latest="bbbb222", changes="bbbb222 Better rates")
+                return
+
+    await admin.send("/start")
+    await admin.click_data(AdminCB(section="updater"))
+    assert t.AGENT_OK in admin.screen().text
+    agent = asyncio.create_task(fake_agent())
+    await admin.click(t.BTN_UP_CHECK)
+    await agent
+    text = admin.screen().text
+    assert "آپدیت جدید موجود است" in text and "Better rates" in text
+    await admin.click(t.BTN_UP_INSTALL)
+    await admin.click(t.BTN_UP_CONFIRM)
+    assert t.STARTED.split("\n")[0] in admin.screen().text
+    request = json.loads((control / "request.json").read_text())
+    assert request["action"] == "update"
+    assert (await updater.pending(app))["id"] == request["id"]
+
+
+async def test_watch_job_reports_the_update(app, bot, dirs, mock_session):
+    control, _ = dirs
+    request_id = await updater.send_request(app, "update", 1000)
+    assert await update_watch({"app": app, "bot": bot}) is False  # still running
+    write_status(control, id=request_id, action="update", state="done", current="cccc333")
+    assert await update_watch({"app": app, "bot": bot}) is True
+    assert "با موفقیت آپدیت شد" in mock_session.requests[-1].text
+    assert await updater.pending(app) is None
+
+
+async def test_watch_job_times_out(app, bot, dirs, mock_session):
+    await app.settings.set(K.UPDATE_PENDING, {
+        "id": "old", "action": "update", "by": 1000,
+        "at": (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat(),
+    })
+    assert await update_watch({"app": app, "bot": bot}) is True
+    assert "جوابی نیامد" in mock_session.requests[-1].text
+
+
+async def test_only_super_admins_and_creators(admin, app, dirs, session):
+    from app.db.models import Admin
+
+    session.add(Admin(user_id=4321))
+    await session.commit()
+    app.invalidate_admins()
+    panel_admin = admin.as_user(4321)
+    await panel_admin.click_data(UpCB(action="home"))
+    assert t.NOT_ALLOWED in panel_admin.alerts()

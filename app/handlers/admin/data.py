@@ -296,6 +296,19 @@ async def _details(app: App, session: AsyncSession, service: Service) -> str:
             username=esc(res.username or "—"), mode=t.AUTO if res.auto else t.MANUAL,
             delivered=jdatetime_str(res.delivered_at, app.config.tz),
         )
+    if service.kind == "botlicense":
+        from app.services import botlicense as bl
+
+        codes = await bl.service_codes(session, service.id)
+        first = bl.service_bot(codes)
+        bot = t.NONE
+        if first is not None:
+            bot = (f"@{esc(first.bound_username)} " if first.bound_username else "") + f"<code>{first.bound_bot_id}</code>"
+        return t.BOTLICENSE_DETAILS.format(
+            codes=", ".join(f"#{c.id}" for c in codes) or t.NONE, bot=bot,
+            activated=jdatetime_str(first.bound_at, app.config.tz) if first and first.bound_at else t.NONE,
+            check=jdatetime_str(first.last_check_at, app.config.tz) if first and first.last_check_at else t.NONE,
+        )
     if service.kind == "virtual":
         order = service.virtual
         if order is None:

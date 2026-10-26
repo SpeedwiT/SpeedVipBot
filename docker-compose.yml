@@ -6,6 +6,8 @@ x-app: &app
   env_file: .env
   volumes:
     - ./backups:/app/backups  # backup files (created in the bot, by the worker or with `vipbot`)
+    - ./control:/app/control  # in-bot updater requests to `vipbot agent` on the host, and its answers
+    - ./:/app/source:ro  # the project as installed: update checks and (seller) customer install packages
   environment:
     BACKUP_DIR: /app/backups
     POSTGRES_HOST: postgres

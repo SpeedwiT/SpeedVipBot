@@ -1,6 +1,6 @@
 """Background jobs run by the worker (arq). Each feature module exports FUNCTIONS and CRON_JOBS.
 
-Every job except backups and the bot license check is skipped while the bot has no active license
+Every job except backups, the bot license checks and the updater watch is skipped while the bot has no active license
 (see app.services.botlicense).
 """
 
@@ -34,10 +34,10 @@ def licensed(job: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]
 
 
 def collect() -> tuple[list[Any], list[Any]]:
-    from app.jobs import backup, botlicense, broadcast, expiry, license, payments, vpn
+    from app.jobs import backup, botlicense, broadcast, expiry, payments, rates, updater, vpn
 
-    gated = (payments, vpn, broadcast, expiry, license)
-    always = (backup, botlicense)
+    gated = (payments, vpn, broadcast, expiry, rates)
+    always = (backup, botlicense, updater)
     functions = [licensed(f) for m in gated for f in m.FUNCTIONS] + [f for m in always for f in m.FUNCTIONS]
     cron_jobs = [c for m in always for c in m.CRON_JOBS]
     for module in gated:

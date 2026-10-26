@@ -10,7 +10,7 @@ from __future__ import annotations
 import contextlib
 import secrets
 from collections.abc import AsyncIterator
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
@@ -398,7 +398,7 @@ async def pay_order(
     await render(call, app, text, kb.order_done(service.id))
     await _notify_referrer(bot, order.result.referrer_id, order.result.referral_amount)
     specs = order.product.specs or {}
-    admin_text = T.ADMIN_NEW_ORDER.format(
+    admin_text = T.ADMIN_NEW_ORDER.format(time=jdatetime_str(datetime.now(timezone.utc), app.config.tz), 
         id=service.id,
         user=svc.user_display(user, user.id),
         user_id=user.id,
@@ -640,7 +640,7 @@ async def renew_pay(
     await render(call, app, text, kb.renew_done(service.id))
     await _notify_referrer(bot, renewal.result.referrer_id, renewal.result.referral_amount)
     specs = svc.server_specs(service)
-    admin_text = T.ADMIN_RENEWED.format(
+    admin_text = T.ADMIN_RENEWED.format(time=jdatetime_str(datetime.now(timezone.utc), app.config.tz), 
         id=service.id,
         flag=svc.flag_of(specs),
         location=svc.location_name(specs),

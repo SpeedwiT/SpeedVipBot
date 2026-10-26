@@ -174,6 +174,20 @@ class NowPaymentsClient:
                 return value
         return None
 
+    async def estimate(self, price_usd: Decimal, pay_currency: str) -> str | None:
+        """How much of the coin `price_usd` is right now (NowPayments /estimate); None when unavailable."""
+        try:
+            payload = await self._call(
+                "GET",
+                "/estimate",
+                params={"amount": str(price_usd), "currency_from": "usd", "currency_to": pay_currency},
+            )
+        except NowPaymentsError as exc:
+            logger.info("NowPayments estimate for %s unavailable: %s", pay_currency, exc)
+            return None
+        value = plain_number(payload.get("estimated_amount"))
+        return value or None
+
     async def check_api_key(self) -> None:
         """Raise NowPaymentsError (e.g. INVALID_API_KEY / HTTP_401 / network) unless the key works."""
         await self._call("GET", "/merchant/coins")

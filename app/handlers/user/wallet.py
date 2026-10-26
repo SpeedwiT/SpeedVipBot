@@ -259,8 +259,17 @@ async def start_topup(
         if not coin_list:
             await render(event, app, texts.NO_COINS, kb.retry_topup())
             return
-        usd = usd_from_toman(amount, int(await app.settings.get(K.USD_RATE)))
-        await render(event, app, texts.CHOOSE_COIN.format(amount=money(amount), usd=usd), kb.coins(amount, coin_list))
+        rate = int(await app.settings.get(K.USD_RATE))
+        usd = usd_from_toman(amount, rate)
+        estimates = await topup.coin_estimates(app, usd, list(coin_list))
+        lines = "".join(
+            texts.COIN_ESTIMATE_LINE.format(coin=esc(kb.coin_name(c)), amount=esc(estimates[c]))
+            for c in coin_list if c in estimates
+        )
+        text = texts.CHOOSE_COIN.format(
+            amount=money(amount), usd=usd, rate=f"{rate:,}", estimates=texts.COIN_ESTIMATE_TITLE + lines if lines else ""
+        )
+        await render(event, app, text, kb.coins(amount, coin_list))
         return
     if not await _guard_new_invoice(event, app, session, user):
         return
@@ -515,7 +524,10 @@ async def show_invoice(event: Event, app: App, session: AsyncSession, invoice: I
         created=jdatetime_str(invoice.created_at, tz),
         extra=extra,
     )
-    await render(event, app, text, kb.invoice_details(invoice))
+    late = invoice.status == InvoiceStatus.EXPIRED and topup.late_payment_allowed(invoice)
+    if late:
+        text += texts.LATE_PAYMENT_HINT
+    await render(event, app, text, kb.invoice_details(invoice, late=late))
 
 
 @router.callback_query(kb.InvoiceCB.filter())
@@ -553,12 +565,13 @@ async def cb_invoice(
 async def _continue_card(
     call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext, invoice: Invoice
 ) -> None:
-    if invoice.method != PaymentMethod.CARD or invoice.status != InvoiceStatus.PENDING:
+    late_ok = topup.late_payment_allowed(invoice)
+    if invoice.method != PaymentMethod.CARD or (invoice.status != InvoiceStatus.PENDING and not late_ok):
         await state.clear()
         await _alert(call, texts.INVOICE_NOT_OPEN.format(status=texts.INVOICE_STATUS.get(invoice.status, invoice.status)))
         await show_invoice(call, app, session, invoice)
         return
-    if topup.is_expired(invoice):
+    if topup.is_expired(invoice) and not late_ok:
         await state.clear()
         await topup.close_invoice(session, invoice.id, InvoiceStatus.EXPIRED)
         await render(call, app, texts.INVOICE_EXPIRED.format(code=invoice.code), kb.retry_topup())
@@ -597,7 +610,7 @@ async def _check(
     if invoice.method not in kb.GATEWAY_METHODS:
         await show_invoice(call, app, session, invoice)
         return
-    result = await topup.check_invoice(app, bot, session, invoice.id)
+    result = await topup.check_invoice(app, bot, session, invoice.id, reopen=topup.late_payment_allowed(invoice))
     await _show_check_result(call, app, session, result)
 
 

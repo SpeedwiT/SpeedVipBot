@@ -47,8 +47,8 @@ SERVICE_LINE = "   {label}: {count}"
 NO_SERVICES = "   —"
 
 # ---- kinds / statuses (filters & cards) ----
-KIND_NAMES = {"vpn": "VPN", "vps": "سرور", "domain": "دامنه", "reseller": "نمایندگی", "virtual": "مجازی"}
-KIND_FULL = {"vpn": "اشتراک VPN", "vps": "سرور مجازی", "domain": "دامنه", "reseller": "پنل نمایندگی", "virtual": "خدمات مجازی"}
+KIND_NAMES = {"vpn": "VPN", "vps": "سرور", "domain": "دامنه", "reseller": "نمایندگی", "virtual": "مجازی", "botlicense": "لایسنس"}
+KIND_FULL = {"vpn": "اشتراک VPN", "vps": "سرور مجازی", "domain": "دامنه", "reseller": "پنل نمایندگی", "virtual": "خدمات مجازی", "botlicense": "لایسنس ربات"}
 STATUS_SHORT = {
     "pending": "در انتظار",
     "active": "فعال",
@@ -74,7 +74,7 @@ INVOICE_KIND = {
     "refund": "بازگشت وجه",
     "admin": "تغییر دستی",
     "referral": "پورسانت",
-    "license": "لایسنس ربات",
+    "bot_license": "لایسنس ربات",
 }
 DOMAIN_STATUS = {
     "awaiting_admin": "⏳ در انتظار ثبت توسط ادمین",
@@ -152,6 +152,13 @@ DOMAIN_DETAILS = (
     "📊 وضعیت: {status}\n"
     "🧭 نیم‌سرورها: {ns}\n"
     "🕓 نیم‌سرورهای درخواستی: {requested}"
+)
+BOTLICENSE_DETAILS = (
+    "\n🤖 <b>جزئیات لایسنس ربات</b>\n"
+    "🔢 کدها: {codes}\n"
+    "🤖 فعال روی ربات: {bot}\n"
+    "📅 تاریخ فعال‌سازی: {activated}\n"
+    "🌐 آخرین بررسی آنلاین: {check}"
 )
 VIRTUAL_DETAILS = (
     "\n✨ <b>جزئیات خدمات مجازی</b>\n"

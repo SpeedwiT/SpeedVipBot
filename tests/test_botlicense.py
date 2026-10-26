@@ -318,8 +318,8 @@ async def test_seller_issues_code_that_activates_on_customer(admin, session, cus
     await admin.send("7")
     await admin.send("مشتری علی")
     await admin.click(t.BTN_VD_CONFIRM)
-    assert "لایسنس صادر شد" in admin.screen().text
     issued = (await session.execute(select(IssuedBotLicense))).scalar_one()
+    assert issued.code in admin.screen().text and "آموزش نصب" in admin.screen().text
     assert (issued.bot_id, issued.days, issued.note) == (BOT_ID, 0, "مشتری علی")
     item = await bl.activate(customer, session, issued.code, user_id=ADMIN_ID)
     assert item.expires_at is None and item.nonce == issued.nonce
@@ -348,14 +348,17 @@ async def test_vendor_panel_hidden_on_customer_and_for_panel_admins(cadmin, admi
         bl.creator_token(customer, user_id=ADMIN_ID)
 
 
-async def test_shop_sells_license_from_deep_link(tg, admin, session, app):
+async def test_shop_sells_license_and_lists_it_in_my_services(tg, admin, session, app):
+    from app.db.models import Service
+    from app.keyboards.common import ServiceCB
+
     session.add(BotLicensePlan(title="یک ماهه", days=30, price=500_000))
     await session.commit()
     await make_user(session, USER_ID, balance=100_000)
     await tg.send(f"/start bl_{BOT_ID}")
-    assert str(BOT_ID) in tg.screen().text
+    assert any("یک ماهه" in label for label in tg.screen().labels())
     await tg.click("یک ماهه")
-    assert "پیش‌فاکتور لایسنس ربات" in tg.screen().text
+    assert "پیش‌فاکتور خرید ربات" in tg.screen().text
     await tg.click(t.BTN_SHOP_PAY)
     assert common.BTN_TOPUP_MISSING in tg.screen().labels()
     assert await session.scalar(select(func.count()).select_from(IssuedBotLicense)) == 0
@@ -363,29 +366,96 @@ async def test_shop_sells_license_from_deep_link(tg, admin, session, app):
     await tg.click(common.BTN_BACK)
     await tg.click("یک ماهه")
     await tg.click(t.BTN_SHOP_PAY)
-    assert "لایسنس ربات صادر شد" in tg.screen().text
     issued = (await session.execute(select(IssuedBotLicense))).scalar_one()
-    assert (issued.bot_id, issued.days, issued.buyer_id) == (BOT_ID, 30, USER_ID)
-    assert issued.code in tg.screen().text
+    text = tg.screen().text
+    assert issued.code in text and "آموزش نصب" in text and "@BotFather" in text
+    assert (issued.bot_id, issued.days, issued.buyer_id, issued.renewal) == (0, 30, USER_ID, False)
+    service = await session.get(Service, issued.service_id)
+    assert (service.kind, service.status, service.user_id) == ("botlicense", "pending", USER_ID)
     balance = (await session.execute(select(User.balance).where(User.id == USER_ID).execution_options(populate_existing=True))).scalar_one()
     assert balance == 100_000
     invoice = await session.get(Invoice, issued.invoice_id)
-    assert invoice.kind == "bot_license" and invoice.amount == 500_000
-    await tg.click_data(BsCB(action="pay", bot=BOT_ID, id=issued.plan_id, token="old"))
+    assert invoice.kind == "bot_license" and invoice.amount == 500_000 and invoice.service_id == service.id
+    sale = [r.text for r in tg.sent(chat_id=ADMIN_ID) if "فروش ربات" in (r.text or "")]
+    assert sale and "زمان:" in sale[0] and invoice.code in sale[0]
+    # «سرویس‌های من»
+    await tg.click_data(MenuCB(action="services"))
+    assert any("لایسنس ربات" in label for label in tg.screen().labels())
+    await tg.click_data(ServiceCB(kind="botlicense", id=service.id))
+    assert "هنوز فعال نشده" in tg.screen().text
+    await tg.click_data(ServiceCB(kind="botlicense", id=service.id, action="renew"))
+    assert t.RENEW_NOT_BOUND in tg.alerts()
+    await tg.click_data(BsCB(action="pay", id=issued.plan_id, token="old"))
     assert t.SHOP_EXPIRED in tg.alerts()
 
 
-async def test_shop_menu_button_and_bot_id_form(tg, session):
+async def test_activation_and_renewal_update_the_service(tg, session, app):
+    from app.db.models import Service
+    from app.keyboards.common import ServiceCB
+
+    session.add(BotLicensePlan(title="یک ماهه", days=30, price=100_000))
+    await session.commit()
+    await make_user(session, USER_ID, balance=1_000_000)
+    await tg.send("/start")
+    await tg.click(t.BTN_SHOP_MENU)
+    await tg.click("یک ماهه")
+    await tg.click(t.BTN_SHOP_PAY)
+    issued = (await session.execute(select(IssuedBotLicense))).scalar_one()
+    # the customer's bot activates it (what the license server does on /api/v1/activate)
+    issued.bound_bot_id, issued.bound_username, issued.bound_at = 777, "custbot", bl.now()
+    await bl.recompute_service(session, issued.service_id)
+    await session.commit()
+    service = await session.get(Service, issued.service_id, populate_existing=True)
+    assert service.status == "active"
+    first_end = service.expires_at
+    assert timedelta(days=29, hours=23) < first_end - bl.now() <= timedelta(days=30)
+    await tg.click_data(ServiceCB(kind="botlicense", id=service.id))
+    text = tg.screen().text
+    assert "@custbot" in text and "تاریخ انقضا" in text and "روز" in text
+    await tg.click(t.BTN_SVC_RENEW)
+    await tg.click("یک ماهه")
+    assert "پیش‌فاکتور تمدید" in tg.screen().text
+    await tg.click(t.BTN_SHOP_PAY)
+    assert "لایسنس تمدید شد" in tg.screen().text
+    renewal = (await session.execute(select(IssuedBotLicense).where(IssuedBotLicense.renewal.is_(True)))).scalar_one()
+    assert (renewal.bot_id, renewal.service_id) == (777, service.id)
+    service = await session.get(Service, service.id, populate_existing=True)
+    assert service.expires_at == first_end + timedelta(days=30)
+    assert any("تمدید لایسنس ربات" in (r.text or "") for r in tg.sent(chat_id=ADMIN_ID))
+
+
+async def test_admin_revoke_and_extend_from_issued_card(admin, session, app):
+    from app.db.models import Service
+
+    issued = await bl.issue(app, session, bot_id=0, days=30, deadline_days=7, admin_id=ADMIN_ID)
+    issued.bound_bot_id, issued.bound_at = 999, bl.now()
+    await session.commit()
+    await admin.send("/start")
+    await admin.click_data(VdCB(action="card", id=issued.id))
+    await admin.click(t.BTN_VD_EXTEND)
+    await admin.send("15")
+    assert t.EXTENDED in admin.screen().text
+    renewal = (await session.execute(select(IssuedBotLicense).where(IssuedBotLicense.renewal.is_(True)))).scalar_one()
+    assert (renewal.bot_id, renewal.days) == (999, 15)
+    await admin.click(t.BTN_VD_REVOKE)
+    await admin.click(t.BTN_VD_SKIP)
+    await session.refresh(issued)
+    assert issued.revoked
+    await admin.click(t.BTN_VD_UNREVOKE)
+    await session.refresh(issued)
+    assert not issued.revoked
+    assert await session.scalar(select(func.count()).select_from(Service)) == 0
+
+
+async def test_shop_menu_button(tg, session):
     await tg.send("/start")
     assert t.BTN_SHOP_MENU not in tg.screen().labels()
     session.add(BotLicensePlan(title="دائمی", days=0, price=5_000_000))
     await session.commit()
     await tg.send("/start")
     await tg.click(t.BTN_SHOP_MENU)
-    await tg.send("x")
-    assert t.ERR_BOT_ID in tg.screen().text
-    await tg.send("987654321")
-    assert "987654321" in tg.screen().text and any("دائمی" in label for label in tg.screen().labels())
+    assert any("دائمی" in label for label in tg.screen().labels())
+    assert "Bot ID" not in tg.screen().text
 
 
 async def test_deep_link_on_customer_bot_shows_normal_menu(ctg, customer, session):

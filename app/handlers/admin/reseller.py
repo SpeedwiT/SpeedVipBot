@@ -48,6 +48,7 @@ from app.handlers.user.reseller import (
 )
 from app.keyboards import reseller as kb
 from app.keyboards.common import AdminCB
+from app.services import rates
 from app.services import purchase
 from app.services.notify import safe_send
 from app.services.settings import K
@@ -170,7 +171,7 @@ async def _render_product(
         delivery=await _delivery_label(session, product.panel_id),
         panel_type=esc(panel_type) if panel_type else texts.NO_VALUE,
         days=fmt_days(product.days),
-        price=money(product.price),
+        price=rates.item_price(product),
         status=texts.PRODUCT_ACTIVE if product.is_active else texts.PRODUCT_INACTIVE,
         sold=num(sold),
         description=product.description or texts.NO_VALUE,
@@ -297,8 +298,8 @@ def _parse_field(field: str, message: Message) -> tuple[Any, str | None]:
             return None, texts.ERR_NUMBER.format(min=num(low), max=num(high))
         return value, None
     if field == "price":
-        value = parse_int(raw)
-        if value is None or not PRICE_RANGE[0] <= value <= PRICE_RANGE[1]:
+        value = rates.price_input(raw, PRICE_RANGE[0], PRICE_RANGE[1])  # int Toman or "$12.5"
+        if value is None:
             return None, texts.ERR_PRICE
         return value, None
     if field == "panel_type":
@@ -345,7 +346,7 @@ async def _show_add_confirm(
         delivery=await _delivery_label(session, values["delivery"]),
         panel_type=esc(values["panel_type"]),
         days=fmt_days(values["days"]),
-        price=money(values["price"]),
+        price=rates.show_price_input(values["price"]),
         description=values["description"] or texts.NO_VALUE,
     )
     await state.set_state(ResellerProductForm.confirm)
@@ -374,7 +375,7 @@ def _current_value(product: Product, field: str, delivery_label: str) -> str:
         "delivery": delivery_label,
         "panel_type": esc(panel_type) if panel_type else texts.NO_VALUE,
         "days": fmt_days(product.days),
-        "price": money(product.price),
+        "price": rates.item_price(product),
         "description": product.description or texts.NO_VALUE,
     }[field]
 

@@ -18,6 +18,7 @@ from app.filters import IsPrivate
 from app.keyboards import botlicense as kb
 from app.keyboards.common import AdminCB
 from app.services import botlicense as bl
+from app.services.settings import K
 from app.states.botlicense import BotLicenseForm
 from app.texts import botlicense as t
 from app.ui.screen import render
@@ -61,7 +62,7 @@ async def activation_text(app: App, bot: Bot, status: bl.Status) -> str:
     head = t.REASONS[reason]
     if reason == "locked":
         head = head.format(reason=t.LOCK_REASON_LINE.format(reason=esc(status.lock_reason)) if status.lock_reason else "")
-    link = bl.vendor_link(app.config.bot_id)
+    link = await bl.vendor_link(app)
     help_text = t.ACTIVATE_HELP.format(bot_line=await bot_line(bot, app), buy_hint=t.BUY_HINT if link else "")
     return f"{head}\n\n{help_text}"
 
@@ -69,8 +70,17 @@ async def activation_text(app: App, bot: Bot, status: bl.Status) -> str:
 async def show_activation(event: Event, app: App, bot: Bot, status: bl.Status | None = None) -> None:
     status = status or await bl.status(app, fresh=True)
     can_enter = status.reason not in ("locked", "clock")
-    await render(event, app, await activation_text(app, bot, status), kb.activation(bl.vendor_link(app.config.bot_id),
+    await render(event, app, await activation_text(app, bot, status), kb.activation(await bl.vendor_link(app),
                                                                                     can_enter=can_enter))
+
+
+async def _check_text(app: App) -> str:
+    info = await app.settings.get(K.BOT_LICENSE_CHECK) or {}
+    try:
+        when = _date(app, datetime.fromisoformat(info["at"]))
+    except (KeyError, TypeError, ValueError):
+        return t.CHECK_NEVER
+    return (t.CHECK_OK if info.get("ok") else t.CHECK_FAILED).format(date=when)
 
 
 async def status_text(app: App, bot: Bot, status: bl.Status) -> str:
@@ -93,6 +103,7 @@ async def status_text(app: App, bot: Bot, status: bl.Status) -> str:
         count=status.activations,
         last=esc(last.code[-8:]) if last else t.NONE,
         deadline=_date(app, last.activate_before) if last else t.NONE,
+        check=await _check_text(app),
     )
 
 
@@ -102,7 +113,7 @@ async def show_status(event: Event, app: App, bot: Bot) -> None:
         await show_activation(event, app, bot, status)
         return
     await render(event, app, await status_text(app, bot, status),
-                 kb.status(bl.vendor_link(app.config.bot_id), vendor=status.vendor))
+                 kb.status(await bl.vendor_link(app), vendor=status.vendor))
 
 
 # ---------------------------------------------------------------------------- activation / status
@@ -135,7 +146,12 @@ async def msg_code(message: Message, app: App, session: AsyncSession, state: FSM
         await state.clear()
         return
     try:
-        item = await bl.activate(app, session, message.text, user_id=message.from_user.id if message.from_user else None)
+        try:
+            username = (await bot.me()).username
+        except Exception:
+            username = None
+        item = await bl.activate(app, session, message.text, user_id=message.from_user.id if message.from_user else None,
+                                 bot_username=username)
     except bl.BotLicenseError as exc:
         error = t.CODE_ERRORS.get(exc.reason, t.CODE_ERRORS["invalid"])
         await render(message, app, f"{error}\n\n{t.ASK_CODE.format(bot_id=app.config.bot_id)}", kb.cancel_code())

@@ -9,6 +9,8 @@ SAVEPOINT) and the test account keeps the user row locked until it is created.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import contextlib
 import logging
 import secrets
@@ -52,7 +54,10 @@ router.callback_query.filter(IsPrivate())
 
 LOCK_TTL = 300  # seconds a "pay"/"create test" click stays locked
 RENEW_PAGE = 10
-RENEWABLE_KINDS = (ProductKind.VPN.value, ProductKind.VPS.value, ProductKind.DOMAIN.value, ProductKind.RESELLER.value)
+RENEWABLE_KINDS = (
+    ProductKind.VPN.value, ProductKind.VPS.value, ProductKind.DOMAIN.value, ProductKind.RESELLER.value,
+    ProductKind.BOTLICENSE.value,
+)
 OTHER_KINDS = {ProductKind.VPS.value: "vps", ProductKind.DOMAIN.value: "domain", ProductKind.RESELLER.value: "reseller"}
 
 
@@ -713,7 +718,7 @@ async def _pay_renewal(
     await notify_admins(
         bot,
         app,
-        texts.ADMIN_RENEW.format(
+        texts.ADMIN_RENEW.format(time=jdatetime_str(datetime.now(timezone.utc), app.config.tz), 
             user=esc(user.mention),
             user_id=user.id,
             username=esc(account.username),

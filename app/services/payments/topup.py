@@ -12,6 +12,8 @@ transaction or row lock is held while waiting on the network. Money moves only v
 
 from __future__ import annotations
 
+import asyncio
+
 import contextlib
 import logging
 import random
@@ -51,6 +53,9 @@ logger = logging.getLogger(__name__)
 
 MAX_OPEN_INVOICES = 5  # unpaid top-up invoices a user may have at once
 GATEWAY_GRACE = timedelta(hours=24)  # keep checking slow (confirming) crypto payments this long after expiry
+# A payment made close to the deadline must never be lost: card receipts are still accepted and gateway
+# payments still verified (and credited) this long after an invoice expired.
+LATE_PAYMENT_WINDOW = timedelta(hours=48)
 AMOUNT_STEP = 1_000
 GATEWAY_METHODS = (PaymentMethod.ZARINPAL.value, PaymentMethod.NOWPAYMENTS.value)
 CARD_ROTATION_KEY = "vipbot:wallet:card_rr"
@@ -70,6 +75,15 @@ def round_up(amount: int, step: int = AMOUNT_STEP) -> int:
 
 def is_expired(invoice: Invoice, at: datetime | None = None) -> bool:
     return invoice.expires_at is not None and invoice.expires_at <= (at or utcnow())
+
+
+def late_payment_allowed(invoice: Invoice, at: datetime | None = None) -> bool:
+    """An expired (unpaid) invoice that can still receive its payment: the user may have paid in time."""
+    if invoice.status not in (InvoiceStatus.PENDING, InvoiceStatus.EXPIRED):
+        return False
+    if invoice.expires_at is None:
+        return invoice.status == InvoiceStatus.PENDING
+    return (at or utcnow()) <= invoice.expires_at + LATE_PAYMENT_WINDOW
 
 
 def mention(user: User | None) -> str:
@@ -239,7 +253,10 @@ async def invoice_card(app: App, session: AsyncSession, invoice: Invoice) -> Pay
 async def submit_receipt(
     session: AsyncSession, *, invoice_id: int, user_id: int, file_id: str, file_type: str
 ) -> tuple[str, Invoice | None]:
-    """Attach a receipt. Result: ok | not_found | state | expired."""
+    """Attach a receipt. Result: ok | not_found | state | expired.
+
+    A receipt for an invoice that expired a short while ago is still accepted (the transfer may have been
+    made in time); the admin sees that it came late."""
     invoice = await lock_invoice(session, invoice_id)
     if (
         invoice is None
@@ -248,11 +265,13 @@ async def submit_receipt(
         or invoice.method != PaymentMethod.CARD
     ):
         return "not_found", None
-    if invoice.status != InvoiceStatus.PENDING:
+    if invoice.status not in (InvoiceStatus.PENDING, InvoiceStatus.EXPIRED):
         return "state", invoice
-    if is_expired(invoice):
+    if is_expired(invoice) and not late_payment_allowed(invoice):
         invoice.status = InvoiceStatus.EXPIRED.value
         return "expired", invoice
+    if is_expired(invoice):
+        invoice.admin_note = "رسید پس از پایان مهلت فاکتور ارسال شد"
     invoice.status = InvoiceStatus.REVIEW.value
     invoice.receipt_file_id = file_id
     invoice.gateway_data = {
@@ -421,6 +440,18 @@ async def start_zarinpal(app: App, bot: Bot, session: AsyncSession, *, user_id: 
     invoice.gateway_data = {**(invoice.gateway_data or {}), "pay_url": request.pay_url}
     await session.commit()
     return invoice, request.pay_url
+
+
+async def coin_estimates(app: App, usd: Decimal, coin_list: list[str]) -> dict[str, str]:
+    """{coin: amount} for the coin-choice screen (coins NowPayments could not price are left out)."""
+    if not await nowpayments_ready(app):
+        return {}
+    client = NowPaymentsClient(app.http, str(await app.settings.get(K.NOWPAYMENTS_API_KEY)).strip())
+    try:
+        values = await asyncio.wait_for(asyncio.gather(*(client.estimate(usd, c) for c in coin_list)), timeout=15)
+    except asyncio.TimeoutError:
+        return {}
+    return {coin: value for coin, value in zip(coin_list, values) if value}
 
 
 async def start_nowpayments(app: App, session: AsyncSession, *, user_id: int, amount: int, coin: str) -> Invoice:
@@ -731,7 +762,8 @@ async def check_invoice(
 
 
 async def check_pending_gateways(app: App, bot: Bot, *, limit: int = 100) -> int:
-    """Verify pending, not-yet-expired gateway invoices. Returns how many were credited now."""
+    """Verify pending gateway invoices, and expired ones whose payment may still arrive (late payments are
+    credited too). Returns how many were credited now."""
     async with app.session_factory() as session:
         ids = (
             await session.execute(
@@ -747,11 +779,25 @@ async def check_pending_gateways(app: App, bot: Bot, *, limit: int = 100) -> int
                 .limit(limit)
             )
         ).scalars().all()
+        late = (
+            await session.execute(
+                select(Invoice.id)
+                .where(
+                    Invoice.kind == InvoiceKind.TOPUP.value,
+                    Invoice.status == InvoiceStatus.EXPIRED.value,
+                    Invoice.method.in_(GATEWAY_METHODS),
+                    Invoice.gateway_ref.is_not(None),
+                    Invoice.expires_at > utcnow() - LATE_PAYMENT_WINDOW,
+                )
+                .order_by(Invoice.id)
+                .limit(limit)
+            )
+        ).scalars().all()
     credited = 0
-    for invoice_id in ids:
+    for invoice_id, reopen in [(i, False) for i in ids] + [(i, True) for i in late]:
         try:
             async with app.session_factory() as session:
-                result = await check_invoice(app, bot, session, invoice_id, notify_user=True)
+                result = await check_invoice(app, bot, session, invoice_id, notify_user=True, reopen=reopen)
                 credited += int(result.newly_paid)
         except Exception:
             logger.exception("Checking invoice %s failed", invoice_id)
