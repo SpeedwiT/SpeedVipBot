@@ -405,3 +405,18 @@ async def test_panel_added_by_ip_with_tls_subscription_uses_the_domain(session, 
     client = await client_for(session, app, modern, sub_url=None, options={"inbound_ids": [1]})
     info = await client.create_user(spec())
     assert info.sub_url == f"https://vpn.example.com:2096/sub/{info.panel_ref}"
+
+
+async def test_pasted_client_link_as_sub_url_is_used_as_the_base(session, app, modern):
+    """The admin pasted one client's full link: new links must not nest the old subId."""
+    from app.services.panels._common import strip_client_sub_id
+
+    assert strip_client_sub_id("https://vip.speedit.ir:2096/link/0sldi88t9ydpvisw") == "https://vip.speedit.ir:2096/link/"
+    assert strip_client_sub_id("https://d.com:2096/link/0sldi88t9ydpvisw/") == "https://d.com:2096/link/"
+    # a real base is kept: one segment (3x-ui's random subPath) or a non-subId segment
+    assert strip_client_sub_id("https://d.com:2096/ab12cd34ef56gh78/") == "https://d.com:2096/ab12cd34ef56gh78/"
+    assert strip_client_sub_id("https://d.com/sub/feed") == "https://d.com/sub/feed"
+    client = await client_for(session, app, modern, sub_url="https://vip.speedit.ir:2096/link/0sldi88t9ydpvisw",
+                              options={"inbound_ids": [1]})
+    info = await client.create_user(spec())
+    assert info.sub_url == f"https://vip.speedit.ir:2096/link/{info.panel_ref}"

@@ -106,6 +106,9 @@ class K:
 
     # ---- AI support ----
     AI_ENABLED = "ai_enabled"
+    AI_API_KEY = "ai_api_key"  # secret; set in the bot (overrides OPENROUTER_API_KEY from .env)
+    AI_MODEL = "ai_model"  # "" = AI_MODEL from .env
+    AI_BASE_URL = "ai_base_url"  # "" = AI_BASE_URL from .env (OpenRouter)
     AI_DAILY_LIMIT = "ai_daily_limit"
     AI_EXTRA_PROMPT = "ai_extra_prompt"  # extra knowledge/instructions written by the admin
 
@@ -189,11 +192,14 @@ DEFAULTS: dict[str, Any] = {
     K.BACKUP_CHAT_ID: None,
     K.BACKUP_LAST_AT: None,
     K.AI_ENABLED: True,
+    K.AI_API_KEY: "",
+    K.AI_MODEL: "",
+    K.AI_BASE_URL: "",
     K.AI_DAILY_LIMIT: 30,
     K.AI_EXTRA_PROMPT: "",
 }
 
-SECRET_KEYS = frozenset({K.ZARINPAL_MERCHANT, K.NOWPAYMENTS_API_KEY})
+SECRET_KEYS = frozenset({K.ZARINPAL_MERCHANT, K.NOWPAYMENTS_API_KEY, K.AI_API_KEY})
 
 
 @dataclass

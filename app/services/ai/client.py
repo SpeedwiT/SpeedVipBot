@@ -20,6 +20,7 @@ from typing import Any
 import aiohttp
 
 from app.core.context import App
+from app.services.settings import K
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,31 @@ class AIError(Exception):
 class AINotConfigured(AIError):
     def __init__(self) -> None:
         super().__init__("OPENROUTER_API_KEY is not configured")
+
+
+@dataclass
+class AiSettings:
+    """What the AI client uses: values set in the bot win over the .env ones."""
+
+    api_key: str
+    base_url: str
+    model: str
+    key_source: str  # "bot" | "env" | ""
+
+
+async def ai_settings(app: App) -> AiSettings:
+    key = str(await app.settings.get(K.AI_API_KEY) or "").strip()
+    source = "bot" if key else ""
+    if not key and app.config.openrouter_api_key is not None:
+        key = app.config.openrouter_api_key.get_secret_value().strip()
+        source = "env" if key else ""
+    base_url = str(await app.settings.get(K.AI_BASE_URL) or "").strip() or app.config.ai_base_url
+    model = str(await app.settings.get(K.AI_MODEL) or "").strip() or app.config.ai_model
+    return AiSettings(api_key=key, base_url=base_url.rstrip("/"), model=model, key_source=source)
+
+
+async def ai_configured(app: App) -> bool:
+    return bool((await ai_settings(app)).api_key)
 
 
 class AIHTTPError(AIError):
@@ -225,6 +251,29 @@ class OpenRouterClient:
             referer=referer,
         )
 
+    @classmethod
+    async def for_app(cls, app: App, *, bot_username: str | None = None) -> OpenRouterClient:
+        """Client with the settings made in the bot (falling back to .env)."""
+        settings = await ai_settings(app)
+        if not settings.api_key:
+            raise AINotConfigured()
+        referer = f"https://t.me/{bot_username}" if bot_username else "https://t.me"
+        return cls(app.http, api_key=settings.api_key, base_url=settings.base_url, model=settings.model, referer=referer)
+
+    async def check_key(self) -> None:
+        """Cheap check of the key and address (`GET /models`, no tokens used). Raises AIError."""
+        try:
+            async with self.http.get(
+                f"{self.base_url}/models", headers=self._headers(), timeout=aiohttp.ClientTimeout(total=20)
+            ) as response:
+                text = await response.text()
+                if response.status >= 400:
+                    raise AIHTTPError(response.status, _error_message(text))
+        except TimeoutError as exc:
+            raise AITimeout() from exc
+        except aiohttp.ClientError as exc:
+            raise AIConnectionError(str(exc) or exc.__class__.__name__) from exc
+
     def _headers(self) -> dict[str, str]:
         return {
             "Authorization": f"Bearer {self.api_key}",
@@ -286,9 +335,12 @@ __all__ = [
     "AIHTTPError",
     "AINotConfigured",
     "AITimeout",
+    "AiSettings",
     "ChatResult",
     "OpenRouterClient",
     "ToolCall",
     "Usage",
+    "ai_configured",
+    "ai_settings",
     "parse_response",
 ]

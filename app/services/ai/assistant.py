@@ -28,7 +28,7 @@ from app.core.context import App
 from app.db.enums import Sender, TicketStatus
 from app.db.models import AiChat, AiMessage, Ticket, User
 from app.services import tickets
-from app.services.ai.client import OpenRouterClient, Usage
+from app.services.ai.client import OpenRouterClient, Usage, ai_configured
 from app.services.ai.knowledge import build_knowledge
 from app.services.settings import K
 from app.texts import support as texts
@@ -139,7 +139,7 @@ CREATE_TICKET_SPEC: dict[str, Any] = {
 
 async def is_available(app: App) -> bool:
     """AI support is usable: an API key is configured and the admin switch is on."""
-    return bool(app.config.ai_enabled) and bool(await app.settings.get(K.AI_ENABLED))
+    return await ai_configured(app) and bool(await app.settings.get(K.AI_ENABLED))
 
 
 def today(app: App) -> date:
@@ -329,7 +329,7 @@ async def answer(
 ) -> AssistantReply:
     """Ask the model (with the tool loop). Raises app.services.ai.client.AIError on API failures."""
     me = await bot.me()
-    client = OpenRouterClient.from_app(app, bot_username=me.username)
+    client = await OpenRouterClient.for_app(app, bot_username=me.username)
     if knowledge is None:
         knowledge = await build_knowledge(app)
     shop = await app.settings.get(K.SHOP_NAME)
@@ -364,7 +364,7 @@ async def answer(
         else:
             text = texts.AI_EMPTY_ANSWER
     return AssistantReply(
-        text=text, ticket_id=state.ticket_id, usage=usage, model=model or app.config.ai_model, tool_requests=state.requests
+        text=text, ticket_id=state.ticket_id, usage=usage, model=model or client.model, tool_requests=state.requests
     )
 
 

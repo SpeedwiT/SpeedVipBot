@@ -42,6 +42,7 @@ from typing import Any
 
 from app.db.enums import PanelType
 from app.services.panels._common import (
+    strip_client_sub_id,
     AuthState,
     HttpPanelClient,
     Response,
@@ -123,7 +124,7 @@ def sub_base_from_settings(settings: dict[str, Any], panel_url: str) -> str:
 
     configured = str(settings.get("subURI") or "").strip()
     if configured:
-        return configured
+        return strip_client_sub_id(configured)
     tls = bool(str(settings.get("subCertFile") or "").strip() and str(settings.get("subKeyFile") or "").strip())
     host = str(settings.get("subDomain") or "").strip() or (urlsplit(panel_url).hostname or "")
     if tls and (not host or _is_ip(host)):
@@ -340,7 +341,7 @@ class XuiClient(HttpPanelClient):
         (`subURI`, or `subDomain`/`subPort`/`subPath`/TLS like 3x-ui's own Client Information page).
         Cached per panel for 10 minutes; None when subscriptions are disabled on the panel."""
         if self.panel.sub_url and self.panel.sub_url.strip():
-            return self.panel.sub_url.strip()
+            return strip_client_sub_id(self.panel.sub_url)
         facts = panel_facts(self.key)
         cached = facts.get("sub_base")
         if cached is not None and time.monotonic() - facts.get("sub_base_at", 0.0) < SUB_BASE_TTL:

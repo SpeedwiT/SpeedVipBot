@@ -58,6 +58,10 @@ BTN_AI_LIMIT = "سقف پیام روزانه 📊"
 BTN_AI_EXTRA = "دانش تکمیلی 📚"
 BTN_AI_EXTRA_CLEAR = "پاک کردن دانش تکمیلی 🗑"
 BTN_AI_TEST = "تست هوش مصنوعی 🧪"
+BTN_AI_KEY = "کلید API 🔑"
+BTN_AI_MODEL = "مدل 🧠"
+BTN_AI_BASE_URL = "آدرس API 🌐"
+BTN_AI_SETTING_RESET = "حذف و استفاده از مقدار پیش‌فرض 🗑"
 BTN_AI_KB = "پیش‌نمایش دانش‌نامه 📖"
 BTN_AI_KB_FILE = "دریافت فایل کامل 📄"
 BTN_AI_TEST_END = "پایان تست ❌"
@@ -356,19 +360,54 @@ AI_TRANSCRIPT_ASSISTANT = "🤖 پشتیبان هوشمند: {text}"
 # =====================================================================================
 ADMIN_AI_HOME = (
     "🤖 <b>پشتیبانی هوشمند (هوش مصنوعی)</b>\n\n"
-    "🔑 کلید OpenRouter: {key}\n"
+    "🔑 کلید API: {key}\n"
     "🧠 مدل: <code>{model}</code>\n"
+    "🌐 آدرس API: <code>{base_url}</code>\n"
     "⚡️ وضعیت: {status}\n"
     "📊 سقف روزانه‌ی هر کاربر: {limit}\n"
     "📈 مصرف امروز: <b>{used}</b> پیام از {users} کاربر\n"
     "💬 گفتگوهای امروز: {chats}\n"
     "📚 دانش تکمیلی: {extra}"
 )
-ADMIN_AI_KEY_SET = "✅ تنظیم شده"
+ADMIN_AI_KEY_SET = "✅ تنظیم شده <code>{masked}</code>"
+ADMIN_AI_KEY_FROM_ENV = " (از فایل .env)"
 ADMIN_AI_KEY_MISSING = (
     "❌ تنظیم نشده\n"
-    "<i>مقدار OPENROUTER_API_KEY را در فایل .env قرار دهید و ربات را ری‌استارت کنید.</i>"
+    "<i>از دکمه‌ی «کلید API 🔑» همین‌جا کلید را ثبت کنید (نیازی به ترمینال نیست).</i>"
 )
+ADMIN_AI_KEY_ASK = (
+    "🔑 <b>کلید API هوش مصنوعی</b>\n\n"
+    "کلید را بفرستید. پیام شما بلافاصله پاک و کلید رمزنگاری‌شده ذخیره می‌شود.\n\n"
+    "• OpenRouter: از <a href=\"https://openrouter.ai/keys\">openrouter.ai/keys</a> کلید بسازید (با <code>sk-or-</code> شروع می‌شود)\n"
+    "• هر سرویس سازگار با OpenAI هم قابل استفاده است؛ کافی است «آدرس API 🌐» را هم تنظیم کنید.\n\n"
+    "کلید فعلی: {current}"
+)
+ADMIN_AI_KEY_INVALID = "❌ کلید نامعتبر است (فاصله یا خط جدید نباید داشته باشد)."
+ADMIN_AI_KEY_REJECTED = "❌ سرویس هوش مصنوعی این کلید را نپذیرفت (کد {code}): {message}"
+ADMIN_AI_KEY_SAVED = "✅ کلید API ذخیره شد و کار می‌کند.\n\n"
+ADMIN_AI_KEY_SAVED_UNCHECKED = "✅ کلید API ذخیره شد، اما بررسی آن ممکن نشد ({error}). با «تست هوش مصنوعی» امتحان کنید.\n\n"
+ADMIN_AI_MODEL_ASK = (
+    "🧠 <b>مدل هوش مصنوعی</b>\n\n"
+    "نام مدل را بفرستید، مثلاً:\n"
+    "<code>openrouter/auto</code> (انتخاب خودکار)\n"
+    "<code>openai/gpt-4o-mini</code>\n"
+    "<code>google/gemini-2.0-flash-001</code>\n"
+    "<code>deepseek/deepseek-chat</code>\n\n"
+    "فهرست کامل: <a href=\"https://openrouter.ai/models\">openrouter.ai/models</a>\n\n"
+    "مدل فعلی: <code>{current}</code>"
+)
+ADMIN_AI_MODEL_INVALID = "❌ نام مدل نامعتبر است (بدون فاصله، حداکثر ۱۲۰ کاراکتر)."
+ADMIN_AI_MODEL_SAVED = "✅ مدل ذخیره شد.\n\n"
+ADMIN_AI_BASE_URL_ASK = (
+    "🌐 <b>آدرس API</b>\n\n"
+    "برای OpenRouter نیازی به تغییر نیست. برای سرویس‌های دیگر سازگار با OpenAI آدرس پایه را بفرستید، مثلاً:\n"
+    "<code>https://openrouter.ai/api/v1</code>\n"
+    "<code>https://api.openai.com/v1</code>\n\n"
+    "آدرس فعلی: <code>{current}</code>"
+)
+ADMIN_AI_BASE_URL_INVALID = "❌ آدرس نامعتبر است؛ باید با https:// شروع شود."
+ADMIN_AI_BASE_URL_SAVED = "✅ آدرس API ذخیره شد.\n\n"
+ADMIN_AI_SETTING_RESET_DONE = "🗑 مقدار حذف شد و مقدار پیش‌فرض (فایل .env) استفاده می‌شود.\n\n"
 ADMIN_AI_ON = "🟢 فعال"
 ADMIN_AI_OFF = "🔴 غیرفعال"
 ADMIN_AI_ON_NO_KEY = "🟡 روشن، اما به دلیل نبود کلید API برای کاربران غیرفعال است"
@@ -403,8 +442,8 @@ ADMIN_AI_TEST_ASK = (
     "<i>در حالت تست تیکتی ثبت نمی‌شود و از سهمیه‌ی کسی کم نمی‌شود.</i>"
 )
 ADMIN_AI_TEST_NO_KEY = (
-    "❌ <b>کلید OpenRouter تنظیم نشده است</b>\n\n"
-    "ابتدا مقدار OPENROUTER_API_KEY را در فایل .env قرار دهید و ربات را ری‌استارت کنید."
+    "❌ <b>کلید API تنظیم نشده است</b>\n\n"
+    "ابتدا از دکمه‌ی «کلید API 🔑» در همین بخش کلید را ثبت کنید."
 )
 ADMIN_AI_TEST_USAGE = (
     "🧪 <b>نتیجه‌ی تست</b>\n"

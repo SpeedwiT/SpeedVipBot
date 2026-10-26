@@ -49,6 +49,7 @@ from app.keyboards.admin_vpn import (
     toggle_button,
 )
 from app.keyboards.common import AdminCB
+from app.services.panels._common import strip_client_sub_id
 from app.services.panels.base import InboundInfo, NotSupported, PanelError, PanelStatus, get_client
 from app.services.settings import K
 from app.states.admin_vpn import PanelEdit, PanelForm, PanelInbounds
@@ -380,6 +381,8 @@ async def _validate(
         return (value, None) if value else (None, t.ERR_URL)
     if field == "sub_url":
         value = normalize_url(text)
+        if value and panel_type in (PanelType.XUI.value, PanelType.HMPANEL.value):
+            value = strip_client_sub_id(value).rstrip("/")  # a pasted client link -> its base
         return (value, None) if value else (None, t.ERR_URL)
     if field == "username":
         value = _single_line(text, 128)
@@ -902,7 +905,7 @@ async def _after_sub_url(event: Message | CallbackQuery, app: App, session: Asyn
 
 @router.message(StateFilter(PanelForm.sub_url), NOT_COMMAND)
 async def msg_sub_url(message: Message, app: App, session: AsyncSession, state: FSMContext) -> None:
-    value, error = await _validate(app, session, "sub_url", message.text, "")
+    value, error = await _validate(app, session, "sub_url", message.text, (await state.get_data()).get("type", ""))
     if error:
         await _ask(message, app, state, PanelForm.sub_url, error=error)
         return

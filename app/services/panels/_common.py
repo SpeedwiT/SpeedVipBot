@@ -179,6 +179,28 @@ def absolute_url(url: Any, panel: Panel) -> str | None:
     return f"{base}/{text.lstrip('/')}"
 
 
+_CLIENT_SUB_ID = re.compile(r"^[a-z0-9]{16}$")  # 3x-ui subIds: 16 lowercase letters/digits
+
+
+def strip_client_sub_id(url: str) -> str:
+    """A Sub URL base without a client's subId at the end.
+
+    Admins often paste one client's full subscription link (e.g. `https://d.com:2096/link/0sldi88t9ydpvisw`)
+    as the base; the subId of every new client would then be appended after it. A base path is at least
+    one segment (3x-ui's random `subPath` is one 16-char segment), so only a 16-char lowercase/digit
+    segment after another segment is dropped."""
+    value = (url or "").strip()
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return value
+    segments = [s for s in parts.path.split("/") if s]
+    if len(segments) < 2 or not _CLIENT_SUB_ID.match(segments[-1]) or not any(c.isdigit() for c in segments[-1]):
+        return value
+    path = "/" + "/".join(segments[:-1]) + "/"
+    return parts._replace(path=path, query="", fragment="").geturl()
+
+
 def random_sub_id(length: int = 16) -> str:
     """Subscription id in 3x-ui's own style (lowercase letters and digits)."""
     alphabet = string.ascii_lowercase + string.digits
