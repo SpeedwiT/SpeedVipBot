@@ -584,6 +584,10 @@ async def query_gateway(app: App, invoice: Invoice) -> GatewayCheck:
             return GatewayCheck("progress", info)
         if payment.status in PARTIAL_STATUSES:
             return GatewayCheck("partial", info)
+        if payment.status == "expired":
+            # NowPayments' own payment window is over, but coins sent late still arrive: keep checking until
+            # our deadline (the late-payment recheck credits them after that too)
+            return GatewayCheck("waiting", info)
         if payment.status in FAILED_STATUSES:
             return GatewayCheck("failed", info)
         return GatewayCheck("waiting", info)
