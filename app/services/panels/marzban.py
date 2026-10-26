@@ -33,6 +33,7 @@ from app.services.panels._common import (
     to_unix,
 )
 from app.services.panels.base import (
+    AdminUsage,
     AdminAccount,
     InboundInfo,
     PanelError,
@@ -228,3 +229,22 @@ class MarzbanClient(BearerPanelClient):
         resp = await self._call("DELETE", f"/api/admin/{path_quote(username)}")
         if resp.status != 404:
             self._expect(resp, "delete admin")
+
+    async def _count_users(self, admin: str, status: str | None = None) -> int | None:
+        resp = await self._call("GET", "/api/users", params={"admin": admin, "status": status, "limit": 1})
+        if not resp.ok:
+            return None
+        data = resp.json_or_none()
+        return to_int(data.get("total")) if isinstance(data, dict) and "total" in data else None
+
+    async def admin_usage(self, username: str) -> AdminUsage:
+        # `GET /api/admin/usage/{username}` = traffic of the admin's users; Marzban has no admin limits.
+        resp = await self._call("GET", f"/api/admin/usage/{path_quote(username)}")
+        if resp.status == 404:
+            raise UserNotFound(f"admin {username!r} not found on the panel")
+        used = self._expect(resp, "admin usage")
+        return AdminUsage(
+            used_bytes=to_int(used),
+            users_total=await self._count_users(username),
+            users_active=await self._count_users(username, "active"),
+        )

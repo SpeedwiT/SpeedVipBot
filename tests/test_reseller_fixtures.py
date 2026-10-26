@@ -31,6 +31,7 @@ class FakePanelClient:
         self.taken: set[str] = set()
         self.login_url = "https://panel.example.com/dashboard"
         self.panels: list[Panel] = []
+        self.usage: Any = None  # AdminUsage returned by admin_usage (or an exception to raise)
 
     async def create_admin(
         self,
@@ -53,6 +54,11 @@ class FakePanelClient:
 
     async def delete_admin(self, username: str) -> None:
         self.deleted.append(username)
+
+    async def admin_usage(self, username: str) -> Any:
+        if isinstance(self.usage, Exception):
+            raise self.usage
+        return self.usage
 
 
 @pytest.fixture

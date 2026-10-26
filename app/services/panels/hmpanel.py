@@ -48,6 +48,7 @@ from app.services.panels._common import (
 )
 from app.services.panels.base import (
     AdminAccount,
+    AdminUsage,
     InboundInfo,
     PanelError,
     PanelStatus,
@@ -368,6 +369,27 @@ class HmPanelClient(BearerPanelClient):
             if isinstance(row, dict) and str(row.get("username") or "").lower() == username.lower():
                 return row
         return None
+
+    async def admin_usage(self, username: str) -> AdminUsage:
+        # `GET /api/admins/{id}` -> usedTraffic, totalAssigned (bytes), balance (left), unlimitedTraffic,
+        # maxClients, expiryTime (ms), status and `_count.clients`.
+        row = await self._find_admin(username)
+        if row is None or not row.get("id"):
+            raise UserNotFound(f"admin {username!r} not found on the panel")
+        resp = await self._call("GET", f"{self.api}/admins/{path_quote(str(row['id']))}")
+        data = self._expect(resp, "admin details")
+        if not isinstance(data, dict):
+            raise PanelError("admin details: unexpected response from HMPanel")
+        count = data.get("_count") if isinstance(data.get("_count"), dict) else {}
+        unlimited = bool(data.get("unlimitedTraffic"))
+        return AdminUsage(
+            used_bytes=to_int(data.get("usedTraffic")),
+            data_limit_bytes=None if unlimited else (to_int(data.get("totalAssigned")) or None),
+            users_total=to_int(count.get("clients")) if "clients" in count else None,
+            users_limit=to_int(data.get("maxClients")) or None,
+            expire_at=_from_ms(data.get("expiryTime")),
+            disabled=str(data.get("status") or "active").lower() != "active",
+        )
 
     async def delete_admin(self, username: str) -> None:
         resp = await self._call("GET", f"{self.api}/admins", params={"search": username, "limit": 100})

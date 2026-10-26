@@ -179,3 +179,13 @@ async def test_create_admin_pre_rbac_panel(session, app):
         assert account.data_limit_bytes is None and account.users_limit is None  # not supported there
     finally:
         await fake.close()
+
+
+async def test_admin_usage(session, app, fake):
+    client = await client_for(session, app, fake)
+    await client.create_admin("shop_use", STRONG, data_limit_bytes=500 * GB, users_limit=100)
+    fake.admin_traffic["shop_use"] = 40 * GB
+    fake.owned = {"u1": ("shop_use", "active"), "u2": ("shop_use", "expired")}
+    usage = await client.admin_usage("shop_use")
+    assert (usage.used_bytes, usage.data_limit_bytes, usage.users_total, usage.users_active, usage.users_limit) == (
+        40 * GB, 500 * GB, 2, 1, 100)

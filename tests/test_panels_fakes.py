@@ -107,6 +107,8 @@ class FakeMarzban(FakeBase):
         self.sub_prefix = sub_prefix
         self.users: dict[str, dict[str, Any]] = {}
         self.admins: dict[str, dict[str, Any]] = {}
+        self.admin_traffic: dict[str, int] = {}  # admin -> traffic of its users
+        self.owned: dict[str, tuple[str, str]] = {}  # user -> (admin, status) for the users list filters
         self.inbounds: dict[str, list[dict[str, Any]]] = {
             "vmess": [{"tag": "VMess TCP", "protocol": "vmess", "network": "tcp", "tls": "none", "port": 8081}],
             "vless": [
@@ -122,6 +124,8 @@ class FakeMarzban(FakeBase):
         r.add_get("/api/admin", self.current_admin)
         r.add_post("/api/admin", self.create_admin)
         r.add_delete("/api/admin/{username}", self.delete_admin)
+        r.add_get("/api/admin/usage/{username}", self.admin_usage)
+        r.add_get("/api/users", self.list_users)
         r.add_post("/api/user", self.create_user)
         r.add_get("/api/user/{username}", self.get_user)
         r.add_put("/api/user/{username}", self.modify_user)
@@ -314,6 +318,24 @@ class FakeMarzban(FakeBase):
             return web.json_response({"detail": "Admin not found"}, status=404)
         return web.json_response({"detail": "Admin removed successfully"})
 
+    def owned_count(self, admin: str, status: str | None = None) -> int:
+        return sum(1 for owner, state in self.owned.values() if owner == admin and (status is None or state == status))
+
+    async def admin_usage(self, request: web.Request) -> web.Response:
+        if not self.authorized(request):
+            return self.unauthorized()
+        username = request.match_info["username"]
+        if username not in self.admins:
+            return web.json_response({"detail": "Admin not found"}, status=404)
+        return web.json_response(self.admin_traffic.get(username, 0))
+
+    async def list_users(self, request: web.Request) -> web.Response:
+        if not self.authorized(request):
+            return self.unauthorized()
+        admin = request.query.get("admin", "")
+        total = self.owned_count(admin, request.query.get("status"))
+        return web.json_response({"users": [], "total": total})
+
 
 # ===================================================================================== Pasarguard
 
@@ -350,6 +372,7 @@ class FakePasarguard(FakeMarzban):
         r = self.web.router
         r.add_get("/api/groups", self.list_groups)
         r.add_get("/api/nodes", self.list_nodes)
+        r.add_get("/api/admins", self.list_admins)
         if rbac:
             r.add_get("/api/admin-roles/simple", self.list_roles)
 
@@ -438,6 +461,21 @@ class FakePasarguard(FakeMarzban):
             "total_user": 50, "online_users": 9, "active_users": 40, "on_hold_users": 2, "disabled_users": 1,
             "expired_users": 4, "limited_users": 3, "incoming_bandwidth": 1_000, "outgoing_bandwidth": 2_000,
         })
+
+    async def list_admins(self, request: web.Request) -> web.Response:
+        if not self.authorized(request):
+            return self.unauthorized()
+        wanted = request.query.get("username", "").lower()
+        rows = [
+            {
+                "id": n, "username": name, "total_users": self.owned_count(name),
+                "used_traffic": self.admin_traffic.get(name, 0), "data_limit": body.get("data_limit"),
+                "status": body.get("status", "active"), "permission_overrides": body.get("permission_overrides"),
+            }
+            for n, (name, body) in enumerate(self.admins.items(), 1)
+            if wanted in name.lower()
+        ]
+        return web.json_response({"admins": rows, "total": len(rows), "active": len(rows), "disabled": 0, "limited": 0})
 
     async def create_admin(self, request: web.Request) -> web.Response:
         if not self.authorized(request):

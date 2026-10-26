@@ -280,3 +280,17 @@ async def test_self_signed_https_and_verify_ssl_option(session, app, tmp_path):
         assert server.logins == 1
     finally:
         await server.close()
+
+
+async def test_admin_usage(session, app, fake):
+    from app.services.panels.base import UserNotFound
+
+    client = await client_for(session, app, fake)
+    await client.create_admin("reseller_8", "Pass1234!")
+    fake.admin_traffic["reseller_8"] = 7 * GB
+    fake.owned = {"u1": ("reseller_8", "active"), "u2": ("reseller_8", "limited"), "u3": ("other", "active")}
+    usage = await client.admin_usage("reseller_8")
+    assert (usage.used_bytes, usage.users_total, usage.users_active) == (7 * GB, 2, 1)
+    assert usage.data_limit_bytes is None and usage.users_limit is None  # Marzban has no admin limits
+    with pytest.raises(UserNotFound):
+        await client.admin_usage("nobody")

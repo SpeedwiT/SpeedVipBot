@@ -150,12 +150,23 @@ def accounts_empty_kb() -> InlineKeyboardMarkup:
     return Kb().row(green(texts.BTN_SHOP, R(action="shop"))).back(R(action="home")).markup()
 
 
-def account_kb(service_id: int, url: str | None, renewable: bool) -> InlineKeyboardMarkup:
+def account_kb(service_id: int, url: str | None, renewable: bool, usage: bool = False) -> InlineKeyboardMarkup:
+    """`usage`: the account lives on a panel the bot can read live traffic / users from."""
     return (
         Kb()
+        .row(blue(texts.BTN_USAGE, ServiceCB(kind="reseller", id=service_id, action="usage")) if usage else None)
         .row(_login_button(url))
         .row(green(texts.BTN_RENEW, ServiceCB(kind="reseller", id=service_id, action="renew")) if renewable else None)
         .back(R(action="accts"))
+        .markup()
+    )
+
+
+def usage_kb(service_id: int) -> InlineKeyboardMarkup:
+    return (
+        Kb()
+        .row(blue(texts.BTN_USAGE_REFRESH, ServiceCB(kind="reseller", id=service_id, action="usage")))
+        .back(ServiceCB(kind="reseller", id=service_id, action="view"))
         .markup()
     )
 

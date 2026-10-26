@@ -103,6 +103,19 @@ class AdminAccount:
     users_limit: int | None = None
 
 
+@dataclass(frozen=True)
+class AdminUsage:
+    """Live state of a reseller's admin account on the panel (None = the panel does not report it)."""
+
+    used_bytes: int | None = None  # traffic used by the reseller's users
+    data_limit_bytes: int | None = None  # None = no limit on the panel
+    users_total: int | None = None
+    users_active: int | None = None
+    users_limit: int | None = None  # None = no limit on the panel
+    expire_at: datetime | None = None
+    disabled: bool = False
+
+
 class PanelClient(ABC):
     def __init__(self, panel: Panel, app: App) -> None:
         self.panel = panel
@@ -158,6 +171,10 @@ class PanelClient(ABC):
         raise NotSupported(f"{self.panel.type} panels have no admin-account API")
 
     async def delete_admin(self, username: str) -> None:
+        raise NotSupported(f"{self.panel.type} panels have no admin-account API")
+
+    async def admin_usage(self, username: str) -> AdminUsage:
+        """Traffic / users of a reseller admin account. Raise UserNotFound when it is gone."""
         raise NotSupported(f"{self.panel.type} panels have no admin-account API")
 
 

@@ -17,6 +17,8 @@ BTN_LOGIN = "ورود به پنل 🔗"
 BTN_RENEW = "تمدید پنل ⏳"
 BTN_RENEW_PAY = "تایید و تمدید ✅"
 BTN_VIEW_ACCOUNT = "مشاهده اکانت 🔍"
+BTN_USAGE = "وضعیت حجم و کاربران 📊"
+BTN_USAGE_REFRESH = "به‌روزرسانی 🔄"
 
 # ======================================================================= buttons: admin
 BTN_ADMIN_PRODUCTS = "محصولات 📦"
@@ -479,3 +481,48 @@ ADMIN_INFO = (
 )
 INFO_SAVED = "✅ متن توضیحات پنل نمایندگی ذخیره شد."
 ERR_INFO = "❗️ متن باید بین 10 تا 3500 کاراکتر باشد."
+
+# ======================================================================= live usage (reseller)
+USAGE = (
+    "📊 <b>وضعیت پنل نمایندگی</b>\n\n"
+    "📦 {title}\n"
+    "👤 نام کاربری: <code>{username}</code>\n"
+    "{state}\n"
+    "<b>💾 حجم</b>\n"
+    "{traffic}\n"
+    "<b>👥 کاربران</b>\n"
+    "{users}"
+    "{expires}"
+    "\n🕘 به‌روزرسانی: {time}"
+)
+USAGE_STATE_ACTIVE = "🟢 وضعیت: فعال\n"
+USAGE_STATE_DISABLED = "🔴 وضعیت: غیرفعال روی پنل\n"
+USAGE_TRAFFIC_LIMITED = (
+    "• حجم کل: <b>{total}</b>\n"
+    "• مصرف‌شده: <b>{used}</b>\n"
+    "• باقی‌مانده: <b>{left}</b>\n"
+    "{bar} {percent}٪ مصرف شده\n\n"
+)
+USAGE_TRAFFIC_UNLIMITED = "• حجم کل: <b>نامحدود</b>\n• مصرف‌شده: <b>{used}</b>\n\n"
+USAGE_TRAFFIC_UNKNOWN = "• حجم کل: <b>{total}</b>\n• مصرف: پنل اطلاعات مصرف را گزارش نمی‌کند\n\n"
+USAGE_USERS_LIMITED = (
+    "• ساخته‌شده: <b>{total}</b> از {limit}\n"
+    "{active}"
+    "• قابل ساخت: <b>{left}</b> کاربر دیگر\n"
+)
+USAGE_USERS_UNLIMITED = "• ساخته‌شده: <b>{total}</b> (بدون محدودیت)\n{active}"
+USAGE_USERS_ACTIVE = "• فعال: <b>{active}</b>\n"
+USAGE_USERS_UNKNOWN = "• پنل تعداد کاربران را گزارش نمی‌کند\n"
+USAGE_EXPIRES = "\n⏳ انقضا: {date}\n"
+USAGE_PLAN_NOTE = "<i>سقف حجم و کاربر طبق پلن خریداری‌شده است.</i>\n"
+USAGE_UNAVAILABLE = (
+    "📊 <b>وضعیت پنل نمایندگی</b>\n\n"
+    "⚠️ در حال حاضر اطلاعات از پنل دریافت نشد؛ چند دقیقه دیگر دوباره امتحان کنید.\n"
+    "اگر مشکل ادامه داشت با پشتیبانی تماس بگیرید."
+)
+USAGE_NOT_FOUND = (
+    "📊 <b>وضعیت پنل نمایندگی</b>\n\n"
+    "⚠️ اکانت شما روی پنل پیدا نشد؛ لطفاً با پشتیبانی تماس بگیرید."
+)
+USAGE_NOT_READY = "وضعیت مصرف فقط برای پنل‌هایی که خودکار تحویل شده‌اند نمایش داده می‌شود."
+USAGE_LOADING = "⏳ در حال دریافت اطلاعات از پنل..."
