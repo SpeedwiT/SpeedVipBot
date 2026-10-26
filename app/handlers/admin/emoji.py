@@ -105,8 +105,13 @@ async def show_list(event: Message | CallbackQuery, app: App, page: int = 0) -> 
     chunk = rows[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
     if rows:
         items = t.EMOJI_LIST_TITLE.format(count=len(rows), page=page + 1, pages=pages) + "\n".join(
-            t.EMOJI_LIST_LINE.format(emoji=esc(row.emoji), id=esc(row.custom_emoji_id)) for row in chunk
+            t.EMOJI_LIST_LINE.format(emoji=esc(row.emoji), id=esc(row.custom_emoji_id))
+            + (t.EMOJI_BLOCKED_MARK if normalize_emoji(row.emoji) in app.emoji.blocked else "")
+            for row in chunk
         )
+        blocked = [row.emoji for row in rows if normalize_emoji(row.emoji) in app.emoji.blocked]
+        if blocked:
+            items += t.EMOJI_BLOCKED_NOTE.format(emojis=esc(" ".join(blocked)))
     else:
         items = t.EMOJI_EMPTY
     markup = Kb()
