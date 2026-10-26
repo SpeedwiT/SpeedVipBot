@@ -22,7 +22,7 @@ class VendorForm(StatesGroup):
     plan_days = State()
     plan_price = State()
     plan_confirm = State()
+    revoke_reason = State()
+    extend_days = State()
+    shop_info = State()
 
-
-class BotShop(StatesGroup):
-    bot_id = State()

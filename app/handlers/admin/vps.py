@@ -32,6 +32,7 @@ from app.db.models import Category, Product, Service, User, VpsRequest
 from app.filters import IsAdmin
 from app.keyboards import vps as kb
 from app.keyboards.common import AdminCB
+from app.services import rates
 from app.services import vps as svc
 from app.services.notify import safe_send
 from app.states.vps import AdminVpsForm, AdminVpsSearch
@@ -158,6 +159,20 @@ def d_money(value: Any) -> str:
     return money(int(value))
 
 
+def p_price(low: int, high: int) -> Parser:
+    def parse(raw: str) -> int | str:
+        value = rates.price_input(raw, low, high)
+        if value is None:
+            raise FormError(T.E_INT_RANGE.format(min=f"{low:,}", max=f"{high:,}"))
+        return value
+
+    return parse
+
+
+def d_price(value: Any) -> str:
+    return rates.show_price_input(value)
+
+
 def d_days(value: Any) -> str:
     return f"{value} روز"
 
@@ -259,7 +274,8 @@ PLAN_FIELDS: dict[str, Field] = {
     "days": Field(
         "days", T.F_PLAN_DAYS, T.P_PLAN_DAYS, p_int(1, 3650), choices=((T.BTN_DAYS_30, 30),), display=d_days, button=T.BTN_PF_DAYS
     ),
-    "price": Field("price", T.F_PLAN_PRICE, T.P_PLAN_PRICE, p_int(1_000, 10_000_000_000), display=d_money, button=T.BTN_PF_PRICE),
+    "price": Field("price", T.F_PLAN_PRICE, T.P_PLAN_PRICE, p_price(1_000, 10_000_000_000), display=d_price,
+                   button=T.BTN_PF_PRICE),
     "stock": Field(
         "stock",
         T.F_PLAN_STOCK,
@@ -812,7 +828,7 @@ async def _show_plan(event: Event, app: App, session: AsyncSession, product_id: 
         ipv6=T.YES if specs.get("ipv6") else T.NO,
         days=days,
         period=svc.period_label(days),
-        price=money(product.price),
+        price=rates.item_price(product),
         stock=product.stock if product.stock is not None else T.UNLIMITED,
         note=spec("location_note"),
         description=_dash(product.description),

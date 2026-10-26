@@ -14,6 +14,7 @@ from app.config import get_settings
 from app.core.context import build_app
 from app.core.logging import setup_logging
 from app.db.session import create_engine, create_session_factory
+from app.services import botlicense, licserver
 from app.worker import redis_settings
 
 logger = logging.getLogger(__name__)
@@ -31,13 +32,18 @@ async def main() -> None:
 
     bot = create_bot(app)
     dp = create_dispatcher(app, storage)
+    license_server = None
     try:
         me = await bot.get_me()
+        await botlicense.auto_activate(app, me.username)  # LICENSE_CODE from the installer
+        license_server = await licserver.start(app, me.username or "")  # seller's bot only
         logger.info("Starting polling as @%s", me.username)
         await set_commands(bot, app)
         await bot.delete_webhook(drop_pending_updates=False)
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
+        if license_server is not None:
+            await license_server.cleanup()
         await bot.session.close()
         await app.close()
         await queue.aclose()

@@ -4,6 +4,7 @@ Orders are delivered by an admin (`app.handlers.admin.virtual`); the user sees t
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
@@ -16,6 +17,7 @@ from app.db.models import Category, Product, Service, User
 from app.filters import IsPrivate
 from app.keyboards import virtual as kb
 from app.keyboards.common import MenuCB, ServiceCB, insufficient_balance
+from app.services import rates
 from app.services import virtual as vs
 from app.services.notify import notify_admins, safe_send
 from app.services.purchase import DiscountError, InsufficientBalance, Quote, quote_price
@@ -122,6 +124,7 @@ async def _show_product(
         discount = t.PRICE_AFTER_DISCOUNT.format(applied=applied, final=money(quote.final_price))
     text = t.PRODUCT.format(
         title=esc(product.title), price=money(product.price), days=_days(product.days), stock=_stock(product),
+        usd_line=t.USD_LINE.format(usd=rates.format_usd(product.price_usd)) if product.price_usd is not None else "",
         description=t.DESCRIPTION_BLOCK.format(description=esc(product.description)) if product.description else "",
         discount=discount,
     )
@@ -307,6 +310,7 @@ async def _pay(
         input_line=t.ORDER_INPUT_LINE.format(value=esc(value)) if value else "",
         amount=money(amount),
         code=esc(invoice_code),
+        time=jdatetime_str(datetime.now(app.config.tz), app.config.tz),
     )
     await notify_admins(bot, app, note, kb.notify_order(service_id))
 

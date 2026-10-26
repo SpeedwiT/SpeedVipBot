@@ -301,6 +301,8 @@ def base_env(base: Path, stubs: Path, state: Path, **extra: str) -> dict[str, st
         "VIPBOT_ALLOW_NONROOT": "1",
         "VIPBOT_WAIT_INTERVAL": "0",
         "GIT_CONFIG_NOSYSTEM": "1",
+        "VIPBOT_SKIP_AGENT": "1",
+        "VIPBOT_ALLOW_UNLICENSED": "1",
     }
     env.update(extra)
     return env
@@ -705,7 +707,7 @@ def test_show_settings_masks_secrets(cli: Cli) -> None:
 
 
 def test_settings_submenu_invalid_option(cli: Cli) -> None:
-    result = cli.run(input="5\n8\nx\n0\n0\n")
+    result = cli.run(input="5\n9\nx\n0\n0\n")
     assert result.stdout.count("Invalid option") == 2
     assert result.stdout.count("1) Change bot token") == 3
 
@@ -1224,3 +1226,56 @@ def test_update_outside_git_checkout(cli: Cli) -> None:
     result = cli.run("update", "--yes")
     assert result.returncode == 1
     assert "not a git checkout" in result.stdout
+
+
+# ----------------------------------------------------------------------------- updater agent (in-bot updates)
+
+
+def _agent_request(cli: Cli, action: str, request_id: str = "req1") -> None:
+    control = cli.project / "control"
+    control.mkdir(exist_ok=True)
+    (control / "request.json").write_text(json.dumps({"id": request_id, "action": action, "by": 1000}))
+
+
+def _agent_status(cli: Cli) -> dict:
+    return json.loads((cli.project / "control" / "status.json").read_text())
+
+
+def test_agent_checks_and_installs_updates(repo_cli: tuple[Cli, Path]) -> None:
+    cli, pusher = repo_cli
+    old_head = git(cli.project, "rev-parse", "--short", "HEAD")
+    new_head = push_update(pusher)
+    _agent_request(cli, "check")
+    result = cli.run("agent")
+    assert result.returncode == 0, result.stdout
+    status = _agent_status(cli)
+    assert (status["id"], status["action"], status["state"], status["mode"]) == ("req1", "check", "done", "git")
+    assert status["current"] == old_head and status["latest"] == new_head[:7]
+    assert "Release 1.0.1" in status["changes"]
+    assert not (cli.project / "control" / "request.json").exists()
+
+    _agent_request(cli, "update", "req2")
+    result = cli.run("agent")
+    assert result.returncode == 0, result.stdout
+    status = _agent_status(cli)
+    assert (status["id"], status["action"], status["state"]) == ("req2", "update", "done")
+    assert git(cli.project, "rev-parse", "HEAD") == new_head
+    assert "SpeedVipBot updated" in (cli.project / "control" / "update.log").read_text()
+
+
+def test_agent_reports_a_failed_update(repo_cli: tuple[Cli, Path]) -> None:
+    cli, pusher = repo_cli
+    push_update(pusher)
+    _agent_request(cli, "update")
+    cli.run("agent", env={"FAKE_COMPOSE_FAIL_ONCE": "build"})
+    status = _agent_status(cli)
+    assert status["state"] == "failed" and status["message"]
+
+
+def test_agent_ignores_missing_or_bad_requests(cli: Cli) -> None:
+    assert cli.run("agent").returncode == 0
+    assert not (cli.project / "control" / "status.json").exists()
+    (cli.project / "control").mkdir(exist_ok=True)
+    (cli.project / "control" / "request.json").write_text('{"id": "../../x", "action": "update"}')
+    assert cli.run("agent").returncode == 0
+    assert not (cli.project / "control" / "status.json").exists()

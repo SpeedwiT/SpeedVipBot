@@ -13,6 +13,8 @@
 #   VIPBOT_BIN_DIR          directory of the `vipbot` symlink (default /usr/local/bin)
 #   VIPBOT_BACKUP_KEEP_DIR  where Uninstall moves kept backups (default /root/speedvipbot-backups)
 #   VIPBOT_WAIT_TIMEOUT     seconds to wait for the containers after an update (default 120)
+#   VIPBOT_ALLOW_UNLICENSED=1  do not ask for the seller signing key during updates
+#   VIPBOT_SKIP_AGENT=1     do not install the updater agent (systemd/cron) used by the bot's admin panel
 # Test-only:
 #   VIPBOT_ALLOW_NONROOT=1  skip the root check
 #   VIPBOT_ZONEINFO_DIR     time zone database used to validate TIMEZONE
@@ -194,6 +196,7 @@ KEEP_DIR=${VIPBOT_BACKUP_KEEP_DIR:-/root/speedvipbot-backups}
 # docker-compose.override.yml (local customizations) is honoured like a plain `docker compose` would.
 compose() {
   local files=(-f "$DIR/docker-compose.yml")
+  [[ -f $DIR/docker-compose.license.yml ]] && files+=(-f "$DIR/docker-compose.license.yml")
   [[ -f $DIR/docker-compose.override.yml ]] && files+=(-f "$DIR/docker-compose.override.yml")
   docker compose --project-directory "$DIR" "${files[@]}" "$@"
 }
@@ -262,6 +265,351 @@ install_cli_link() {
   if [[ -f $DIR/scripts/vipbot ]] && mkdir -p -- "$BIN_DIR" 2>/dev/null; then
     ln -sfn -- "$DIR/scripts/vipbot" "$BIN_DIR/vipbot" 2>/dev/null || warn "Could not update $BIN_DIR/vipbot."
   fi
+  agent_setup >/dev/null 2>&1 || true
+}
+
+# ----------------------------------------------------------------------------- install mode / build
+
+# git: installed from GitHub (the seller); package: installed from the seller's license server.
+install_mode() {
+  local mode=""
+  if [[ -r $DIR/.install-mode ]]; then
+    mode=$(<"$DIR/.install-mode")
+  fi
+  mode=${mode//[[:space:]]/}
+  if [[ -z $mode ]]; then
+    mode=git
+  fi
+  printf '%s
+' "$mode"
+}
+
+current_build() {
+  local build=""
+  if [[ $(install_mode) == package && -r $DIR/BUILD ]]; then
+    build=$(<"$DIR/BUILD")
+    build=${build//[[:space:]]/}
+  fi
+  if [[ -z $build ]]; then
+    build=$(git_commit)
+  fi
+  printf '%s
+' "${build:-unknown}"
+}
+
+readonly -a KEEP_PATHS=(.env .env.bak backups control .previous docker-compose.override.yml docker-compose.license.yml)
+
+keep_path() {
+  local name=$1 keep
+  for keep in "${KEEP_PATHS[@]}"; do
+    if [[ $name == "$keep" || $name == .env.tmp.* ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# replace_code SRC DST - DST gets the code of SRC; settings, backups and local files are kept.
+replace_code() {
+  local src=$1 dst=$2 path
+  shopt -s dotglob nullglob
+  for path in "$dst"/*; do
+    keep_path "$(basename -- "$path")" || rm -rf -- "$path"
+  done
+  for path in "$src"/*; do
+    keep_path "$(basename -- "$path")" || cp -a -- "$path" "$dst/"
+  done
+  shopt -u dotglob nullglob
+}
+
+PKG_LATEST=""
+
+# package_post PATH [OUTFILE] - POST {"code": LICENSE_CODE} to the seller's license server.
+package_post() {
+  local path=$1 out=${2:-} server code
+  server=$(env_get LICENSE_SERVER)
+  code=$(env_get LICENSE_CODE)
+  if [[ -z $server || -z $code ]]; then
+    HTTP_CODE=000
+    HTTP_BODY='{"message":"LICENSE_SERVER or LICENSE_CODE is missing in .env"}'
+    return 0
+  fi
+  if [[ -n $out ]]; then
+    HTTP_CODE=$(curl -sS --connect-timeout 15 --max-time 600 -o "$out" -w '%{http_code}' \
+      -H 'Content-Type: application/json' --data "{\"code\":\"$code\"}" "${server%/}$path" 2>/dev/null) || HTTP_CODE=000
+    HTTP_BODY=""
+    if [[ $HTTP_CODE != 200 && -f $out ]]; then
+      HTTP_BODY=$(head -c 4000 "$out")
+    fi
+  else
+    http_request "${server%/}$path" --max-time 30 -H 'Content-Type: application/json' --data "{\"code\":\"$code\"}"
+  fi
+}
+
+# package_check - sets PKG_LATEST (build on the license server); 1 with a message when it fails.
+package_check() {
+  PKG_LATEST=""
+  package_post /api/v1/version
+  if [[ $HTTP_CODE != 200 ]]; then
+    err "The license server did not answer: $(json_string message "$HTTP_BODY") (HTTP $HTTP_CODE)"
+    return 1
+  fi
+  PKG_LATEST=$(json_string build "$HTTP_BODY")
+  [[ -n $PKG_LATEST ]]
+}
+
+package_update() {
+  local current tmp backup="" migrations_changed=0
+  require_docker
+  current=$(current_build)
+  info "Installed version: v$(bot_version) (build $current)"
+  info "Checking for updates on the license server ..."
+  package_check || return 1
+  if [[ $PKG_LATEST == "$current" ]]; then
+    ok "Already up to date (build $current)."
+    if [[ $ASSUME_YES == 1 ]]; then
+      return 0
+    fi
+    menu "Nothing new to install." "1) Rebuild anyway" "0) Back"
+    if [[ $CHOICE == 1 ]] && deploy_stack; then
+      ok "Rebuilt and restarted."
+    fi
+    return 0
+  fi
+  info "New build available: $PKG_LATEST"
+  if ! confirm "Install the update now?" "Update now" "Cancel"; then
+    info "Update cancelled. Nothing was changed."
+    return 0
+  fi
+  info "Creating a pre-update backup ..."
+  if tool_create; then
+    backup=$LAST_BACKUP_NAME
+  elif ! confirm "The backup failed. Continue the update without a backup?" "Yes, continue" "Cancel"; then
+    info "Update cancelled. Nothing was changed."
+    return 0
+  fi
+  info "Downloading the new version ..."
+  tmp=$(mktemp -d)
+  package_post /api/v1/package "$tmp/package.tar.gz"
+  if [[ $HTTP_CODE != 200 ]] || ! tar -xzf "$tmp/package.tar.gz" -C "$tmp" 2>/dev/null ||
+    [[ ! -f $tmp/SpeedVipBot/docker-compose.yml ]]; then
+    rm -rf -- "$tmp"
+    err "The download failed: $(json_string message "$HTTP_BODY") (HTTP $HTTP_CODE)"
+    return 1
+  fi
+  rm -rf -- "$DIR/.previous"
+  mkdir -p -- "$DIR/.previous"
+  replace_code "$DIR" "$DIR/.previous"
+  replace_code "$tmp/SpeedVipBot" "$DIR"
+  rm -rf -- "$tmp"
+  if ! diff -rq "$DIR/.previous/migrations" "$DIR/migrations" >/dev/null 2>&1; then
+    migrations_changed=1
+  fi
+  ok "Code updated: $current -> $(current_build)"
+  if ! deploy_stack; then
+    err "The update failed."
+    if [[ $ASSUME_YES == 1 ]] || confirm "Roll back to the previous version ($current)?" \
+      "Roll back to the previous version" "Keep the new version"; then
+      info "Rolling back to build $current ..."
+      replace_code "$DIR/.previous" "$DIR"
+      compose build || warn "The rebuild of the previous version failed."
+      compose up -d --remove-orphans || warn "Starting the previous version failed."
+      if [[ $migrations_changed == 1 && -n $backup ]]; then
+        warn "The update changed the database; if the bot misbehaves: vipbot restore $backup --yes"
+      fi
+      ok "Rolled back to build $(current_build)."
+    fi
+    return 1
+  fi
+  docker image prune -f >/dev/null 2>&1 || true
+  install_cli_link
+  show_containers
+  ok "SpeedVipBot updated: build $current -> $(current_build)"
+  if [[ $INTERACTIVE == 1 ]]; then
+    exit "$EXIT_REEXEC"
+  fi
+}
+
+# ----------------------------------------------------------------------------- updater agent
+#
+# The bot's admin panel (in-bot updater) writes control/request.json ({"id", "action": check|update});
+# systemd (a path unit) or cron runs `vipbot agent`, which answers in control/status.json.
+
+CONTROL_DIR="$DIR/control"
+readonly AGENT_UNIT=speedvipbot-agent
+
+json_escape() {
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\n'/\\n}
+  s=${s//$'\r'/}
+  s=${s//$'\t'/ }
+  printf '%s' "$s" | tr -d '\000-\010\013\014\016-\037'
+}
+
+agent_write() {
+  local tmp="$CONTROL_DIR/.status.tmp"
+  mkdir -p -- "$CONTROL_DIR"
+  printf '%s\n' "$1" >"$tmp"
+  chown "$APP_UID:$APP_UID" -- "$tmp" 2>/dev/null || true
+  chmod 640 -- "$tmp" 2>/dev/null || true
+  mv -f -- "$tmp" "$CONTROL_DIR/status.json"
+}
+
+# agent_status ID ACTION STATE [CURRENT] [LATEST] [CHANGES] [MESSAGE]
+agent_status() {
+  agent_write "$(printf '{"id":"%s","action":"%s","state":"%s","mode":"%s","current":"%s","latest":"%s","changes":"%s","message":"%s","at":"%s"}' \
+    "$1" "$2" "$3" "$(install_mode)" "$(json_escape "${4:-}")" "$(json_escape "${5:-}")" "$(json_escape "${6:-}")" \
+    "$(json_escape "${7:-}")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
+}
+
+agent_check() {
+  local id=$1 current latest="" changes="" upstream branch out
+  agent_status "$id" check running
+  current=$(current_build)
+  if [[ $(install_mode) == package ]]; then
+    if ! out=$(package_check 2>&1); then
+      agent_status "$id" check failed "$current" "" "" "$out"
+      return 0
+    fi
+    package_check >/dev/null 2>&1 || true
+    latest=$PKG_LATEST
+  else
+    if ! out=$(g fetch --quiet --prune origin 2>&1 </dev/null); then
+      agent_status "$id" check failed "$current" "" "" "git fetch failed: $out"
+      return 0
+    fi
+    branch=$(g rev-parse --abbrev-ref HEAD 2>/dev/null) || branch=""
+    upstream=$(g rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) || upstream="origin/$branch"
+    latest=$(g rev-parse --short "$upstream" 2>/dev/null) || latest=""
+    changes=$(g log --format='%h %s' --no-decorate "HEAD..$upstream" 2>/dev/null | head -n 20) || changes=""
+  fi
+  agent_status "$id" check done "$current" "$latest" "$changes"
+}
+
+agent_update() {
+  local id=$1 log="$CONTROL_DIR/update.log" rc=0 before after
+  before=$(current_build)
+  agent_status "$id" update running "$before"
+  (
+    ASSUME_YES=1
+    INTERACTIVE=0
+    action_update
+  ) >"$log" 2>&1 </dev/null || rc=$?
+  chown "$APP_UID:$APP_UID" -- "$log" 2>/dev/null || true
+  after=$(current_build)
+  if ((rc == 0)); then
+    agent_status "$id" update done "$after" "$after" "" "$(tail -n 8 "$log" | sed 's/\x1b\[[0-9;]*m//g')"
+  else
+    agent_status "$id" update failed "$after" "" "" "$(tail -n 15 "$log" | sed 's/\x1b\[[0-9;]*m//g')"
+  fi
+}
+
+action_agent() {
+  local request="$CONTROL_DIR/request.json" body id action
+  if [[ ! -f $request ]]; then
+    return 0
+  fi
+  body=$(head -c 2000 "$request" 2>/dev/null) || body=""
+  rm -f -- "$request"
+  id=$(json_string id "$body")
+  action=$(json_string action "$body")
+  if [[ ! $id =~ ^[A-Za-z0-9_-]{1,40}$ ]]; then
+    return 0
+  fi
+  case $action in
+    check) agent_check "$id" ;;
+    update) agent_update "$id" ;;
+  esac
+}
+
+agent_setup() {
+  if [[ ${VIPBOT_SKIP_AGENT:-0} == 1 || $EUID -ne 0 ]]; then
+    return 0
+  fi
+  mkdir -p -- "$CONTROL_DIR"
+  chown "$APP_UID:$APP_UID" -- "$CONTROL_DIR" 2>/dev/null || true
+  chmod 750 -- "$CONTROL_DIR"
+  if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+    cat >"/etc/systemd/system/$AGENT_UNIT.service" <<EOF
+[Unit]
+Description=SpeedVipBot updater agent (requests from the bot's admin panel)
+
+[Service]
+Type=oneshot
+ExecStart=$BIN_DIR/vipbot agent
+TimeoutStartSec=3600
+EOF
+    cat >"/etc/systemd/system/$AGENT_UNIT.path" <<EOF
+[Unit]
+Description=SpeedVipBot updater requests
+
+[Path]
+PathExists=$CONTROL_DIR/request.json
+Unit=$AGENT_UNIT.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable --now "$AGENT_UNIT.path" >/dev/null 2>&1
+  else
+    printf '* * * * * root %s agent >/dev/null 2>&1\n' "$BIN_DIR/vipbot" >"/etc/cron.d/$AGENT_UNIT"
+  fi
+  printf '{"installed":true,"at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$CONTROL_DIR/agent.json"
+  chown "$APP_UID:$APP_UID" -- "$CONTROL_DIR/agent.json" 2>/dev/null || true
+}
+
+# ----------------------------------------------------------------------------- seller key
+
+# ensure_seller_key - a git (seller) install without the signing key would lock itself after the update.
+ensure_seller_key() {
+  local key
+  if [[ -n $(env_get LICENSE_SIGNING_KEY) || -n $(env_get LICENSE_CODE) || ${VIPBOT_ALLOW_UNLICENSED:-0} == 1 ]]; then
+    return 0
+  fi
+  warn "No seller signing key in .env: after this update the bot asks for a license code in Telegram."
+  if [[ $ASSUME_YES == 1 ]]; then
+    return 0
+  fi
+  if confirm "Enter the seller signing key now (the seller's own bot)?" "Enter the key" "Skip"; then
+    read_line key "Seller signing key: "
+    trim_var key
+    if [[ $key =~ ^[A-Za-z0-9_-]{43}=?$ ]]; then
+      save_setting LICENSE_SIGNING_KEY "$key"
+      configure_license_server
+    else
+      err "Invalid key format; skipped."
+    fi
+  fi
+}
+
+# configure_license_server - the address customers use and the published port (seller only).
+configure_license_server() {
+  local url port ip default
+  port=$(env_get LICENSE_SERVER_PORT)
+  port=${port:-8787}
+  url=$(env_get LICENSE_PUBLIC_URL)
+  ip=$(curl -fsS --max-time 8 https://api.ipify.org 2>/dev/null </dev/null) || ip=""
+  default=${url:-"http://${ip:-SERVER-IP}:$port"}
+  read_line url "Public address of the license server [$default]: "
+  trim_var url
+  url=${url:-$default}
+  if [[ ! $url =~ ^https?://[^[:space:]]+$ ]]; then
+    err "The address must start with http:// or https://"
+    return 0
+  fi
+  save_setting LICENSE_PUBLIC_URL "${url%/}"
+  save_setting LICENSE_SERVER_PORT "$port"
+  cat >"$DIR/docker-compose.license.yml" <<EOF
+# Seller only: publishes the license server; customers install from it (vipbot -> Settings changes it).
+services:
+  bot:
+    ports:
+      - "$port:$port"
+EOF
+  ok "Customers install with: bash <(curl -fsSL ${url%/}/install)"
 }
 
 # ----------------------------------------------------------------------------- .env
@@ -1373,6 +1721,10 @@ rollback() {
 action_update() {
   local current current_full branch upstream incoming dirty count new old_version backup=""
   local migrations_changed=0
+  if [[ $(install_mode) == package ]]; then
+    package_update
+    return $?
+  fi
   require_docker
   if ! command -v git >/dev/null 2>&1; then
     die "git is not installed (apt-get install git)."
@@ -1449,6 +1801,7 @@ action_update() {
     info "Update cancelled. Nothing was changed."
     return 0
   fi
+  ensure_seller_key
 
   info "Creating a pre-update backup ..."
   if tool_create; then
@@ -1752,6 +2105,7 @@ EOF
     return 0
   fi
   save_setting LICENSE_SIGNING_KEY "$key"
+  configure_license_server
   apply_settings
   info "If the bot logs 'LICENSE_SIGNING_KEY does not match', this is not the right key."
 }
@@ -1795,6 +2149,7 @@ menu_settings() {
       "5) Change timezone" \
       "6) Show current settings" \
       "7) Creator signing key (seller only)" \
+      "8) License server address (seller only)" \
       "0) Back"
     case $CHOICE in
       1) set_bot_token ;;
@@ -1804,6 +2159,11 @@ menu_settings() {
       5) set_timezone ;;
       6) show_settings ;;
       7) set_signing_key ;;
+      8)
+        require_env_file
+        configure_license_server
+        apply_settings
+        ;;
       0) return 0 ;;
       *) warn "Invalid option" ;;
     esac
@@ -1970,6 +2330,7 @@ Commands:
   restore <file> [--yes]  Restore a backup (a name in backups/ or a path; --yes: do not ask)
   import <path|url>       Add a backup file from this server or download it
   update [--yes]          Update to the latest version (--yes: do not ask)
+  agent [setup]           Process a request of the bot's in-bot updater (setup: install the agent)
   logs [service]          Follow the logs of bot, worker, postgres, redis, migrate or all (default)
   restart                 Recreate the bot and worker containers (applies .env changes)
   version                 Show the installed version
@@ -2033,6 +2394,17 @@ main() {
       preflight
       action_update
       ;;
+    agent)
+      preflight
+      case ${1:-run} in
+        run) action_agent ;;
+        setup)
+          agent_setup
+          ok "Updater agent installed (the bot's admin panel can check and install updates)."
+          ;;
+        *) die "Usage: vipbot agent [setup]" ;;
+      esac
+      ;;
     logs)
       preflight
       require_docker
@@ -2050,7 +2422,7 @@ main() {
       ok "The bot and the worker were restarted."
       ;;
     version | -v | --version)
-      info "SpeedVipBot v$(bot_version) (commit $(git_commit))"
+      info "SpeedVipBot v$(bot_version) (build $(current_build), $(install_mode) install)"
       ;;
     help | -h | --help)
       usage

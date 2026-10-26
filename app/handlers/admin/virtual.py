@@ -4,6 +4,7 @@ order queue (deliver with a text that is sent to the buyer, or reject with a ref
 from __future__ import annotations
 
 import math
+from decimal import Decimal
 from typing import Any
 
 from aiogram import Bot, F, Router
@@ -18,7 +19,9 @@ from app.db.models import Category, Product, Service, User
 from app.filters import IsAdmin
 from app.keyboards import virtual as kb
 from app.keyboards.common import AdminCB
+from app.services import rates
 from app.services import virtual as vs
+from app.services.settings import K
 from app.services.notify import safe_send
 from app.states.virtual import VirtualAdmin
 from app.texts import common
@@ -43,6 +46,12 @@ Event = Message | CallbackQuery
 
 def _with_note(note: str, text: str) -> str:
     return f"{note}\n\n{text}" if note else text
+
+
+def _price_text(price: int, usd: object) -> str:
+    if usd:
+        return t.PRICE_USD.format(usd=rates.format_usd(Decimal(str(usd))), price=money(price))
+    return money(price)
 
 
 def _days(days: int) -> str:
@@ -250,7 +259,8 @@ async def show_product(event: Event, app: App, session: AsyncSession, product: P
     stock = t.STOCK_UNLIMITED if product.stock is None else t.STOCK_VALUE.format(stock=product.stock)
     text = t.PRODUCT_CARD.format(
         title=esc(product.title), category=esc(cat.title) if cat else t.NONE,
-        state=t.STATE_ACTIVE if product.is_active else t.STATE_INACTIVE, price=money(product.price),
+        state=t.STATE_ACTIVE if product.is_active else t.STATE_INACTIVE,
+        price=_price_text(product.price, product.price_usd),
         days=_days(product.days), stock=stock, prompt=esc(vs.input_prompt(product)) or t.NONE,
         description=esc(fit(product.description, 600)) if product.description else t.NONE, sold=sold or 0,
     )
@@ -350,11 +360,16 @@ async def msg_product_title(message: Message, app: App, state: FSMContext) -> No
 @router.message(VirtualAdmin.prod_price, F.text, NOT_COMMAND)
 async def msg_product_price(message: Message, app: App, state: FSMContext) -> None:
     back = await _prod_back(state)
-    price = parse_int(message.text)
+    usd = rates.parse_usd(message.text)
+    if usd is not None:
+        rate = int(await app.settings.get(K.USD_RATE) or 0)
+        price = rates.toman_from_usd(usd, rate, int(await app.settings.get(K.USD_PRICE_STEP) or 1000))
+    else:
+        price = parse_int(message.text)
     if price is None or not MIN_PRICE <= price <= MAX_PRICE:
         await render(message, app, _with_note(t.ERR_PRICE, t.ASK_PROD_PRICE), kb.form_step(back))
         return
-    await state.update_data(prod_price=price)
+    await state.update_data(prod_price=price, prod_usd=str(usd) if usd is not None else None)
     await state.set_state(VirtualAdmin.prod_days)
     await render(message, app, t.ASK_PROD_DAYS, kb.form_step(back))
 
@@ -391,7 +406,7 @@ async def _prod_summary(event: Event, app: App, state: FSMContext, description: 
     data = await state.update_data(prod_desc=description)
     await state.set_state(VirtualAdmin.prod_confirm)
     text = t.PROD_SUMMARY.format(
-        title=esc(data["prod_title"]), price=money(data["prod_price"]), days=_days(data["prod_days"]),
+        title=esc(data["prod_title"]), price=_price_text(data["prod_price"], data.get("prod_usd")), days=_days(data["prod_days"]),
         prompt=esc(data.get("prod_prompt") or "") or t.NONE, description=esc(fit(description, 600)) or t.NONE,
     )
     await render(event, app, text, kb.form_confirm(await _prod_back(state)))
@@ -452,7 +467,7 @@ async def cb_ok(call: CallbackQuery, app: App, session: AsyncSession, state: FSM
         product = Product(
             kind=vs.KIND.value, category_id=cat.id, title=data["prod_title"], price=data["prod_price"],
             days=data["prod_days"], description=data.get("prod_desc") or "", specs=specs,
-            sort_order=(last or 0) + 1,
+            sort_order=(last or 0) + 1, price_usd=Decimal(data["prod_usd"]) if data.get("prod_usd") else None,
         )
         session.add(product)
         await session.flush()
@@ -493,6 +508,9 @@ def _parse_field(field: str, text: str) -> tuple[Any, str | None]:
         parsed = _single_line(value, limit)
         return (parsed, None) if parsed else (None, t.ERR_TITLE.format(max=limit))
     if field == "price":
+        usd = rates.parse_usd(value)
+        if usd is not None:
+            return usd, None  # a dollar price (Toman follows the rate)
         price = parse_int(value)
         return (price, None) if price is not None and MIN_PRICE <= price <= MAX_PRICE else (None, t.ERR_PRICE)
     if field == "days":
@@ -532,7 +550,10 @@ async def _apply_edit(event: Event, app: App, session: AsyncSession, state: FSMC
     if field == "title":
         product.title = value
     elif field == "price":
-        product.price = value
+        if isinstance(value, Decimal):
+            await rates.set_usd_price(app, session, product, value)
+        else:
+            product.price = value  # a Toman price switches the dollar price off (app.db.pricing)
     elif field == "days":
         product.days = value
     elif field == "stock":

@@ -54,6 +54,18 @@ class Settings(BaseSettings):
     # Seller only: Ed25519 private key that signs bot license codes (see app.core.vendor). Customers leave it
     # empty; their bot then needs a license code to work.
     license_signing_key: SecretStr | None = None
+    # Seller only: port of the license server inside the container (customers install from it) and the public
+    # address customers use, e.g. http://203.0.113.5:8787 or https://license.example.com
+    license_server_port: int = 8787
+    license_public_url: str | None = None
+    # Customer installations: the license code entered in the installer and the seller's license server
+    # (written by the installer; the code can also be sent to the bot in Telegram).
+    license_code: str | None = None
+    license_server: str | None = None
+    license_vendor_bot: str | None = None  # the seller's bot username (written by the installer)
+    # Project source as seen in the container (read-only bind mount; packages and update checks use it)
+    source_dir: str = "/app/source"
+    control_dir: str = "/app/control"  # requests to the host updater (vipbot agent) and its status
 
     # ---- AI (OpenRouter, OpenAI-compatible API) ----
     openrouter_api_key: SecretStr | None = None

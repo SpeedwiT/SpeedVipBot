@@ -14,3 +14,7 @@ VENDOR_PUBLIC_KEY = "8d2m8tNj-64Ea1OedeUDWPF8xJ97tif27ZhJwdyB1_Y"
 # Username (without @) of the seller's own bot, which sells licenses through the link
 # https://t.me/<VENDOR_BOT>?start=bl_<bot id>. Empty: customers are told to contact the seller.
 VENDOR_BOT = ""
+
+# Default address of the seller's license server for bots installed without the license installer
+# (the installer writes LICENSE_SERVER into .env). Empty: such bots accept only codes made for their bot ID.
+VENDOR_SERVER = ""

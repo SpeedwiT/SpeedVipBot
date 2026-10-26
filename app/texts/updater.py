@@ -1,0 +1,57 @@
+"""Texts of the in-bot updater («آپدیت ربات»)."""
+
+from __future__ import annotations
+
+BTN_UP_CHECK = "بررسی آپدیت جدید 🔍"
+BTN_UP_INSTALL = "نصب آپدیت ⬆️"
+BTN_UP_CONFIRM = "بله، آپدیت شود ✅"
+BTN_UP_REFRESH = "تازه‌سازی 🔄"
+
+SECTION = (
+    "🔄 <b>آپدیت ربات</b>\n\n"
+    "📦 نسخه: <b>{version}</b> · بیلد: <code>{build}</code>\n"
+    "🧭 منبع آپدیت: {source}\n"
+    "🛠 سرویس آپدیت روی سرور: {agent}\n"
+    "{last}"
+    "\n<i>آپدیت کامل و امن است: قبل از آپدیت بکاپ گرفته می‌شود، ربات دوباره ساخته می‌شود و اگر نسخه‌ی جدید بالا "
+    "نیاید، خودکار به نسخه‌ی قبل برمی‌گردد. تنظیمات و اطلاعات دست نمی‌خورند.</i>"
+)
+SOURCE_GIT = "گیت‌هاب (نسخه‌ی سازنده)"
+SOURCE_PACKAGE = "سرور لایسنس فروشنده"
+AGENT_OK = "✅ فعال"
+AGENT_MISSING = "⚠️ نصب نشده — یک بار روی سرور دستور <code>vipbot agent setup</code> را بزنید"
+LAST_NONE = ""
+LAST_CHECK_NEW = (
+    "\n🆕 <b>آپدیت جدید موجود است</b> ({at})\n"
+    "بیلد فعلی <code>{current}</code> ← بیلد جدید <code>{latest}</code>\n"
+    "{changes}"
+)
+LAST_CHECK_SAME = "\n✅ ربات به‌روز است (بررسی: {at})\n"
+LAST_FAILED = "\n⚠️ آخرین درخواست ناموفق بود ({at}):\n<pre>{message}</pre>\n"
+LAST_RUNNING = "\n⏳ درخواست در حال انجام است ({at}) …\n"
+CHANGES_TITLE = "📝 تغییرات:\n"
+CHANGE_LINE = "• {line}\n"
+CHECKING = "🔍 در حال بررسی آپدیت … (چند ثانیه)"
+NO_ANSWER = (
+    "⏳ سرویس آپدیت روی سرور هنوز جواب نداده است. چند لحظه بعد «تازه‌سازی» را بزنید.\n"
+    "اگر جوابی نیامد، روی سرور <code>vipbot agent setup</code> را اجرا کنید."
+)
+CONFIRM = (
+    "⬆️ <b>نصب آپدیت</b>\n\n"
+    "بیلد <code>{current}</code> ← <code>{latest}</code>\n\n"
+    "ربات چند دقیقه (معمولاً ۲ تا ۵ دقیقه) در دسترس نیست. قبل از آپدیت بکاپ گرفته می‌شود و نتیجه برایتان "
+    "ارسال می‌شود. ادامه می‌دهید؟"
+)
+STARTED = (
+    "🚀 <b>آپدیت شروع شد.</b>\n\n"
+    "ربات چند دقیقه قطع می‌شود؛ بعد از پایان، نتیجه همین‌جا برایتان ارسال می‌شود."
+)
+BUSY = "⏳ یک درخواست دیگر در حال انجام است؛ کمی صبر کنید."
+NOT_ALLOWED = "⛔️ آپدیت ربات فقط برای ادمین‌های اصلی (ADMIN_IDS) و سازنده است."
+WRITE_FAILED = "⚠️ نوشتن درخواست ممکن نشد (پوشه‌ی control). روی سرور یک بار <code>vipbot update</code> را بزنید."
+DONE = "✅ <b>ربات با موفقیت آپدیت شد.</b>\n\nبیلد فعلی: <code>{build}</code>"
+FAILED = (
+    "❌ <b>آپدیت انجام نشد</b> و ربات روی نسخه‌ی قبل باقی ماند.\n\n<pre>{message}</pre>\n"
+    "جزئیات کامل: فایل control/update.log روی سرور."
+)
+TIMEOUT = "⚠️ از سرویس آپدیت سرور جوابی نیامد. روی سرور <code>vipbot agent setup</code> و سپس <code>vipbot update</code> را بزنید."

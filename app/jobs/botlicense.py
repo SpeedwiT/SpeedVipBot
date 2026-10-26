@@ -1,4 +1,5 @@
-"""Warns the admins a few days before the bot license ends (once per license end date)."""
+"""Bot license jobs: warn the admins a few days before the license ends (once per end date) and check
+the license online with the seller's server."""
 
 from __future__ import annotations
 
@@ -43,5 +44,13 @@ async def bot_license_check(ctx: dict[str, Any]) -> int:
     return await warn_license_expiry(ctx["app"], ctx["bot"])
 
 
+async def bot_license_online_check(ctx: dict[str, Any]) -> bool:
+    """Ask the seller's license server about revocations (every 6 hours and at worker start)."""
+    return await bl.online_check(ctx["app"]) is not None
+
+
 FUNCTIONS: list[Any] = []
-CRON_JOBS: list[Any] = [cron(bot_license_check, minute={50}, second=0)]
+CRON_JOBS: list[Any] = [
+    cron(bot_license_check, minute={50}, second=0),
+    cron(bot_license_online_check, hour={0, 6, 12, 18}, minute={17}, second=0, run_at_startup=True),
+]

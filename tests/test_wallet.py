@@ -250,16 +250,41 @@ async def test_topup_shortcut_prefills_amount(tg, app, session):
     assert "سقف" in tg.screen().text
 
 
-async def test_receipt_after_expiry_refused(tg, session):
+async def test_receipt_long_after_expiry_refused(tg, session):
     await make_card(session)
     await _open_card_invoice(tg)
     (invoice,) = await invoices(session)
-    invoice.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    invoice.expires_at = datetime.now(timezone.utc) - topup.LATE_PAYMENT_WINDOW - timedelta(minutes=1)
     await session.commit()
     await tg.send_photo("too-late")
     invoice = await reload(session, Invoice, invoice.id)
     assert invoice.status == InvoiceStatus.EXPIRED
     assert "مهلت پرداخت این فاکتور" in tg.screen().text
+
+
+async def test_receipt_shortly_after_expiry_is_accepted(tg, session):
+    """The user paid in time but sent the receipt late: the payment must not be lost."""
+    await make_card(session)
+    await _open_card_invoice(tg)
+    (invoice,) = await invoices(session)
+    invoice.expires_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+    await session.commit()
+    await tg.send_photo("paid-in-time")
+    invoice = await reload(session, Invoice, invoice.id)
+    assert invoice.status == InvoiceStatus.REVIEW
+    assert invoice.admin_note and "پس از پایان مهلت" in invoice.admin_note
+
+
+async def test_expired_card_invoice_offers_late_receipt(tg, session):
+    await make_user(session, tg.user_id)
+    await make_card(session)
+    await _open_card_invoice(tg)
+    (invoice,) = await invoices(session)
+    invoice.expires_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+    invoice.status = InvoiceStatus.EXPIRED.value
+    await session.commit()
+    await tg.click_data(InvoiceCB(id=invoice.id, action="view"))
+    assert texts.BTN_SEND_RECEIPT in tg.screen().labels()
 
 
 async def test_open_invoice_limit(tg, session):

@@ -10,7 +10,8 @@ class ProductKind(StrEnum):
     VPS = "vps"
     DOMAIN = "domain"
     RESELLER = "reseller"
-    VIRTUAL = "virtual"  # virtual services: Telegram Premium, AI subscriptions, ... (delivered by an admin)
+    VIRTUAL = "virtual"
+    BOTLICENSE = "botlicense"  # seller's bot: a license for the bot itself (app.services.botlicense)  # virtual services: Telegram Premium, AI subscriptions, ... (delivered by an admin)
 
 
 class PanelType(StrEnum):
@@ -27,7 +28,6 @@ class InvoiceKind(StrEnum):
     REFUND = "refund"
     ADMIN = "admin"  # manual balance change by an admin
     REFERRAL = "referral"  # commission for an invited user's purchase
-    LICENSE = "license"  # user license bought with the wallet
     BOT_LICENSE = "bot_license"  # seller's bot: a bot license sold to a customer
 
 

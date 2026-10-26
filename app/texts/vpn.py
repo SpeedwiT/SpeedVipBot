@@ -345,6 +345,7 @@ ADMIN_SALE = (
     "💰 مبلغ: {amount}\n"
     "🧾 کد پیگیری: <code>{code}</code>\n"
     "{status}"
+    "\n🕘 زمان: {time}"
 )
 ADMIN_STATUS_OK = "✅ تحویل خودکار انجام شد."
 ADMIN_STATUS_RETRY = "⏳ پنل پاسخ نداد؛ تلاش مجدد خودکار در صف است.\nخطا: <code>{error}</code>"
@@ -375,6 +376,7 @@ ADMIN_RENEW = (
     "📦 پلن: {plan}\n"
     "💰 مبلغ: {amount}\n"
     "🧾 کد پیگیری: <code>{code}</code>"
+    "\n🕘 زمان: {time}"
 )
 ADMIN_RENEW_FAILED = (
     "⚠️ <b>تمدید خودکار VPN ناموفق بود</b>\n\n"

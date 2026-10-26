@@ -266,8 +266,14 @@ def invoices_list(items: Sequence[Invoice], tz: ZoneInfo) -> InlineKeyboardMarku
     return kb.markup()
 
 
-def invoice_details(invoice: Invoice, pay_url: str | None = None) -> InlineKeyboardMarkup:
+def invoice_details(invoice: Invoice, pay_url: str | None = None, *, late: bool = False) -> InlineKeyboardMarkup:
+    """`late`: an expired invoice that may still have been paid (receipt / payment check still possible)."""
     kb = Kb()
+    if invoice.status == InvoiceStatus.EXPIRED and late:
+        if invoice.method == PaymentMethod.CARD:
+            kb.row(green(texts.BTN_SEND_RECEIPT, InvoiceCB(id=invoice.id, action="receipt")))
+        elif invoice.method in GATEWAY_METHODS:
+            kb.row(blue(texts.BTN_CHECK_PAYMENT, InvoiceCB(id=invoice.id, action="check")))
     if invoice.status == InvoiceStatus.PENDING:
         if invoice.method == PaymentMethod.CARD:
             kb.row(green(texts.BTN_SEND_RECEIPT, InvoiceCB(id=invoice.id, action="receipt")))

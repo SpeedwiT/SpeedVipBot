@@ -1,9 +1,11 @@
 """Seller panel (section='vendor'), only on the seller's own bot (LICENSE_SIGNING_KEY) and only for the super
-admins of .env: issue bot license codes, see every issued code, plans sold in the shop and creator tokens."""
+admins of .env: issue bot license codes (with the install command for the customer), see every code with
+its activation/online status, revoke or move it, plans sold in «خرید ربات», its text and creator tokens."""
 
 from __future__ import annotations
 
 import math
+from decimal import Decimal
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
@@ -11,13 +13,15 @@ from aiogram.types import CallbackQuery, Message
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import vendor
 from app.core.context import App
 from app.db.models import BotLicensePlan, IssuedBotLicense, User
 from app.filters import IsAdmin
 from app.keyboards import botlicense as kb
 from app.keyboards.common import AdminCB
 from app.services import botlicense as bl
+from app.services import licserver
+from app.services import rates
+from app.services.settings import K
 from app.states.botlicense import VendorForm
 from app.texts import botlicense as t
 from app.ui.screen import render
@@ -52,13 +56,29 @@ async def _deny(event: Event, app: App) -> None:
         await render(event, app, t.VD_NOT_VENDOR)
 
 
+def delivery_text(app: App, item: IssuedBotLicense) -> str:
+    """What the customer gets: the code, the one-line install command and the install steps."""
+    command = licserver.install_command(app)
+    return t.DELIVERY.format(
+        code=item.code, kind=kb.kind(item.days), deadline=jdatetime_str(item.activate_before, app.config.tz),
+        command=t.DELIVERY_COMMAND.format(command=esc(command)) if command else t.DELIVERY_NO_COMMAND,
+    )
+
+
 async def show_home(event: Event, app: App, session: AsyncSession, note: str = "") -> None:
     issued = await session.scalar(select(func.count()).select_from(IssuedBotLicense))
+    bound = await session.scalar(
+        select(func.count()).select_from(IssuedBotLicense).where(IssuedBotLicense.bound_bot_id.is_not(None))
+    )
     plans = await session.scalar(
         select(func.count()).select_from(BotLicensePlan).where(BotLicensePlan.is_active.is_(True))
     )
-    link = t.VD_LINK_SET.format(bot=esc(vendor.VENDOR_BOT)) if vendor.VENDOR_BOT else t.VD_LINK_UNSET
-    text = t.VD_HOME.format(fingerprint=bl.fingerprint(), issued=issued or 0, plans=plans or 0, link=link)
+    command = licserver.install_command(app)
+    text = t.VD_HOME.format(
+        fingerprint=bl.fingerprint(), server=t.VD_SERVER_ON.format(port=app.config.license_server_port),
+        command=t.VD_COMMAND.format(command=esc(command)) if command else t.VD_COMMAND_UNSET,
+        issued=issued or 0, bound=bound or 0, plans=plans or 0,
+    )
     await render(event, app, _with_note(note, text), kb.vendor_home())
 
 
@@ -87,18 +107,28 @@ async def cb_issue(call: CallbackQuery, app: App, state: FSMContext) -> None:
         return
     await state.clear()
     await state.set_state(VendorForm.bot_id)
-    await render(call, app, t.ASK_BOT_ID, kb.vd_step())
+    await render(call, app, t.ASK_BOT_ID, kb.vd_step(no_bot=True))
+
+
+async def _ask_days(event: Event, app: App, state: FSMContext, bot_id: int) -> None:
+    await state.update_data(vd_bot=bot_id)
+    await state.set_state(VendorForm.days)
+    await render(event, app, t.ASK_DAYS, kb.vd_step(permanent=True))
 
 
 @router.message(VendorForm.bot_id, F.text, NOT_COMMAND)
 async def msg_bot_id(message: Message, app: App, state: FSMContext) -> None:
     bot_id = parse_bot_id(message.text)
     if bot_id is None:
-        await render(message, app, _with_note(t.ERR_BOT_ID, t.ASK_BOT_ID), kb.vd_step(), delete_user_message=True)
+        await render(message, app, _with_note(t.ERR_BOT_ID, t.ASK_BOT_ID), kb.vd_step(no_bot=True),
+                     delete_user_message=True)
         return
-    await state.update_data(vd_bot=bot_id)
-    await state.set_state(VendorForm.days)
-    await render(message, app, t.ASK_DAYS, kb.vd_step(permanent=True), delete_user_message=True)
+    await _ask_days(message, app, state, bot_id)
+
+
+@router.callback_query(VendorForm.bot_id, kb.VdCB.filter(F.action == "nobot"))
+async def cb_no_bot(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await _ask_days(call, app, state, 0)
 
 
 async def _ask_deadline(event: Event, app: App, state: FSMContext, days: int) -> None:
@@ -135,8 +165,9 @@ async def msg_deadline(message: Message, app: App, state: FSMContext) -> None:
 async def _summary(event: Event, app: App, state: FSMContext, note: str | None) -> None:
     data = await state.update_data(vd_note=note)
     await state.set_state(VendorForm.confirm)
+    bot_text = f"<code>{data['vd_bot']}</code>" if data["vd_bot"] else t.ANY_BOT
     text = t.ISSUE_SUMMARY.format(
-        bot_id=data["vd_bot"], kind=kb.kind(data["vd_days"]), deadline=data["vd_deadline"], note=esc(note or t.NONE)
+        bot_id=bot_text, kind=kb.kind(data["vd_days"]), deadline=data["vd_deadline"], note=esc(note or t.NONE)
     )
     await render(event, app, text, kb.vd_confirm())
 
@@ -250,13 +281,19 @@ async def cb_plan_permanent(call: CallbackQuery, app: App, state: FSMContext) ->
 
 @router.message(VendorForm.plan_price, F.text, NOT_COMMAND)
 async def msg_plan_price(message: Message, app: App, state: FSMContext) -> None:
-    price = parse_int(message.text)
+    usd = rates.parse_usd(message.text)
+    if usd is not None:
+        rate = int(await app.settings.get(K.USD_RATE) or 0)
+        price = rates.toman_from_usd(usd, rate, int(await app.settings.get(K.USD_PRICE_STEP) or 1000))
+    else:
+        price = parse_int(message.text)
     if price is None or not MIN_PRICE <= price <= MAX_PRICE:
         await render(message, app, _with_note(t.ERR_PRICE, t.ASK_PLAN_PRICE), kb.vd_step())
         return
-    data = await state.update_data(vp_price=price)
+    data = await state.update_data(vp_price=price, vp_usd=str(usd) if usd is not None else None)
     await state.set_state(VendorForm.plan_confirm)
-    text = t.PLAN_SUMMARY.format(title=esc(data["vp_title"]), kind=kb.kind(data["vp_days"]), price=money(price))
+    price_text = f"{rates.format_usd(usd)} (≈ {money(price)})" if usd is not None else money(price)
+    text = t.PLAN_SUMMARY.format(title=esc(data["vp_title"]), kind=kb.kind(data["vp_days"]), price=price_text)
     await render(message, app, text, kb.vd_confirm())
 
 
@@ -271,22 +308,21 @@ async def cb_ok(call: CallbackQuery, app: App, session: AsyncSession, state: FSM
     current = await state.get_state()
     data = await state.get_data()
     await state.clear()
-    if current == VendorForm.confirm.state and data.get("vd_bot"):
+    if current == VendorForm.confirm.state and "vd_bot" in data:
         item = await bl.issue(
             app, session, bot_id=data["vd_bot"], days=data["vd_days"], deadline_days=data["vd_deadline"],
             admin_id=call.from_user.id, note=data.get("vd_note"),
         )
         await session.commit()
-        text = t.ISSUED.format(
-            bot_id=item.bot_id, kind=kb.kind(item.days), deadline=jdatetime_str(item.activate_before, app.config.tz),
-            code=item.code,
-        )
-        await render(call, app, text, kb.vd_back())
+        await render(call, app, t.ISSUED, kb.vd_back())
+        await call.bot.send_message(call.from_user.id, delivery_text(app, item))  # ready to forward
         return
     if current == VendorForm.plan_confirm.state and data.get("vp_title"):
         last = await session.scalar(select(func.coalesce(func.max(BotLicensePlan.sort_order), 0)))
-        session.add(BotLicensePlan(title=data["vp_title"], days=data["vp_days"], price=data["vp_price"],
-                                   sort_order=(last or 0) + 1))
+        session.add(BotLicensePlan(
+            title=data["vp_title"], days=data["vp_days"], price=data["vp_price"], sort_order=(last or 0) + 1,
+            price_usd=Decimal(data["vp_usd"]) if data.get("vp_usd") else None,
+        ))
         await session.flush()
         await show_plans(call, app, session, t.PLAN_SAVED)
         return
@@ -321,18 +357,149 @@ async def cb_card(call: CallbackQuery, callback_data: kb.VdCB, app: App, session
     if item is None:
         await call.answer()
         return
+    await show_card(call, app, session, item)
+
+
+async def show_card(event: Event, app: App, session: AsyncSession, item: IssuedBotLicense, note: str = "") -> None:
     buyer = t.NONE
     if item.buyer_id:
         user = await session.get(User, item.buyer_id)
         buyer = f"{esc(user.full_name if user else '—')} (<code>{item.buyer_id}</code>)"
     tz = app.config.tz
+    if item.revoked:
+        state = t.ISSUED_STATE_REVOKED.format(reason=esc(item.revoke_reason or "—"))
+    else:
+        state = t.ISSUED_STATE_BOUND if item.bound_bot_id else t.ISSUED_STATE_NEW
+    bound = t.NONE
+    if item.bound_bot_id:
+        name = f"@{esc(item.bound_username)} " if item.bound_username else ""
+        bound = f"{name}<code>{item.bound_bot_id}</code>"
     text = t.ISSUED_CARD.format(
-        id=item.id, bot_id=item.bot_id, kind=kb.kind(item.days), created=jdatetime_str(item.created_at, tz),
-        deadline=jdatetime_str(item.activate_before, tz),
+        id=item.id, state=state, kind=kb.kind(item.days),
+        bot_id=f"<code>{item.bot_id}</code>" if item.bot_id else t.ANY_BOT, bound=bound,
+        bound_at=jdatetime_str(item.bound_at, tz) if item.bound_at else t.NONE,
+        last_check=jdatetime_str(item.last_check_at, tz) if item.last_check_at else t.NONE,
+        ip=f"({esc(item.last_ip)})" if item.last_ip else "", downloads=item.downloads,
+        created=jdatetime_str(item.created_at, tz), deadline=jdatetime_str(item.activate_before, tz),
         deadline_state=t.DEADLINE_OPEN if item.activate_before > bl.now() else t.DEADLINE_PASSED,
         buyer=buyer, note=esc(item.note or t.NONE), code=item.code,
     )
-    await render(call, app, text, kb.issued_card())
+    await render(event, app, _with_note(note, text), kb.issued_card(item))
+
+
+@router.callback_query(kb.VdCB.filter(F.action.in_({"revoke", "unrevoke", "unbind"})))
+async def cb_card_action(call: CallbackQuery, callback_data: kb.VdCB, app: App, session: AsyncSession,
+                         state: FSMContext) -> None:
+    if not _allowed(app, call):
+        await _deny(call, app)
+        return
+    item = await session.get(IssuedBotLicense, callback_data.id)
+    if item is None:
+        await call.answer()
+        return
+    if callback_data.action == "revoke":
+        await state.set_state(VendorForm.revoke_reason)
+        await state.update_data(vd_card=item.id)
+        await render(call, app, t.ASK_REVOKE_REASON, kb.vd_step(skip=True))
+        return
+    if callback_data.action == "unrevoke":
+        item.revoked, item.revoke_reason, note = False, None, t.ISSUED_UNREVOKED
+    else:
+        item.bound_bot_id, item.bound_username, item.bound_at, note = None, None, None, t.ISSUED_UNBOUND
+    if item.service_id is not None:
+        await bl.recompute_service(session, item.service_id)
+    await session.commit()
+    await show_card(call, app, session, item, note)
+
+
+async def _revoke(event: Event, app: App, session: AsyncSession, state: FSMContext, reason: str | None) -> None:
+    item_id = int((await state.get_data()).get("vd_card") or 0)
+    await state.clear()
+    item = await session.get(IssuedBotLicense, item_id)
+    if item is None:
+        await show_home(event, app, session)
+        return
+    item.revoked, item.revoke_reason = True, reason
+    if item.service_id is not None:
+        await bl.recompute_service(session, item.service_id)
+    await session.commit()
+    await show_card(event, app, session, item, t.ISSUED_REVOKED)
+
+
+@router.message(VendorForm.revoke_reason, F.text, NOT_COMMAND)
+async def msg_revoke_reason(message: Message, app: App, session: AsyncSession, state: FSMContext) -> None:
+    await _revoke(message, app, session, state, (message.text or "").strip()[:300] or None)
+
+
+@router.callback_query(VendorForm.revoke_reason, kb.VdCB.filter(F.action == "skip"))
+async def cb_revoke_skip(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
+    await _revoke(call, app, session, state, None)
+
+
+@router.callback_query(kb.VdCB.filter(F.action == "extend"))
+async def cb_extend(call: CallbackQuery, callback_data: kb.VdCB, app: App, session: AsyncSession,
+                    state: FSMContext) -> None:
+    if not _allowed(app, call):
+        await _deny(call, app)
+        return
+    item = await session.get(IssuedBotLicense, callback_data.id)
+    if item is None or item.bound_bot_id is None:
+        await call.answer(t.EXTEND_NOT_BOUND, show_alert=True)
+        return
+    await state.set_state(VendorForm.extend_days)
+    await state.update_data(vd_card=item.id)
+    await render(call, app, t.ASK_EXTEND_DAYS, kb.vd_step(permanent=True))
+
+
+async def _extend(event: Event, app: App, session: AsyncSession, state: FSMContext, days: int) -> None:
+    item_id = int((await state.get_data()).get("vd_card") or 0)
+    await state.clear()
+    item = await session.get(IssuedBotLicense, item_id)
+    if item is None or item.bound_bot_id is None:
+        await show_home(event, app, session)
+        return
+    admin_id = event.from_user.id if event.from_user else None
+    await bl.issue(
+        app, session, bot_id=item.bound_bot_id, days=days, deadline_days=30, admin_id=admin_id,
+        note=f"تمدید ادمین برای #{item.id}", buyer_id=item.buyer_id, service_id=item.service_id, renewal=True,
+    )
+    await session.commit()
+    await show_card(event, app, session, item, t.EXTENDED)
+
+
+@router.message(VendorForm.extend_days, F.text, NOT_COMMAND)
+async def msg_extend_days(message: Message, app: App, session: AsyncSession, state: FSMContext) -> None:
+    days = parse_int(message.text)
+    if days is None or not 1 <= days <= bl.MAX_DAYS:
+        await render(message, app, _with_note(t.ERR_DAYS, t.ASK_EXTEND_DAYS), kb.vd_step(permanent=True))
+        return
+    await _extend(message, app, session, state, days)
+
+
+@router.callback_query(VendorForm.extend_days, kb.VdCB.filter(F.action == "perm"))
+async def cb_extend_permanent(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
+    await _extend(call, app, session, state, 0)
+
+
+@router.callback_query(kb.VdCB.filter(F.action == "shopinfo"))
+async def cb_shop_info(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    if not _allowed(app, call):
+        await _deny(call, app)
+        return
+    await state.set_state(VendorForm.shop_info)
+    current = str(await app.settings.get(K.BOT_SHOP_INFO) or "")
+    await render(call, app, f"{t.ASK_SHOP_INFO}\n\n<blockquote>{esc(current)}</blockquote>", kb.vd_step())
+
+
+@router.message(VendorForm.shop_info, F.text, NOT_COMMAND)
+async def msg_shop_info(message: Message, app: App, session: AsyncSession, state: FSMContext) -> None:
+    text = (message.html_text or "").strip()
+    if not text or len(text) > 1500:
+        await render(message, app, _with_note(t.ERR_NOTE.replace("200", "1500"), t.ASK_SHOP_INFO), kb.vd_step())
+        return
+    await state.clear()
+    await app.settings.set(K.BOT_SHOP_INFO, text)
+    await show_home(message, app, session, t.SHOP_INFO_SAVED)
 
 
 # ---------------------------------------------------------------------------- creator login token
@@ -386,5 +553,8 @@ async def cb_token_all(call: CallbackQuery, app: App, state: FSMContext) -> None
 @router.message(VendorForm.plan_title, NOT_COMMAND)
 @router.message(VendorForm.plan_days, NOT_COMMAND)
 @router.message(VendorForm.plan_price, NOT_COMMAND)
+@router.message(VendorForm.revoke_reason, NOT_COMMAND)
+@router.message(VendorForm.extend_days, NOT_COMMAND)
+@router.message(VendorForm.shop_info, NOT_COMMAND)
 async def msg_not_text(message: Message, app: App) -> None:
     await render(message, app, t.TEXT_ONLY, kb.vd_step())

@@ -53,7 +53,13 @@ class K:
     NOWPAYMENTS_ENABLED = "nowpayments_enabled"
     NOWPAYMENTS_API_KEY = "nowpayments_api_key"  # secret
     NOWPAYMENTS_CURRENCIES = "nowpayments_currencies"
-    USD_RATE = "usd_rate"  # Toman per 1 USD, used for crypto payments
+    USD_RATE = "usd_rate"  # Toman per 1 USD used everywhere (crypto payments, dollar prices); see app.services.rates
+    USD_RATE_MODE = "usd_rate_mode"  # auto (live from exchanges) | manual
+    USD_RATE_MARKUP = "usd_rate_markup"  # percent added to the market rate in auto mode (may be negative)
+    USD_RATE_MARKET = "usd_rate_market"  # last market price (Toman per USDT, median of the sources)
+    USD_RATE_SOURCES = "usd_rate_sources"  # {source: Toman} of the last update
+    USD_RATE_AT = "usd_rate_at"  # ISO time of the last update
+    USD_PRICE_STEP = "usd_price_step"  # dollar prices in Toman are rounded up to this step
     INVOICE_TTL_MINUTES = "invoice_ttl_minutes"
 
     # ---- referral ----
@@ -78,15 +84,17 @@ class K:
     DOMAIN_ENABLED = "domain_enabled"
     RESELLER_INFO = "reseller_info"  # "توضیحات" text on the reseller-panel screen
 
-    # ---- bot license (off by default) ----
-    LICENSE_ENABLED = "license_enabled"  # users need an active license to use the bot's services
-    LICENSE_INFO = "license_info"  # text shown on the license screen
 
     # ---- bot (installation) license, see app.services.botlicense ----
     CREATOR_IDS = "creator_ids"  # Telegram IDs that logged in with a signed creator token (full access)
     BOT_LOCKED = "bot_locked"  # stopped by a creator (independent of the license period)
     BOT_LOCK_REASON = "bot_lock_reason"
     BOT_LICENSE_CLOCK = "bot_license_clock"  # latest server time seen (unix), against clock rollback
+    BOT_REMOTE_LOCK = "bot_remote_lock"  # locked by the seller's license server ("" = not locked, else reason)
+    BOT_LICENSE_CHECK = "bot_license_check"  # {"at": iso, "ok": bool, "error": str} of the last online check
+    BOT_VENDOR_BOT = "bot_vendor_bot"  # customer bots: the seller's bot username (learned from the license server)
+    BOT_SHOP_INFO = "bot_shop_info"  # seller's bot: text of the «خرید ربات» screen
+    UPDATE_PENDING = "update_pending"  # in-bot updater: {"id", "action", "by"} of the request being processed
 
     # ---- backups (feature H) ----
     BACKUP_AUTO_ENABLED = "backup_auto_enabled"  # worker creates backups automatically
@@ -135,6 +143,12 @@ DEFAULTS: dict[str, Any] = {
     K.NOWPAYMENTS_API_KEY: None,
     K.NOWPAYMENTS_CURRENCIES: ["usdttrc20", "trx", "ton"],
     K.USD_RATE: 100_000,
+    K.USD_RATE_MODE: "auto",
+    K.USD_RATE_MARKUP: 0,
+    K.USD_RATE_MARKET: None,
+    K.USD_RATE_SOURCES: {},
+    K.USD_RATE_AT: None,
+    K.USD_PRICE_STEP: 1000,
     K.INVOICE_TTL_MINUTES: 60,
     K.REFERRAL_ENABLED: True,
     K.REFERRAL_PERCENT: 10,
@@ -155,15 +169,19 @@ DEFAULTS: dict[str, Any] = {
         "💎 با خرید پنل نمایندگی، یک اکانت ادمین روی پنل اختصاصی دریافت می‌کنید و می‌توانید "
         "برای مشتریان خود کانفیگ بسازید، حجم و زمان تعیین کنید و لینک اشتراک تحویل دهید."
     ),
-    K.LICENSE_ENABLED: False,
-    K.LICENSE_INFO: (
-        "🔑 برای استفاده از خدمات ربات به لایسنس فعال نیاز دارید. لایسنس روی آیدی تلگرام شما فعال می‌شود "
-        "و تا پایان مدت آن می‌توانید از همه‌ی خدمات استفاده کنید."
-    ),
     K.CREATOR_IDS: [],
     K.BOT_LOCKED: False,
     K.BOT_LOCK_REASON: "",
     K.BOT_LICENSE_CLOCK: 0,
+    K.BOT_REMOTE_LOCK: "",
+    K.BOT_LICENSE_CHECK: {},
+    K.BOT_VENDOR_BOT: "",
+    K.BOT_SHOP_INFO: (
+        "🤖 <b>ربات فروشگاهی SpeedVipBot</b>\n\n"
+        "فروش خودکار VPN، سرور مجازی، دامنه، پنل نمایندگی و خدمات مجازی با پنل مدیریت کامل داخل تلگرام.\n"
+        "بعد از خرید، کد لایسنس و دستور نصب تک‌خطی روی سرور برای شما ارسال می‌شود."
+    ),
+    K.UPDATE_PENDING: None,
     K.BACKUP_AUTO_ENABLED: True,
     K.BACKUP_INTERVAL_HOURS: 24,
     K.BACKUP_KEEP: 10,

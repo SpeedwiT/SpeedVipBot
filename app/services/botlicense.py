@@ -2,12 +2,15 @@
 
 How it works
 * The seller signs codes with an Ed25519 private key; every bot checks them with the public key in
-  `app.core.vendor`, so codes cannot be made or changed by anyone else and no license server is needed.
-* A code names the bot it is for (the numeric bot ID, the part of BOT_TOKEN before ":"), its length in
-  days (0 = permanent) and an activation deadline. It works only on that bot, only before the deadline
-  and only once (its nonce is stored). A new code adds its days after the end of the current period.
-* The seller's own installation has LICENSE_SIGNING_KEY in .env ("vendor mode"): it always runs and can
-  issue codes, sell them (`/start bl_<bot id>`) and make creator login tokens.
+  `app.core.vendor`, so codes cannot be made or changed by anyone else.
+* A code has its length in days (0 = permanent), an activation deadline and optionally the bot it is for
+  (the numeric bot ID, the part of BOT_TOKEN before ":"; 0 = the first bot that activates it). A new code
+  adds its days after the end of the current period.
+* The seller's own installation has LICENSE_SIGNING_KEY in .env ("vendor mode"): it always runs, issues
+  and sells codes and runs the license server (app.services.licserver). Customers install from that server
+  with their code; activation is confirmed online (one bot per code, signed "lease"), and every few hours
+  the bot asks the server whether its license was revoked. Answers of the server are signed with the same
+  key, so a fake server cannot unlock anything. Codes made for one bot ID also activate offline.
 * Creator login: a short-lived token signed by the seller for one Telegram account (and one bot or all
   bots). Sending it to any installation with `/creator` gives that account full access there, including a
   creator panel that can stop/restart the bot.
@@ -17,15 +20,19 @@ How it works
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
+import json
 import logging
+import re
 import secrets
 import struct
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+import aiohttp
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from sqlalchemy import select
@@ -34,7 +41,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import vendor
 from app.core.context import App
-from app.db.models import BotLicenseActivation, IssuedBotLicense
+from app.db.enums import ServiceStatus
+from app.db.models import BotLicenseActivation, IssuedBotLicense, Service
 from app.services.settings import K
 
 logger = logging.getLogger(__name__)
@@ -59,7 +67,8 @@ CREATOR_MAX_TRIES = 5
 
 
 class BotLicenseError(Exception):
-    """reason: invalid | wrong_bot | deadline | used | not_vendor | expired | wrong_user | too_many"""
+    """reason: invalid | wrong_bot | deadline | used | revoked | server | not_vendor | expired | wrong_user |
+    too_many"""
 
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
@@ -185,7 +194,7 @@ def _clean(text: str | None) -> str:
 
 
 def sign_license(key: Ed25519PrivateKey, *, bot_id: int, days: int, deadline_days: int) -> tuple[str, LicenseCode]:
-    if not 0 <= days <= MAX_DAYS or not 1 <= deadline_days <= MAX_DEADLINE_DAYS or bot_id <= 0:
+    if not 0 <= days <= MAX_DAYS or not 1 <= deadline_days <= MAX_DEADLINE_DAYS or bot_id < 0:
         raise ValueError("days/deadline/bot id out of range")
     issued = now().replace(microsecond=0)
     code = LicenseCode(
@@ -244,6 +253,25 @@ def parse_creator_token(text: str | None) -> CreatorToken:
     return CreatorToken(user_id=user_id, bot_id=bot_id, expires_at=_dt(expires), nonce=nonce)
 
 
+def sign_message(key: Ed25519PrivateKey, data: dict) -> str:
+    """Signed JSON (license server answers): base64(json).base64(signature)."""
+    payload = json.dumps(data, separators=(",", ":"), sort_keys=True).encode()
+    return _b64encode(payload) + "." + _b64encode(key.sign(payload))
+
+
+def verify_message(text: str | None) -> dict:
+    try:
+        body, signature = (text or "").split(".", 1)
+        payload = _b64decode(body)
+        public_key().verify(_b64decode(signature), payload)
+        data = json.loads(payload)
+    except (ValueError, InvalidSignature, binascii.Error, UnicodeDecodeError):
+        raise BotLicenseError("invalid") from None
+    if not isinstance(data, dict):
+        raise BotLicenseError("invalid")
+    return data
+
+
 def looks_like_license(text: str | None) -> bool:
     return _clean(text).upper().startswith(LICENSE_PREFIX)
 
@@ -254,6 +282,7 @@ def looks_like_license(text: str | None) -> bool:
 async def issue(
     app: App, session: AsyncSession, *, bot_id: int, days: int, deadline_days: int, admin_id: int | None,
     note: str | None = None, buyer_id: int | None = None, plan_id: int | None = None, invoice_id: int | None = None,
+    service_id: int | None = None, renewal: bool = False,
 ) -> IssuedBotLicense:
     key = signing_key(app)
     if key is None:
@@ -262,10 +291,58 @@ async def issue(
     item = IssuedBotLicense(
         nonce=code.nonce, bot_id=bot_id, days=days, activate_before=code.activate_before, code=text,
         buyer_id=buyer_id, plan_id=plan_id, invoice_id=invoice_id, created_by=admin_id, note=note,
+        service_id=service_id, renewal=renewal,
     )
     session.add(item)
     await session.flush()
+    if service_id is not None:
+        await recompute_service(session, service_id)
     return item
+
+
+async def service_codes(session: AsyncSession, service_id: int) -> list[IssuedBotLicense]:
+    rows = await session.execute(
+        select(IssuedBotLicense).where(IssuedBotLicense.service_id == service_id).order_by(IssuedBotLicense.id)
+    )
+    return list(rows.scalars().all())
+
+
+def service_bot(codes: list[IssuedBotLicense]) -> IssuedBotLicense | None:
+    """The code that bound the service to a customer's bot (the first activation)."""
+    bound = [c for c in codes if c.bound_bot_id is not None]
+    return min(bound, key=lambda c: c.bound_at or now()) if bound else None
+
+
+async def recompute_service(session: AsyncSession, service_id: int) -> Service | None:
+    """Status and end date of a bought bot license («سرویس‌های من») from its codes: the period starts at the
+    first activation; renewal codes add their days after the end (as the customer's bot stacks them)."""
+    service = await session.get(Service, service_id)
+    if service is None:
+        return None
+    codes = await service_codes(session, service_id)
+    valid = [c for c in codes if not c.revoked]
+    first = service_bot(valid)
+    if codes and not valid:
+        service.status = ServiceStatus.SUSPENDED.value
+    elif first is None:
+        service.status = ServiceStatus.PENDING.value
+        service.expires_at = None
+    elif any(c.days == 0 for c in valid if c.bound_bot_id is not None or c.renewal):
+        service.status = ServiceStatus.ACTIVE.value
+        service.expires_at = None
+    else:
+        end = first.bound_at or now()
+        for code in valid:
+            if code.bound_bot_id is None and not code.renewal:
+                continue  # an unused extra code (not activated yet) adds nothing
+            end = end + timedelta(days=code.days)
+        service.expires_at = end
+        old = service.status
+        service.status = (ServiceStatus.ACTIVE if end > now() else ServiceStatus.EXPIRED).value
+        if old != service.status or service.status == ServiceStatus.ACTIVE.value:
+            service.reminders_sent = []
+    await session.flush()
+    return service
 
 
 def creator_token(app: App, *, user_id: int, bot_id: int = 0) -> tuple[str, CreatorToken]:
@@ -302,7 +379,11 @@ async def _check_clock(app: App) -> bool:
 async def _period(session: AsyncSession) -> tuple[BotLicenseActivation | None, int, datetime | None, datetime | None, bool]:
     """(latest activation, count, start of the current continuous period, its end, permanent)"""
     rows = (
-        await session.execute(select(BotLicenseActivation).order_by(BotLicenseActivation.starts_at, BotLicenseActivation.id))
+        await session.execute(
+            select(BotLicenseActivation)
+            .where(BotLicenseActivation.revoked.is_(False))
+            .order_by(BotLicenseActivation.starts_at, BotLicenseActivation.id)
+        )
     ).scalars().all()
     if not rows:
         return None, 0, None, None, False
@@ -326,6 +407,9 @@ async def status(app: App, *, fresh: bool = False) -> Status:
         return cached[1]
     locked = bool(await app.settings.get(K.BOT_LOCKED))
     reason = str(await app.settings.get(K.BOT_LOCK_REASON) or "")
+    remote = "" if is_vendor(app) else str(await app.settings.get(K.BOT_REMOTE_LOCK) or "")
+    if remote:
+        locked, reason = True, reason or remote
     if is_vendor(app):
         result = Status(active=not locked, vendor=True, permanent=True, locked=locked, lock_reason=reason)
     else:
@@ -346,10 +430,56 @@ async def operational(app: App) -> bool:
     return (await status(app)).active
 
 
-async def activate(app: App, session: AsyncSession, text: str | None, *, user_id: int | None) -> BotLicenseActivation:
+SERVER_ERRORS = {"invalid", "unknown", "used", "revoked", "deadline", "wrong_bot"}
+HTTP_TIMEOUT = aiohttp.ClientTimeout(total=20)
+
+
+def server_url(app: App) -> str | None:
+    url = (app.config.license_server or vendor.VENDOR_SERVER or "").strip().rstrip("/")
+    return url or None
+
+
+async def server_call(app: App, path: str, body: dict) -> dict:
+    """POST to the seller's license server; raises BotLicenseError("server") when it cannot be reached."""
+    url = server_url(app)
+    if url is None:
+        raise BotLicenseError("server")
+    try:
+        async with app.http.post(f"{url}{path}", json=body, timeout=HTTP_TIMEOUT) as response:
+            data = await response.json(content_type=None)
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+        logger.warning("License server %s%s unreachable: %r", url, path, exc)
+        raise BotLicenseError("server") from None
+    if not isinstance(data, dict):
+        raise BotLicenseError("server")
+    return data
+
+
+async def _online_activation(app: App, raw: str, code: LicenseCode, bot_username: str | None) -> str | None:
+    """The seller's signed lease for this bot, or None when the server cannot be reached (bot-bound codes only)."""
+    try:
+        reply = await server_call(app, "/api/v1/activate",
+                                  {"code": raw, "bot_id": app.config.bot_id, "username": bot_username})
+    except BotLicenseError:
+        if code.bot_id == 0:
+            raise
+        return None
+    if not reply.get("ok"):
+        error = str(reply.get("error") or "invalid")
+        raise BotLicenseError(error if error in SERVER_ERRORS - {"unknown"} else "invalid")
+    await remember_vendor_bot(app, reply)
+    lease = str(reply.get("lease") or "")
+    data = verify_message(lease)
+    if data.get("kind") != "lease" or data.get("nonce") != code.nonce or data.get("bot_id") != app.config.bot_id:
+        raise BotLicenseError("invalid")
+    return lease
+
+
+async def activate(app: App, session: AsyncSession, text: str | None, *, user_id: int | None,
+                   bot_username: str | None = None) -> BotLicenseActivation:
     """Check and store a license code for this bot (raises BotLicenseError)."""
     code = parse_license(text)
-    if code.bot_id != app.config.bot_id:
+    if code.bot_id not in (0, app.config.bot_id):
         raise BotLicenseError("wrong_bot")
     moment = now()
     if moment > code.activate_before:
@@ -357,12 +487,18 @@ async def activate(app: App, session: AsyncSession, text: str | None, *, user_id
     exists = await session.scalar(select(BotLicenseActivation.id).where(BotLicenseActivation.nonce == code.nonce))
     if exists:
         raise BotLicenseError("used")
+    lease = None
+    if code.bot_id == 0 or server_url(app):
+        lease = await _online_activation(app, _clean(text), code, bot_username)
     _, _, _, end, permanent = await _period(session)
     start = end if (end is not None and end > moment and not permanent) else moment
+    bound_at = verify_message(lease).get("bound_at") if lease else None
+    if isinstance(bound_at, int) and bound_at < _ts(moment) - 60:
+        start = _dt(bound_at)  # the same bot activated this code before (reinstall): the period is not restarted
     item = BotLicenseActivation(
         nonce=code.nonce, code=_clean(text), days=code.days, activate_before=code.activate_before,
         activated_at=moment, starts_at=start, expires_at=None if code.permanent else start + timedelta(days=code.days),
-        activated_by=user_id,
+        activated_by=user_id, lease=lease,
     )
     try:
         async with session.begin_nested():
@@ -372,6 +508,76 @@ async def activate(app: App, session: AsyncSession, text: str | None, *, user_id
         raise BotLicenseError("used") from None
     invalidate(app)
     return item
+
+
+async def online_check(app: App) -> dict | None:
+    """Ask the license server whether this bot's licenses are still valid; applies revocations and the
+    seller's lock. Returns the verified answer, or None when there is nothing to check / no server."""
+    if is_vendor(app) or server_url(app) is None:
+        return None
+    async with app.session_factory() as session:
+        rows = (await session.execute(select(BotLicenseActivation))).scalars().all()
+        if not rows:
+            return None
+        challenge = secrets.token_hex(8)
+        try:
+            reply = await server_call(app, "/api/v1/check", {
+                "bot_id": app.config.bot_id, "nonces": [r.nonce for r in rows], "challenge": challenge,
+            })
+            if not reply.get("ok"):
+                raise BotLicenseError(str(reply.get("error") or "invalid"))
+            data = verify_message(str(reply.get("result") or ""))
+            if data.get("kind") != "check" or data.get("bot_id") != app.config.bot_id or data.get("challenge") != challenge:
+                raise BotLicenseError("invalid")
+        except BotLicenseError as exc:
+            await app.settings.set(K.BOT_LICENSE_CHECK, {"at": now().isoformat(), "ok": False, "error": exc.reason})
+            return None
+        revoked = {int(n) for n in data.get("revoked") or []}
+        for row in rows:
+            row.revoked = row.nonce in revoked
+        await session.commit()
+    await app.settings.set(K.BOT_REMOTE_LOCK, str(data.get("lock") or ""))
+    await app.settings.set(K.BOT_LICENSE_CHECK, {"at": now().isoformat(), "ok": True, "error": ""})
+    await remember_vendor_bot(app, data)
+    # renewals bought from the seller arrive here and are activated automatically
+    for raw in data.get("codes") or []:
+        try:
+            code = parse_license(str(raw))
+        except BotLicenseError:
+            continue
+        async with app.session_factory() as session:
+            if await session.scalar(select(BotLicenseActivation.id).where(BotLicenseActivation.nonce == code.nonce)):
+                continue
+            try:
+                await activate(app, session, str(raw), user_id=None)
+                await session.commit()
+                logger.info("Renewal license code activated automatically")
+            except BotLicenseError as exc:
+                logger.warning("Renewal code could not be activated: %s", exc.reason)
+    invalidate(app)
+    return data
+
+
+async def auto_activate(app: App, bot_username: str | None = None) -> BotLicenseActivation | None:
+    """Activate LICENSE_CODE from .env (entered in the installer) once; errors are logged."""
+    raw = (app.config.license_code or "").strip()
+    if is_vendor(app) or not raw:
+        return None
+    try:
+        code = parse_license(raw)
+    except BotLicenseError:
+        logger.error("LICENSE_CODE in .env is not a valid license code")
+        return None
+    async with app.session_factory() as session:
+        if await session.scalar(select(BotLicenseActivation.id).where(BotLicenseActivation.nonce == code.nonce)):
+            return None
+        try:
+            item = await activate(app, session, raw, user_id=None, bot_username=bot_username)
+        except BotLicenseError as exc:
+            logger.error("Could not activate LICENSE_CODE: %s", exc.reason)
+            return None
+        await session.commit()
+        return item
 
 
 # ---------------------------------------------------------------------------- creators
@@ -435,5 +641,18 @@ async def set_locked(app: App, locked: bool, reason: str = "") -> None:
     invalidate(app)
 
 
-def vendor_link(bot_id: int) -> str | None:
-    return f"https://t.me/{vendor.VENDOR_BOT}?start=bl_{bot_id}" if vendor.VENDOR_BOT else None
+async def vendor_bot(app: App) -> str:
+    """Username of the seller's bot: learned from the license server (or the installer), else app.core.vendor."""
+    learned = str(await app.settings.get(K.BOT_VENDOR_BOT) or "") or (app.config.license_vendor_bot or "")
+    return (learned or vendor.VENDOR_BOT).lstrip("@")
+
+
+async def vendor_link(app: App) -> str | None:
+    username = await vendor_bot(app)
+    return f"https://t.me/{username}?start=bl_{app.config.bot_id}" if username else None
+
+
+async def remember_vendor_bot(app: App, reply: dict) -> None:
+    username = str(reply.get("vendor_bot") or "").lstrip("@")
+    if username and re.fullmatch(r"[A-Za-z0-9_]{4,32}", username) and username != await app.settings.get(K.BOT_VENDOR_BOT):
+        await app.settings.set(K.BOT_VENDOR_BOT, username)

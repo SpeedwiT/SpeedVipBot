@@ -26,6 +26,7 @@ from app.db.models import DiscountCode, Invoice, PaymentCard, User, WalletTransa
 from app.filters import IsAdmin
 from app.keyboards import wallet as kb
 from app.keyboards.common import AdminCB, AdminListCB
+from app.services import rates
 from app.services import wallet as wallet_service
 from app.services.payments import topup
 from app.services.payments.nowpayments import NowPaymentsClient, NowPaymentsError
@@ -737,7 +738,7 @@ async def msg_np_rate(message: Message, app: App, state: FSMContext) -> None:
         rate = int(await app.settings.get(K.USD_RATE) or 0)
         await render(message, app, _with_note(error, texts.ASK_USD_RATE.format(rate=money(rate))), kb.form_cancel("np"))
         return
-    await app.settings.set(K.USD_RATE, value)
+    await rates.set_manual(app, value)  # a typed rate switches the live rate off (see «نرخ دلار»)
     await state.clear()
     await show_nowpayments(message, app, texts.USD_RATE_SAVED)
 
