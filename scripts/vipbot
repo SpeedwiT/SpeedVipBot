@@ -57,15 +57,24 @@ TG_ERROR=""
 
 if [[ -t 1 && -z ${NO_COLOR:-} && ${TERM:-dumb} != dumb ]]; then
   C_RESET=$'\e[0m' C_BOLD=$'\e[1m' C_RED=$'\e[31m' C_GREEN=$'\e[32m'
-  C_YELLOW=$'\e[33m' C_CYAN=$'\e[36m'
+  C_YELLOW=$'\e[33m' C_CYAN=$'\e[36m' C_DIM=$'\e[2m' C_MAGENTA=$'\e[35m' C_BLUE=$'\e[34m'
+  C_WHITE=$'\e[97m'
+  # Menu numbers and the banner use bright 256-color shades.
+  C_NUM=$'\e[1;38;5;45m' C_EXIT=$'\e[1;38;5;203m' C_TITLE=$'\e[1;38;5;213m'
+  BANNER_COLORS=($'\e[38;5;51m' $'\e[38;5;45m' $'\e[38;5;39m' $'\e[38;5;63m' $'\e[38;5;99m' $'\e[38;5;135m')
+  # Animations (banner, spinners) only on a real terminal; VIPBOT_NO_ANIMATION=1 turns them off.
+  ANIMATE=$([[ -t 0 && -z ${VIPBOT_NO_ANIMATION:-} ]] && echo 1 || echo "")
 else
-  C_RESET="" C_BOLD="" C_RED="" C_GREEN="" C_YELLOW="" C_CYAN=""
+  C_RESET="" C_BOLD="" C_RED="" C_GREEN="" C_YELLOW="" C_CYAN="" C_DIM="" C_MAGENTA="" C_BLUE="" C_WHITE=""
+  C_NUM="" C_EXIT="" C_TITLE=""
+  BANNER_COLORS=()
+  ANIMATE=""
 fi
 
 info() { printf '%s\n' "$*"; }
-ok() { printf '%s[OK]%s %s\n' "$C_GREEN" "$C_RESET" "$*"; }
-warn() { printf '%s[!]%s %s\n' "$C_YELLOW" "$C_RESET" "$*" >&2; }
-err() { printf '%s[ERROR]%s %s\n' "$C_RED" "$C_RESET" "$*" >&2; }
+ok() { printf '%s%s[OK]%s %s\n' "$C_BOLD" "$C_GREEN" "$C_RESET" "$*"; }
+warn() { printf '%s%s[!]%s %s%s%s\n' "$C_BOLD" "$C_YELLOW" "$C_RESET" "$C_YELLOW" "$*" "$C_RESET" >&2; }
+err() { printf '%s%s[ERROR]%s %s%s%s\n' "$C_BOLD" "$C_RED" "$C_RESET" "$C_RED" "$*" "$C_RESET" >&2; }
 die() {
   err "$*"
   exit 1
@@ -108,16 +117,85 @@ trim_var() {
   printf -v "$1" '%s' "$__v"
 }
 
+# menu_item "N) Text" - one colored menu line (the number in color; "0)" in red).
+menu_item() {
+  local item=$1 num text color
+  if [[ $item =~ ^([0-9]+)\)[[:space:]](.*)$ ]]; then
+    num=${BASH_REMATCH[1]} text=${BASH_REMATCH[2]}
+    color=$C_NUM
+    [[ $num == 0 ]] && color=$C_EXIT
+    printf ' %s%s)%s %s%s%s\n' "$color" "$num" "$C_RESET" "$C_WHITE" "$text" "$C_RESET"
+    if [[ -n $ANIMATE ]]; then
+      sleep 0.02
+    fi
+  else
+    printf ' %s\n' "$item"
+  fi
+}
+
+# prompt_text - the colored "Select an option: " prompt.
+prompt_text() { printf '%s%s>%s Select an option: ' "$C_BOLD" "$C_MAGENTA" "$C_RESET"; }
+
 # menu TITLE ITEM... - print a numbered menu and read the choice into CHOICE.
 menu() {
   local title=$1 item
   shift
-  printf '\n%s%s%s\n' "$C_BOLD" "$title" "$C_RESET"
+  printf '\n%s%s%s\n' "$C_TITLE" "$title" "$C_RESET"
   for item in "$@"; do
-    printf ' %s\n' "$item"
+    menu_item "$item"
   done
-  read_line CHOICE "Select an option: "
+  read_line CHOICE "$(prompt_text)"
   CHOICE=${CHOICE//[[:space:]]/}
+}
+
+# spin MESSAGE COMMAND... - run a command with an animated spinner (plain output without a terminal).
+# The command's output is shown only when it fails.
+spin() {
+  local message=$1 log pid rc=0 i=0
+  shift
+  if [[ -z $ANIMATE ]]; then
+    info "$message ..."
+    "$@" || rc=$?
+    return "$rc"
+  fi
+  local -a frames=("⠋" "⠙" "⠹" "⠸" "⠼" "⠴" "⠦" "⠧" "⠇" "⠏")
+  log=$(mktemp)
+  "$@" >"$log" 2>&1 &
+  pid=$!
+  printf '\e[?25l'
+  while kill -0 "$pid" 2>/dev/null; do
+    printf '\r %s%s%s %s' "$C_CYAN" "${frames[i % ${#frames[@]}]}" "$C_RESET" "$message"
+    i=$((i + 1))
+    sleep 0.1
+  done
+  wait "$pid" || rc=$?
+  printf '\r\e[K\e[?25h'
+  if ((rc == 0)); then
+    printf ' %s✔%s %s\n' "$C_GREEN" "$C_RESET" "$message"
+  else
+    printf ' %s✖%s %s\n' "$C_RED" "$C_RESET" "$message"
+    cat -- "$log" >&2
+  fi
+  rm -f -- "$log"
+  return "$rc"
+}
+
+# banner - the colored logo, drawn line by line once when the menu opens on a terminal.
+banner() {
+  local -a lines=(
+    '  ╔═╗┌─┐┌─┐┌─┐┌┬┐  ╦  ╦┬┌─┐  ╔╗ ┌─┐┌┬┐'
+    '  ╚═╗├─┘├┤ ├┤  ││  ╚╗╔╝│├─┘  ╠╩╗│ │ │ '
+    '  ╚═╝┴  └─┘└─┘─┴┘   ╚╝ ┴┴    ╚═╝└─┘ ┴ '
+  )
+  local i
+  if [[ -z $ANIMATE ]]; then
+    return 0
+  fi
+  printf '\n'
+  for i in "${!lines[@]}"; do
+    printf '%s%s%s\n' "${BANNER_COLORS[i % ${#BANNER_COLORS[@]}]}" "${lines[i]}" "$C_RESET"
+    sleep 0.05
+  done
 }
 
 # confirm QUESTION [YES_LABEL] [NO_LABEL] - numeric yes/no question (1 = yes, 0 = no).
@@ -127,9 +205,10 @@ confirm() {
     return 0
   fi
   while true; do
-    printf '%s\n' "$question"
-    printf ' 1) %s\n 0) %s\n' "$yes" "$no"
-    read_line answer "Select an option: "
+    printf '%s%s%s\n' "$C_BOLD" "$question" "$C_RESET"
+    menu_item "1) $yes"
+    menu_item "0) $no"
+    read_line answer "$(prompt_text)"
     case ${answer//[[:space:]]/} in
       1) return 0 ;;
       0) return 1 ;;
@@ -2291,24 +2370,56 @@ run_action() {
   return 0
 }
 
+# action_restart - recreate the bot and worker containers (applies .env changes) and show the result.
+action_restart() {
+  require_docker
+  if ! spin "Restarting the bot and the worker" compose up -d --force-recreate bot worker; then
+    err "Restarting the containers failed. See: vipbot logs bot"
+    return 1
+  fi
+  local i
+  for i in $(seq 1 20); do
+    if bot_running; then
+      ok "The bot and the worker were restarted."
+      return 0
+    fi
+    sleep 1
+  done
+  warn "The bot container is not running yet. Check it with: vipbot logs bot"
+  return 1
+}
+
+# menu_line - a colored horizontal rule.
+menu_line() { printf '%s%s%s\n' "$C_CYAN" "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" "$C_RESET"; }
+
 main_menu() {
   local choice
+  banner
   while true; do
-    printf '\n%s===============================================%s\n' "$C_CYAN" "$C_RESET"
-    printf '%s SpeedVipBot control panel (v%s)%s\n' "$C_BOLD" "$(bot_version)" "$C_RESET"
-    printf '%s===============================================%s\n' "$C_CYAN" "$C_RESET"
-    printf ' 1) System Status\n 2) Backup & Restore\n 3) Update Bot\n 4) Live Logs\n 5) Settings\n'
-    printf ' 6) Uninstall\n 0) Exit\n'
-    read_line choice "Select an option: "
+    printf '\n'
+    menu_line
+    printf '%s ⚡ SpeedVipBot control panel (v%s)%s\n' "$C_TITLE" "$(bot_version)" "$C_RESET"
+    menu_line
+    menu_item "1) System Status"
+    menu_item "2) Backup & Restore"
+    menu_item "3) Update Bot"
+    menu_item "4) Live Logs"
+    menu_item "5) Settings"
+    menu_item "6) Restart Bot"
+    menu_item "7) Uninstall"
+    menu_item "0) Exit"
+    menu_line
+    read_line choice "$(prompt_text)"
     case ${choice//[[:space:]]/} in
       1) run_action action_status ;;
       2) run_action menu_backup ;;
       3) run_action action_update ;;
       4) run_action menu_logs ;;
       5) run_action menu_settings ;;
-      6) run_action action_uninstall ;;
+      6) run_action action_restart ;;
+      7) run_action action_uninstall ;;
       0)
-        info "Goodbye."
+        printf '%sGoodbye. 👋%s\n' "$C_CYAN" "$C_RESET"
         exit 0
         ;;
       *) warn "Invalid option" ;;
@@ -2417,9 +2528,7 @@ main() {
     restart)
       preflight
       require_docker
-      info "Recreating the bot and worker containers ..."
-      compose up -d --force-recreate bot worker || die "Restarting the containers failed."
-      ok "The bot and the worker were restarted."
+      action_restart || exit 1
       ;;
     version | -v | --version)
       info "SpeedVipBot v$(bot_version) (build $(current_build), $(install_mode) install)"
