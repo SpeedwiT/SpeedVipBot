@@ -134,15 +134,8 @@ async def _show_shop(event: Message | CallbackQuery, app: App, session: AsyncSes
     if not infos:
         await render(event, app, _with_notice(notice, T.SHOP_EMPTY), kb.shop_empty())
         return
-    lines = []
-    for info in infos:
-        flag, title = info.category.icon or "📍", esc(info.category.title)
-        if info.min_price is None:
-            lines.append(T.SHOP_LOCATION_LINE_SOLD_OUT.format(flag=flag, title=title))
-        else:
-            lines.append(T.SHOP_LOCATION_LINE.format(flag=flag, title=title, count=info.available, price=money(info.min_price)))
     versions = await svc.os_versions(app)
-    text = T.SHOP_HOME.format(lines="\n".join(lines), versions=" / ".join(versions))
+    text = T.SHOP_HOME.format(versions=" / ".join(versions))
     await render(event, app, _with_notice(notice, text), kb.shop_home(infos))
 
 

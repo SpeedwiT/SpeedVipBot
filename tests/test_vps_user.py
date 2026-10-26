@@ -55,8 +55,8 @@ async def test_catalogue_location_plans_and_details(tg, session):
 
     await _open_shop(tg)
     home = tg.screen()
-    assert "آلمان - فرانکفورت" in home.text and "2 پلن · از 650,000 تومان" in home.text
-    assert "هلند" not in home.text and "غیرفعال" not in home.text
+    assert "پلن · از" not in home.text  # locations are buttons only; the text stays short
+    assert "هلند" not in home.labels() and "غیرفعال" not in " ".join(home.labels())
     assert any("آلمان - فرانکفورت 🇩🇪" == label for label in home.labels())
 
     await tg.click("آلمان")
@@ -528,3 +528,15 @@ async def test_main_menu_entry(tg, session):
     assert "خرید سرور مجازی" in tg.screen().text
     product = (await session.execute(select(Product))).scalar_one()
     assert product.kind == "vps"
+
+
+
+async def test_location_buttons_sit_side_by_side(tg, session):
+    from app.ui.buttons import grid_width
+
+    for title, icon in (("آلمان", "🇩🇪"), ("سنگاپور", "🇸🇬"), ("سوئد", "🇸🇪"), ("لهستان", "🇵🇱"), ("فنلاند", "🇫🇮")):
+        await make_plan(session, location=await make_category(session, ProductKind.VPS, title=title, icon=icon))
+    await _open_shop(tg)
+    rows = tg.screen().markup.inline_keyboard
+    assert [len(r) for r in rows[:2]] == [3, 2]  # 5 locations -> 3 + 2, then "my servers" and back
+    assert grid_width(["a" * 15, "b"]) == 2 and grid_width(["x" * 25]) == 1
