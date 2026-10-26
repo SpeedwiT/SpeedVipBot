@@ -55,6 +55,7 @@ class FakeHmPanel(FakeBase):
         r.add_post("/api/admins", self.create_admin)
         r.add_get("/api/admins", self.list_admins)
         r.add_delete("/api/admins/{id}", self.delete_admin)
+        r.add_get("/api/admins/{id}", self.get_admin)
         r.add_get("/api/stats/overview", self.overview)
         r.add_get("/api/stats/monitoring", self.monitoring)
 
@@ -185,6 +186,20 @@ class FakeHmPanel(FakeBase):
         if self.admin_delay:
             await asyncio.sleep(self.admin_delay)
         return web.json_response({"id": aid, "username": body["username"], "role": body.get("role")}, status=201)
+
+    async def get_admin(self, request: web.Request) -> web.Response:
+        if (denied := self.guard(request)) is not None:
+            return denied
+        admin = self.admins.get(request.match_info["id"])
+        if admin is None:
+            return web.json_response({"statusCode": 404, "message": "Admin not found"}, status=404)
+        used = admin.get("_used", 0)
+        return web.json_response({
+            "id": admin["id"], "username": admin["username"], "status": admin.get("status", "active"),
+            "balance": str(max(0, admin["balance"] - used)), "totalAssigned": str(admin["balance"]),
+            "usedTraffic": str(used), "unlimitedTraffic": admin["unlimitedTraffic"], "maxClients": admin["maxClients"],
+            "expiryTime": admin["expiryTime"], "_count": {"clients": admin.get("_clients", 0)},
+        })
 
     async def list_admins(self, request: web.Request) -> web.Response:
         if (denied := self.guard(request)) is not None:
@@ -363,3 +378,18 @@ async def test_reseller_admin_created_although_the_panel_answers_late(session, a
     hm.admin_lost = True  # no answer and nothing created: the error is reported
     with pytest.raises(PanelTimeout):
         await client.create_admin("lost_shop", "Pa55#word!X")
+
+
+async def test_reseller_admin_usage(session, app, hm):
+    from app.services.panels.base import UserNotFound
+
+    client = await client_for(session, app, hm)
+    expire = datetime.now(UTC).replace(microsecond=0) + timedelta(days=30)
+    await client.create_admin("rs_use", "Pa55#word!X", data_limit_bytes=500 * GB, users_limit=80, expire_at=expire)
+    (stored,) = hm.admins.values()
+    stored["_used"], stored["_clients"] = 120 * GB, 23
+    usage = await client.admin_usage("rs_use")
+    assert (usage.used_bytes, usage.data_limit_bytes, usage.users_total, usage.users_limit) == (120 * GB, 500 * GB, 23, 80)
+    assert usage.expire_at == expire and usage.disabled is False
+    with pytest.raises(UserNotFound):
+        await client.admin_usage("nobody")

@@ -572,3 +572,31 @@ async def test_password_message_is_deleted_and_strict_panels_need_strong_passwor
     await tg.send("AbCd12!xyzwq")
     await tg.click(texts.BTN_PAY)
     assert fake_panel.calls[0]["password"] == "AbCd12!xyzwq"
+
+
+async def test_reseller_sees_remaining_traffic_and_users(tg, app, session, fake_panel):
+    from app.services.panels.base import AdminUsage, PanelError as Err
+
+    await setup_shop(session, app)  # 500 GB / 100 users plan
+    await open_product(tg)
+    await tg.click(texts.BTN_BUY)
+    await tg.click(texts.BTN_RANDOM_NAME)
+    await tg.click(texts.BTN_USER_RANDOM_PASSWORD)
+    await tg.click(texts.BTN_PAY)
+    service, _ = await only_service(session)
+    await tg.click_data(ServiceCB(kind="reseller", id=service.id, action="view"))
+    assert texts.BTN_USAGE in tg.screen().labels()
+
+    # Marzban-like panel: usage and users only; the limits come from the plan
+    fake_panel.usage = AdminUsage(used_bytes=120 * GIB, users_total=23, users_active=20)
+    await tg.click(texts.BTN_USAGE)
+    text = tg.screen().text
+    assert "حجم کل: <b>500 گیگ</b>" in text and "مصرف‌شده: <b>120 گیگ</b>" in text
+    assert "باقی‌مانده: <b>380 گیگ</b>" in text and "24٪" in text
+    assert "ساخته‌شده: <b>23</b> از 100" in text and "فعال: <b>20</b>" in text and "<b>77</b> کاربر دیگر" in text
+    assert texts.USAGE_PLAN_NOTE.strip() in text
+    assert texts.BTN_USAGE_REFRESH in tg.screen().labels()
+
+    fake_panel.usage = Err("down")
+    await tg.click(texts.BTN_USAGE_REFRESH)
+    assert "اطلاعات از پنل دریافت نشد" in tg.screen().text

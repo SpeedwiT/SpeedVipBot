@@ -36,7 +36,7 @@ from app.keyboards.common import MenuCB, ServiceCB, insufficient_balance
 from app.services.expiry import reset_reminders
 from app.services.notify import notify_admins, safe_send
 from app.services.panels import base as panel_base
-from app.services.panels.base import AdminAccount, NotSupported, PanelClient, PanelError, UserExists
+from app.services.panels.base import AdminAccount, AdminUsage, NotSupported, PanelClient, PanelError, UserExists
 from app.services.purchase import DiscountError, InsufficientBalance, Quote, checkout, create_service, quote_price
 from app.services.settings import K
 from app.states.reseller import ResellerBuy, ResellerRenew
@@ -57,6 +57,8 @@ R = kb.ResellerCB
 KIND = ProductKind.RESELLER
 PAGE = 10
 AUTO_PANEL_TYPES = frozenset({PanelType.MARZBAN.value, PanelType.PASARGUARD.value, PanelType.HMPANEL.value})
+USAGE_TIMEOUT = 30  # seconds for reading a reseller's live usage
+GIB = 1024**3
 API_TIMEOUT = 90  # seconds for one create_admin call (HMPanel may take up to 60 s, then a lookup)
 USERNAME_RETRIES = 2  # extra random usernames tried when the panel says the username exists
 DELIVERY_LOCK = "vipbot:reseller:deliver:{id}"
@@ -1044,7 +1046,94 @@ async def reseller_view(
     await state.set_state(None)
     _, account = await load_order(session, service.id)
     text, url, renewable = await account_view(app, session, service, account)
-    await render(call, app, text, kb.account_kb(service.id, url, renewable))
+    usage = await _usage_panel(session, service, account) is not None
+    await render(call, app, text, kb.account_kb(service.id, url, renewable, usage))
+
+
+async def _usage_panel(session: AsyncSession, service: Service, account: ResellerAccount | None) -> Panel | None:
+    """The panel live usage can be read from (delivered account with a username on an automatic panel)."""
+    if account is None or account.delivered_at is None or not account.username or not account.panel_id:
+        return None
+    if service.status not in (ServiceStatus.ACTIVE, ServiceStatus.SUSPENDED, ServiceStatus.EXPIRED):
+        return None
+    panel = await session.get(Panel, account.panel_id)
+    return panel if panel is not None and panel.type in AUTO_PANEL_TYPES else None
+
+
+def usage_bar(percent: int, width: int = 10) -> str:
+    filled = max(0, min(width, round(percent * width / 100)))
+    return "🟩" * filled + "⬜️" * (width - filled) if percent < 80 else "🟥" * filled + "⬜️" * (width - filled)
+
+
+def usage_text(app: App, service: Service, username: str, usage: AdminUsage, product: Product | None) -> str:
+    plan_traffic, plan_users, _ = product_specs(product)
+    limit_bytes = usage.data_limit_bytes or (gb_to_bytes(plan_traffic) if plan_traffic else None)
+    users_limit = usage.users_limit or plan_users or None
+    from_plan = (not usage.data_limit_bytes and bool(plan_traffic)) or (not usage.users_limit and bool(plan_users))
+    used = usage.used_bytes
+    if used is None:
+        traffic = texts.USAGE_TRAFFIC_UNKNOWN.format(total=gb(limit_bytes / GIB) if limit_bytes else texts.UNLIMITED)
+    elif limit_bytes:
+        percent = min(100, round(used * 100 / limit_bytes)) if limit_bytes else 0
+        traffic = texts.USAGE_TRAFFIC_LIMITED.format(
+            total=gb(limit_bytes / GIB), used=gb(used / GIB), left=gb(max(0, limit_bytes - used) / GIB),
+            bar=usage_bar(percent), percent=num(percent),
+        )
+    else:
+        traffic = texts.USAGE_TRAFFIC_UNLIMITED.format(used=gb(used / GIB))
+    active = texts.USAGE_USERS_ACTIVE.format(active=num(usage.users_active)) if usage.users_active is not None else ""
+    if usage.users_total is None:
+        users = texts.USAGE_USERS_UNKNOWN
+    elif users_limit:
+        users = texts.USAGE_USERS_LIMITED.format(
+            total=num(usage.users_total), limit=num(users_limit), active=active,
+            left=num(max(0, users_limit - usage.users_total)),
+        )
+    else:
+        users = texts.USAGE_USERS_UNLIMITED.format(total=num(usage.users_total), active=active)
+    if from_plan:
+        users += texts.USAGE_PLAN_NOTE
+    expires_at = usage.expire_at or service.expires_at
+    return texts.USAGE.format(
+        title=esc(service.title),
+        username=esc(username),
+        state=texts.USAGE_STATE_DISABLED if usage.disabled else texts.USAGE_STATE_ACTIVE,
+        traffic=traffic,
+        users=users,
+        expires=texts.USAGE_EXPIRES.format(date=fmt_expiry(app, expires_at)) if expires_at else "",
+        time=jdatetime_str(utcnow(), app.config.tz),
+    )
+
+
+@router.callback_query(ServiceCB.filter((F.kind == "reseller") & (F.action == "usage")))
+async def reseller_usage(
+    call: CallbackQuery, callback_data: ServiceCB, app: App, session: AsyncSession, state: FSMContext, user: User
+) -> None:
+    service = await _own_service(call, session, user, callback_data.id)
+    if service is None:
+        return
+    await state.set_state(None)
+    _, account = await load_order(session, service.id)
+    panel = await _usage_panel(session, service, account)
+    if panel is None or account is None or not account.username:
+        await call.answer(texts.USAGE_NOT_READY, show_alert=True)
+        return
+    with contextlib.suppress(Exception):
+        await call.answer(texts.USAGE_LOADING)
+    product = await session.get(Product, service.product_id) if service.product_id else None
+    username = account.username
+    await session.commit()  # no open transaction during the API call
+    try:
+        usage = await asyncio.wait_for(panel_base.get_client(panel, app).admin_usage(username), timeout=USAGE_TIMEOUT)
+    except panel_base.UserNotFound:
+        text = texts.USAGE_NOT_FOUND
+    except (PanelError, NotSupported, TimeoutError):
+        logger.warning("Reseller usage of service %s unavailable", service.id, exc_info=True)
+        text = texts.USAGE_UNAVAILABLE
+    else:
+        text = usage_text(app, service, username, usage, product)
+    with contextlib.suppress(Exception):
+        await render(call, app, text, kb.usage_kb(service.id))
 
 
 # ======================================================================= renewal

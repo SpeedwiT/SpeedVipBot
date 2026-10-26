@@ -38,6 +38,7 @@ from app.services.panels._common import (
     to_unix,
 )
 from app.services.panels.base import (
+    AdminUsage,
     AdminAccount,
     InboundInfo,
     PanelError,
@@ -253,3 +254,32 @@ class PasarguardClient(BearerPanelClient):
         resp = await self._call("DELETE", f"/api/admin/{path_quote(username)}")
         if resp.status != 404:
             self._expect(resp, "delete admin")
+
+    async def admin_usage(self, username: str) -> AdminUsage:
+        # `GET /api/admins?username=` -> {"admins": [{total_users, used_traffic, data_limit, status,
+        # permission_overrides: {max_users}}]}; active users from `GET /api/users?admin=&status=active`.
+        resp = await self._call("GET", "/api/admins", params={"username": username, "limit": 20})
+        data = self._expect(resp, "list admins")
+        rows = data.get("admins") if isinstance(data, dict) else data
+        row = next(
+            (r for r in rows or [] if isinstance(r, dict) and str(r.get("username") or "").lower() == username.lower()),
+            None,
+        )
+        if row is None:
+            raise UserNotFound(f"admin {username!r} not found on the panel")
+        overrides = row.get("permission_overrides") if isinstance(row.get("permission_overrides"), dict) else {}
+        role = row.get("role") if isinstance(row.get("role"), dict) else {}
+        role_limits = role.get("limits") if isinstance(role.get("limits"), dict) else {}
+        max_users = to_int(overrides.get("max_users") or role_limits.get("max_users")) or None
+        active: int | None = None
+        users = await self._call("GET", "/api/users", params={"admin": username, "status": "active", "limit": 1})
+        if users.ok and isinstance(users.json_or_none(), dict):
+            active = to_int(users.json_or_none().get("total"))
+        return AdminUsage(
+            used_bytes=to_int(row.get("used_traffic")),
+            data_limit_bytes=to_int(row.get("data_limit")) or None,
+            users_total=to_int(row.get("total_users")),
+            users_active=active,
+            users_limit=max_users,
+            disabled=str(row.get("status") or "") == "disabled" or bool(row.get("is_disabled")),
+        )
