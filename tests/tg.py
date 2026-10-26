@@ -102,6 +102,8 @@ class MockSession(BaseSession):
         self.files: dict[str, bytes] = {}
         self.member_status: dict[tuple[int, int], str] = {}  # (chat_id, user_id) -> left|member|administrator
         self.fail_with: dict[type, Exception] = {}  # method type -> exception to raise once
+        self.reject_emoji_ids: set[str] = set()  # messages using these custom emojis are refused
+        self.unknown_emoji_ids: set[str] = set()  # getCustomEmojiStickers does not know these
 
     async def close(self) -> None:
         return None
@@ -140,6 +142,21 @@ class MockSession(BaseSession):
         self.requests.append(method)
         if type(method) in self.fail_with:
             raise self.fail_with.pop(type(method))
+        if self.reject_emoji_ids:
+            from aiogram.exceptions import TelegramBadRequest
+
+            from app.core.vipbot import used_custom_ids
+
+            if used_custom_ids(method) & self.reject_emoji_ids:
+                raise TelegramBadRequest(method=method, message="Bad Request: DOCUMENT_INVALID")
+        if type(method).__name__ == "GetCustomEmojiStickers":
+            from aiogram.types import Sticker
+
+            return [
+                Sticker(file_id=i, file_unique_id=i, type="custom_emoji", width=100, height=100,
+                        is_animated=False, is_video=False, custom_emoji_id=i)
+                for i in method.custom_emoji_ids if i not in self.unknown_emoji_ids
+            ]
         if isinstance(method, SendMessage):
             return self._message(self._store(int(method.chat_id), method.text, method.reply_markup))
         if isinstance(method, SendPhoto):

@@ -24,6 +24,8 @@ COLOR_MARKERS = {"success": "🟢", "primary": "🔵", "danger": "🔴"}
 COLOR_MODES = ("native", "emoji", "both")
 
 _TAG_RE = re.compile(r"(<[^>]+>)")
+# Telegram refuses a message with too many custom emojis; the rest of a long text keeps normal emojis.
+MAX_CUSTOM_EMOJIS = 100
 _SKIP_TAGS = ("code", "pre", "tg-emoji")
 
 
@@ -104,6 +106,7 @@ def apply_to_html(text: str, emojis: EmojiMap) -> str:
         return text
     out: list[str] = []
     skip_depth = 0
+    used = 0
     for part in _TAG_RE.split(text):
         if not part:
             continue
@@ -121,9 +124,11 @@ def apply_to_html(text: str, emojis: EmojiMap) -> str:
             continue
 
         def repl(match: re.Match[str]) -> str:
+            nonlocal used
             emoji_id = emojis.lookup(match.group(0))
-            if not emoji_id:
+            if not emoji_id or used >= MAX_CUSTOM_EMOJIS:
                 return match.group(0)
+            used += 1
             return f'<tg-emoji emoji-id="{emoji_id}">{match.group(0)}</tg-emoji>'
 
         out.append(emojis.pattern.sub(repl, part))  # type: ignore[union-attr]

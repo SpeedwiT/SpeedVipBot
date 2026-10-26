@@ -254,3 +254,38 @@ def test_utils():
 
 async def test_menu_callback_is_compact():
     assert len(MenuCB(action="services", arg=12).pack().encode()) <= 64
+
+
+async def test_one_refused_premium_emoji_does_not_turn_the_others_off(tg, app, mock_session):
+    """A newly added emoji Telegram refuses is left out; every other premium emoji keeps working."""
+    await app.emoji.upsert("💳", "1111")
+    await app.emoji.upsert("🌍", "2222")
+    await app.emoji.upsert("🛒", "9999")  # the new one: Telegram does not know it
+    mock_session.reject_emoji_ids = {"9999"}
+    mock_session.unknown_emoji_ids = {"9999"}
+    await tg.send("/start")
+    icons = {b.icon_custom_emoji_id for row in tg.sent(SendMessage)[-1].reply_markup.inline_keyboard for b in row}
+    assert {"1111", "2222"} <= icons and "9999" not in icons
+    assert "🛒" in app.emoji.blocked
+    await tg.send("/start")  # the next messages go straight out with the remaining premium emojis
+    icons = {b.icon_custom_emoji_id for row in tg.sent(SendMessage)[-1].reply_markup.inline_keyboard for b in row}
+    assert {"1111", "2222"} <= icons
+
+
+async def test_refused_emoji_that_telegram_knows_is_found_as_the_newest(tg, app, mock_session):
+    await app.emoji.upsert("💳", "1111")
+    await app.emoji.upsert("🌍", "3333")  # newest; known to Telegram but refused in messages
+    mock_session.reject_emoji_ids = {"3333"}
+    await tg.send("/start")
+    icons = {b.icon_custom_emoji_id for row in tg.sent(SendMessage)[-1].reply_markup.inline_keyboard for b in row}
+    assert "1111" in icons and "3333" not in icons
+    assert list(app.emoji.blocked) == ["🌍"]
+    await app.emoji.upsert("🌍", "4444")  # re-adding it with another premium emoji clears the mark
+    assert not app.emoji.blocked
+
+
+def test_custom_emojis_capped_per_message():
+    from app.ui.emoji import MAX_CUSTOM_EMOJIS
+
+    out = apply_to_html("💳" * (MAX_CUSTOM_EMOJIS + 5), EmojiMap.build({"💳": "1"}))
+    assert out.count("<tg-emoji") == MAX_CUSTOM_EMOJIS
