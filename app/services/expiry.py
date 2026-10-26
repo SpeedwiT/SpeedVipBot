@@ -30,7 +30,7 @@ from app.utils.text import esc
 logger = logging.getLogger(__name__)
 
 EXPIRED_MARK = 0
-MANUAL_KINDS = {"vps", "reseller", "domain"}
+MANUAL_KINDS = {"vps", "reseller", "domain", "virtual"}
 
 
 def reset_reminders(service: Service) -> None:
@@ -49,9 +49,14 @@ def _remaining_text(delta: timedelta) -> str:
 
 
 def _keyboard(service: Service):
+    renew: object = ServiceCB(kind=service.kind, id=service.id, action="renew")
+    if service.kind == "virtual":  # virtual services are bought again from the shop
+        from app.keyboards.virtual import GsCB
+
+        renew = GsCB(action="prod", id=service.product_id) if service.product_id else GsCB(action="home")
     return (
         Kb()
-        .row(green(common.BTN_RENEW_SERVICE, ServiceCB(kind=service.kind, id=service.id, action="renew")))
+        .row(green(common.BTN_RENEW_SERVICE, renew))
         .row(blue(common.BTN_VIEW_SERVICE, ServiceCB(kind=service.kind, id=service.id, action="view")))
         .markup()
     )

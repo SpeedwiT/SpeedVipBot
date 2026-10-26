@@ -1,0 +1,197 @@
+"""Virtual services (Telegram Premium, AI subscriptions, ...): products sold with the wallet and delivered by
+an admin. Products are `Product(kind="virtual")` in `Category(kind="virtual")`; `Product.specs["input_prompt"]`
+is the question asked from the buyer (e.g. their @username), `Product.stock` None = unlimited.
+
+Order life cycle: PENDING (paid) -> ACTIVE (delivered; expires after `Product.days` when > 0) or
+CANCELLED (rejected and refunded).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import exists, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.context import App
+from app.db.enums import InvoiceKind, InvoiceStatus, ProductKind, ServiceStatus
+from app.db.models import Category, Invoice, Product, Service, VirtualOrder
+from app.services.purchase import CheckoutResult, Quote, checkout, create_service, refund
+
+KIND = ProductKind.VIRTUAL
+INPUT_MAX = 300
+DELIVERY_MAX = 2000
+REASON_MAX = 300
+
+
+class VirtualError(Exception):
+    """reason: unavailable | sold_out | not_found | handled"""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def input_prompt(product: Product) -> str:
+    return str((product.specs or {}).get("input_prompt") or "").strip()
+
+
+def _sellable_clause():  # noqa: ANN202 - SQLAlchemy expression
+    return (
+        Product.kind == KIND.value,
+        Product.is_active.is_(True),
+        Product.category_id == Category.id,
+        Category.is_active.is_(True),
+    )
+
+
+async def shop_categories(session: AsyncSession) -> list[Category]:
+    """Active virtual categories that have at least one active product."""
+    has_products = exists().where(*_sellable_clause())
+    rows = await session.execute(
+        select(Category)
+        .where(Category.kind == KIND.value, Category.is_active.is_(True), has_products)
+        .order_by(Category.sort_order, Category.id)
+    )
+    return list(rows.scalars().all())
+
+
+async def shop_products(session: AsyncSession, category_id: int) -> list[Product]:
+    rows = await session.execute(
+        select(Product)
+        .join(Category, Category.id == Product.category_id)
+        .where(*_sellable_clause(), Category.id == category_id)
+        .order_by(Product.sort_order, Product.price, Product.id)
+    )
+    return list(rows.scalars().all())
+
+
+async def sellable(session: AsyncSession, product_id: int | None) -> Product | None:
+    """The product if it can be shown in the shop (it may still be sold out)."""
+    if not product_id:
+        return None
+    product = await session.get(Product, product_id)
+    if product is None or product.kind != KIND.value or not product.is_active or product.category_id is None:
+        return None
+    category = await session.get(Category, product.category_id)
+    if category is None or not category.is_active:
+        return None
+    return product
+
+
+def in_stock(product: Product) -> bool:
+    return product.stock is None or product.stock > 0
+
+
+async def place_order(
+    session: AsyncSession, app: App, *, user_id: int, product_id: int, quote: Quote, customer_input: str | None
+) -> tuple[Service, CheckoutResult]:
+    """Charge the wallet and register a PENDING order (raises VirtualError, InsufficientBalance, DiscountError;
+    nothing is left behind on an error)."""
+    async with session.begin_nested():
+        product = (
+            await session.execute(select(Product).where(Product.id == product_id).with_for_update())
+        ).scalar_one_or_none()
+        if product is None or await sellable(session, product.id) is None:
+            raise VirtualError("unavailable")
+        if not in_stock(product):
+            raise VirtualError("sold_out")
+        result = await checkout(
+            session, app, user_id=user_id, kind=KIND, quote=quote, title=product.title, product_id=product.id
+        )
+        service = await create_service(
+            session, user_id=user_id, kind=KIND, title=product.title, price=quote.final_price,
+            product_id=product.id, status=ServiceStatus.PENDING,
+        )
+        result.invoice.service_id = service.id
+        session.add(VirtualOrder(service_id=service.id, customer_input=(customer_input or None)))
+        if product.stock is not None:
+            product.stock -= 1
+        await session.flush()
+    return service, result
+
+
+async def _locked_order(session: AsyncSession, service_id: int) -> tuple[Service, VirtualOrder]:
+    service = (
+        await session.execute(
+            select(Service).where(Service.id == service_id, Service.kind == KIND.value).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if service is None:
+        raise VirtualError("not_found")
+    order = await session.get(VirtualOrder, service_id)
+    if order is None:
+        order = VirtualOrder(service_id=service_id)
+        session.add(order)
+    return service, order
+
+
+async def deliver(session: AsyncSession, service_id: int, text: str, admin_id: int | None) -> tuple[Service, bool]:
+    """Deliver a pending order (or replace the delivery text of a delivered one). Returns (service, first)."""
+    service, order = await _locked_order(session, service_id)
+    first = service.status == ServiceStatus.PENDING.value
+    if not first and service.status not in (ServiceStatus.ACTIVE.value, ServiceStatus.EXPIRED.value):
+        raise VirtualError("handled")
+    order.delivery_text = text[:DELIVERY_MAX]
+    order.delivered_by = admin_id
+    if first:
+        moment = now()
+        order.delivered_at = moment
+        product = await session.get(Product, service.product_id) if service.product_id else None
+        days = product.days if product is not None else 0
+        service.expires_at = moment + timedelta(days=days) if days > 0 else None
+        service.status = ServiceStatus.ACTIVE.value
+    await session.flush()
+    return service, first
+
+
+async def purchase_invoice(session: AsyncSession, service_id: int) -> Invoice | None:
+    return (
+        await session.execute(
+            select(Invoice)
+            .where(
+                Invoice.service_id == service_id,
+                Invoice.kind == InvoiceKind.PURCHASE.value,
+                Invoice.status == InvoiceStatus.PAID.value,
+            )
+            .order_by(Invoice.id)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+async def reject(session: AsyncSession, service_id: int, reason: str, admin_id: int | None) -> tuple[Service, int]:
+    """Reject a pending order: refund the wallet, release the stock. Returns (service, refunded amount)."""
+    service, order = await _locked_order(session, service_id)
+    if service.status != ServiceStatus.PENDING.value:
+        raise VirtualError("handled")
+    invoice = await purchase_invoice(session, service_id)
+    refunded = 0
+    if invoice is not None:
+        await refund(session, invoice, reason=f"رد سفارش خدمات مجازی #{service_id}", admin_id=admin_id)
+        refunded = invoice.amount
+    order.reject_reason = reason[:REASON_MAX]
+    order.delivered_by = admin_id
+    service.status = ServiceStatus.CANCELLED.value
+    if service.product_id:
+        product = (
+            await session.execute(select(Product).where(Product.id == service.product_id).with_for_update())
+        ).scalar_one_or_none()
+        if product is not None and product.stock is not None:
+            product.stock += 1
+    await session.flush()
+    return service, refunded
+
+
+async def pending_count(session: AsyncSession) -> int:
+    return int(
+        await session.scalar(
+            select(func.count()).select_from(Service).where(
+                Service.kind == KIND.value, Service.status == ServiceStatus.PENDING.value
+            )
+        ) or 0
+    )

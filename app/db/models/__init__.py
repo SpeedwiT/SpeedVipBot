@@ -2,7 +2,16 @@
 
 from app.db.models.catalog import Category, DomainTld, Panel, Product
 from app.db.models.finance import DiscountCode, DiscountUsage, Invoice, PaymentCard, WalletTransaction
-from app.db.models.service import DomainOrder, ResellerAccount, Service, VpnAccount, VpsRequest, VpsServer
+from app.db.models.license import License, LicensePlan
+from app.db.models.service import (
+    DomainOrder,
+    ResellerAccount,
+    Service,
+    VirtualOrder,
+    VpnAccount,
+    VpsRequest,
+    VpsServer,
+)
 from app.db.models.support import AiChat, AiMessage, Broadcast, Ticket, TicketLink, TicketMessage
 from app.db.models.system import EmojiReplacement, ForceJoinChannel, Setting, Tutorial
 from app.db.models.user import Admin, User
@@ -20,6 +29,8 @@ __all__ = [
     "EmojiReplacement",
     "ForceJoinChannel",
     "Invoice",
+    "License",
+    "LicensePlan",
     "Panel",
     "PaymentCard",
     "Product",
@@ -31,6 +42,7 @@ __all__ = [
     "TicketMessage",
     "Tutorial",
     "User",
+    "VirtualOrder",
     "VpnAccount",
     "VpsRequest",
     "VpsServer",

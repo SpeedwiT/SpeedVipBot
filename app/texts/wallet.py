@@ -358,6 +358,7 @@ INVOICE_KIND_NAMES = {
     "refund": "بازگشت وجه",
     "admin": "تغییر دستی موجودی",
     "referral": "پورسانت زیرمجموعه",
+    "license": "خرید لایسنس ربات",
 }
 INVOICE_NOT_FOUND = "❗️ فاکتور پیدا نشد."
 
@@ -737,6 +738,7 @@ BTN_DSC_VPN = "فقط VPN 🔐"
 BTN_DSC_VPS = "فقط سرور مجازی 🖥"
 BTN_DSC_DOMAIN = "فقط دامنه 🌐"
 BTN_DSC_RESELLER = "فقط پنل نمایندگی 💎"
+BTN_DSC_VIRTUAL = "فقط خدمات مجازی ✨"
 BTN_DSC_SAVE = "ساخت کد ✅"
 BTN_DSC_ENABLE = "فعال کردن کد ✅"
 BTN_DSC_DISABLE = "غیرفعال کردن کد ⏸"
@@ -776,6 +778,7 @@ DISCOUNT_KIND_NAMES = {
     "vps": "فقط سرور مجازی",
     "domain": "فقط دامنه",
     "reseller": "فقط پنل نمایندگی",
+    "virtual": "فقط خدمات مجازی",
 }
 DISCOUNT_UNLIMITED = "نامحدود"
 DISCOUNT_NO_EXPIRY = "بدون محدودیت زمانی"

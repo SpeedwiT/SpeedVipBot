@@ -760,6 +760,7 @@ DISCOUNT_KIND_BUTTONS = (
     ("vps", texts.BTN_DSC_VPS),
     ("domain", texts.BTN_DSC_DOMAIN),
     ("reseller", texts.BTN_DSC_RESELLER),
+    ("virtual", texts.BTN_DSC_VIRTUAL),
 )
 
 

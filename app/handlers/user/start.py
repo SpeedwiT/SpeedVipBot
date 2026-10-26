@@ -19,9 +19,13 @@ from app.db.models import Category, Service, User
 from app.filters import IsPrivate
 from app.keyboards.common import AdminCB, ForceJoinCB, MenuCB, ServiceCB
 from app.middlewares.base import force_join_keyboard, missing_channels
+from app.services import license as lic
+from app.services import virtual as virtual_shop
 from app.services.notify import safe_send
 from app.services.settings import K
 from app.texts import common
+from app.texts import license as license_texts
+from app.texts import virtual as virtual_texts
 from app.ui.buttons import Kb, blue, green, red
 from app.ui.screen import render
 from app.utils.jalali import jdate
@@ -47,6 +51,8 @@ async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> I
             .order_by(Category.sort_order, Category.id)
         )
     ).scalars().all()
+    virtual_enabled = bool(await virtual_shop.shop_categories(session))
+    license_enabled = await lic.enabled(app)
 
     kb = Kb()
     for category in featured:
@@ -59,7 +65,10 @@ async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> I
         green(common.BTN_BUY_VPS, MenuCB(action="vps")),
         green(common.BTN_BUY_DOMAIN, MenuCB(action="domain")) if domain_enabled else None,
     )
-    kb.row(green(common.BTN_BUY_RESELLER, MenuCB(action="reseller")))
+    kb.row(
+        green(common.BTN_BUY_RESELLER, MenuCB(action="reseller")),
+        green(virtual_texts.BTN_VIRTUAL, MenuCB(action="virtual")) if virtual_enabled else None,
+    )
     kb.row(red(common.BTN_MY_SERVICES, MenuCB(action="services")))
     kb.row(blue(common.BTN_RENEW, MenuCB(action="renew")), blue(common.BTN_WALLET, MenuCB(action="wallet")))
     kb.row(
@@ -67,6 +76,8 @@ async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> I
         blue(common.BTN_ACCOUNT, MenuCB(action="account")),
     )
     kb.row(green(common.BTN_TUTORIALS, MenuCB(action="tutorials")), green(common.BTN_SUPPORT, MenuCB(action="support")))
+    if license_enabled:
+        kb.row(blue(license_texts.BTN_MY_LICENSE, MenuCB(action="license")))
     if is_admin:
         kb.row(blue(common.BTN_ADMIN, AdminCB(section="home")))
     return kb.markup()

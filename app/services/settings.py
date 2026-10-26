@@ -78,6 +78,10 @@ class K:
     DOMAIN_ENABLED = "domain_enabled"
     RESELLER_INFO = "reseller_info"  # "توضیحات" text on the reseller-panel screen
 
+    # ---- bot license (off by default) ----
+    LICENSE_ENABLED = "license_enabled"  # users need an active license to use the bot's services
+    LICENSE_INFO = "license_info"  # text shown on the license screen
+
     # ---- backups (feature H) ----
     BACKUP_AUTO_ENABLED = "backup_auto_enabled"  # worker creates backups automatically
     BACKUP_INTERVAL_HOURS = "backup_interval_hours"  # hours between automatic backups
@@ -144,6 +148,11 @@ DEFAULTS: dict[str, Any] = {
     K.RESELLER_INFO: (
         "💎 با خرید پنل نمایندگی، یک اکانت ادمین روی پنل اختصاصی دریافت می‌کنید و می‌توانید "
         "برای مشتریان خود کانفیگ بسازید، حجم و زمان تعیین کنید و لینک اشتراک تحویل دهید."
+    ),
+    K.LICENSE_ENABLED: False,
+    K.LICENSE_INFO: (
+        "🔑 برای استفاده از خدمات ربات به لایسنس فعال نیاز دارید. لایسنس روی آیدی تلگرام شما فعال می‌شود "
+        "و تا پایان مدت آن می‌توانید از همه‌ی خدمات استفاده کنید."
     ),
     K.BACKUP_AUTO_ENABLED: True,
     K.BACKUP_INTERVAL_HOURS: 24,

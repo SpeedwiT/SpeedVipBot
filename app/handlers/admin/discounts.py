@@ -42,7 +42,7 @@ RANDOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O/1/I look-alikes
 MIN_FIXED_AMOUNT = 1_000
 MAX_COUNT = 1_000_000
 MAX_DAYS = 3650
-KINDS = {"all": None, "vpn": "vpn", "vps": "vps", "domain": "domain", "reseller": "reseller"}
+KINDS = {"all": None, "vpn": "vpn", "vps": "vps", "domain": "domain", "reseller": "reseller", "virtual": "virtual"}
 
 Event = Message | CallbackQuery
 

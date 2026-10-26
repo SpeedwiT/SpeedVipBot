@@ -19,8 +19,8 @@ TEXT_ONLY = "❗️ لطفاً پاسخ را به‌صورت متن ارسال �
 BTN_CONTINUE = "ادامه ⬅️"
 BTN_DELETE_CONFIRM = "بله، حذف شود 🗑"
 
-KIND_TITLES = {"vpn": "VPN", "vps": "سرور مجازی", "domain": "دامنه", "reseller": "پنل نمایندگی"}
-KIND_ICONS = {"vpn": "🔐", "vps": "🖥", "domain": "🌐", "reseller": "💎"}
+KIND_TITLES = {"vpn": "VPN", "vps": "سرور مجازی", "domain": "دامنه", "reseller": "پنل نمایندگی", "virtual": "خدمات مجازی"}
+KIND_ICONS = {"vpn": "🔐", "vps": "🖥", "domain": "🌐", "reseller": "💎", "virtual": "✨"}
 
 # ================================================================ admin home
 BTN_STATS = "آمار 📊"
@@ -33,6 +33,8 @@ BTN_VPS = "سرور مجازی 🖥"
 BTN_DOMAINS = "دامنه 🌐"
 BTN_RESELLER = "پنل نمایندگی 💎"
 BTN_REFERRAL = "زیرمجموعه‌گیری 👥"
+BTN_VIRTUAL = "خدمات مجازی ✨"
+BTN_LICENSE = "لایسنس ربات 🔑"
 BTN_TICKETS = "تیکت‌ها 🎫"
 BTN_AI = "هوش مصنوعی 🤖"
 BTN_TUTORIALS = "آموزش‌ها 📚"

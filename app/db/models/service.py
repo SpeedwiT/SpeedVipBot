@@ -1,4 +1,4 @@
-"""Things a user owns after buying: VPN accounts, VPS servers, domains and reseller accounts.
+"""Things a user owns after buying: VPN accounts, VPS servers, domains, reseller accounts and virtual services.
 
 Every purchase creates one `Service` row (shown in "سرویس‌های من") plus a kind-specific detail row.
 """
@@ -38,6 +38,7 @@ class Service(TimestampMixin, Base):
     reseller: Mapped[ResellerAccount | None] = relationship(
         back_populates="service", uselist=False, lazy="selectin"
     )
+    virtual: Mapped[VirtualOrder | None] = relationship(back_populates="service", uselist=False, lazy="selectin")
 
 
 class VpnAccount(TimestampMixin, Base):
@@ -130,3 +131,18 @@ class ResellerAccount(TimestampMixin, Base):
     delivered_by: Mapped[int | None]
 
     service: Mapped[Service] = relationship(back_populates="reseller")
+
+
+class VirtualOrder(TimestampMixin, Base):
+    """A virtual service order (Telegram Premium, AI subscriptions, ...), delivered by an admin."""
+
+    __tablename__ = "virtual_orders"
+
+    service_id: Mapped[int] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), primary_key=True)
+    customer_input: Mapped[str | None] = mapped_column(Text)  # what the product asked for (e.g. @username, email)
+    delivery_text: Mapped[str | None] = mapped_column(Text)  # what the admin delivered (account info, note)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivered_by: Mapped[int | None]
+    reject_reason: Mapped[str | None] = mapped_column(Text)
+
+    service: Mapped[Service] = relationship(back_populates="virtual")
