@@ -359,7 +359,8 @@ async def test_sub_link_read_from_panel_settings_when_sub_url_is_empty(session, 
     assert info.sub_url == f"https://sub.example.com:2096/feed/{info.panel_ref}"
     again = await client.get_user(info.username, panel_ref=info.panel_ref)
     assert again.sub_url == info.sub_url
-    assert len([p for p in classic.paths("POST") if p.endswith("/defaultSettings")]) == 1  # cached
+    # read once (cached); v2 panels have no /panel/api/setting, so the old path answers
+    assert len([p for p in classic.paths("POST") if p.endswith("/panel/setting/defaultSettings")]) == 1
 
     # older panels: computed from subDomain / subPort / subPath / TLS like 3x-ui does
     assert sub_base_from_settings({"subPort": 2096, "subPath": "/sub/", "subDomain": "d.example.com",
@@ -376,3 +377,31 @@ async def test_sub_link_disabled_on_panel_falls_back_to_configs(session, app, cl
     client = await client_for(session, app, classic, sub_url=None, options={"inbound_ids": [1]})
     info = await client.create_user(spec())
     assert info.sub_url is None
+
+
+async def test_v3_panel_sub_link_from_api_settings(session, app, modern):
+    """3x-ui v3 serves the settings under /panel/api/setting (the old /panel/setting path is gone)."""
+    modern.all_settings = {"subEnable": True, "subURI": "", "subDomain": "sub.example.com", "subPort": 2096,
+                           "subPath": "/mysub/", "subCertFile": "/c.pem", "subKeyFile": "/k.pem"}
+    client = await client_for(session, app, modern, sub_url=None, options={"inbound_ids": [1]})
+    info = await client.create_user(spec())
+    assert info.sub_url == f"https://sub.example.com:2096/mysub/{info.panel_ref}"
+    assert any(p.endswith("/panel/api/setting/all") for p in modern.paths("POST"))
+
+
+async def test_panel_added_by_ip_with_tls_subscription_uses_the_domain(session, app, modern):
+    """A link on the IP would fail the certificate check: the domain of the certificate is used."""
+    from app.services.panels.xui import sub_base_from_settings
+
+    settings = {"subEnable": True, "subPort": 2096, "subPath": "/sub/",
+                "subCertFile": "/root/cert/vpn.example.com/fullchain.pem",
+                "subKeyFile": "/root/cert/vpn.example.com/privkey.pem"}
+    assert sub_base_from_settings(settings, "https://5.6.7.8:2053/panel") == "https://vpn.example.com:2096/sub/"
+    assert sub_base_from_settings({**settings, "webDomain": "panel.example.org"}, "https://5.6.7.8:2053") \
+        == "https://panel.example.org:2096/sub/"
+    # without TLS the IP is fine, and the default port is 3x-ui's 2096
+    assert sub_base_from_settings({"subPath": "/sub/"}, "http://5.6.7.8:2053") == "http://5.6.7.8:2096/sub/"
+    modern.all_settings = settings
+    client = await client_for(session, app, modern, sub_url=None, options={"inbound_ids": [1]})
+    info = await client.create_user(spec())
+    assert info.sub_url == f"https://vpn.example.com:2096/sub/{info.panel_ref}"

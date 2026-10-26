@@ -515,7 +515,7 @@ class FakeXui(FakeBase):
         self.fail_add_for: set[int] = set()  # classic addClient fails for these inbound ids
         self.inbounds: dict[int, dict[str, Any]] = {}
         self.records: dict[str, dict[str, Any]] = {}  # modern: email -> client record
-        # subscription settings served by /panel/setting/{defaultSettings,all}; None -> 404 (very old panels)
+        # subscription settings (/panel/api/setting/* on v3, /panel/setting/* on v2); None -> 404 (very old panels)
         self.default_settings: dict[str, Any] | None = None
         self.all_settings: dict[str, Any] | None = None
         self.status = {
@@ -544,8 +544,10 @@ class FakeXui(FakeBase):
         b = self.base_path
         r.add_post(f"{b}/login", self.login)
         r.add_get(f"{b}/panel/api/inbounds/list", self.list_inbounds)
-        r.add_post(f"{b}/panel/setting/defaultSettings", self.setting_defaults)
-        r.add_post(f"{b}/panel/setting/all", self.setting_all)
+        # 3x-ui v3 moved the settings under the API; v2 serves them under /panel/setting
+        settings = f"{b}/panel/api/setting" if mode == "modern" else f"{b}/panel/setting"
+        r.add_post(f"{settings}/defaultSettings", self.setting_defaults)
+        r.add_post(f"{settings}/all", self.setting_all)
         if status_route:
             r.add_get(f"{b}/panel/api/server/status", self.server_status)
         if mode == "classic":

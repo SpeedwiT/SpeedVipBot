@@ -23,7 +23,8 @@ Every response is `{"success": bool, "msg": str, "obj": ...}`; limits are `total
 Panel options: `inbound_ids: list[int]` (required), `verify_ssl` (default true), `flow` (VLESS flow for new
 clients; classic API default: the flow most existing clients of that inbound use).
 `panel_ref` = the shared `subId`. Subscription link = `{base}/{subId}`; base = `panel.sub_url`, or (when empty)
-the panel's own subscription settings (`/panel/setting/defaultSettings` `subURI`, else `/panel/setting/all`).
+the panel's own subscription settings: `/panel/api/setting/all` (3x-ui v3) or `/panel/setting/all` (older),
+built like 3x-ui's `BuildSubURIBase` + `subPath`; `defaultSettings` `subURI` as the last resort.
 """
 
 from __future__ import annotations
@@ -80,23 +81,64 @@ MODERN_CLIENT_FIELDS = (
 
 
 SUB_BASE_TTL = 600.0
+# 3x-ui v3 serves the settings under the API (`/panel/api/setting/*`); older versions under `/panel/setting/*`.
+SETTING_PATHS = ("/panel/api/setting", "/panel/setting")
+DEFAULT_SUB_PORT = 2096  # 3x-ui's default subscription port
+
+_DOMAIN_RE = re.compile(r"^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$", re.IGNORECASE)
+
+
+def _is_ip(host: str) -> bool:
+    import ipaddress
+
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return False
+    return True
+
+
+def _cert_domain(*paths: Any) -> str:
+    """The domain a certificate path is named after, e.g. /root/cert/sub.example.com/fullchain.pem or
+    /etc/letsencrypt/live/example.com/fullchain.pem -> the domain ('' when there is none)."""
+    for path in paths:
+        for part in reversed(str(path or "").replace("\\", "/").split("/")):
+            name = part.strip()
+            for suffix in (".crt", ".pem", ".cer", ".key"):
+                if name.lower().endswith(suffix):
+                    name = name[: -len(suffix)]
+            if name.startswith("*."):
+                name = name[2:]
+            if _DOMAIN_RE.match(name) and not name.lower().startswith(("fullchain", "privkey", "cert.", "chain")):
+                return name.lower()
+    return ""
 
 
 def sub_base_from_settings(settings: dict[str, Any], panel_url: str) -> str:
-    """Subscription base like 3x-ui's `BuildSubURIBase(host) + subPath` (configured `subURI` wins)."""
+    """Subscription base like 3x-ui's `BuildSubURIBase(host) + subPath` (a configured `subURI` wins).
+
+    When the panel was added by IP but the subscription uses TLS, a link on the IP would fail the certificate
+    check, so the subscription/web domain (or the domain the certificate is issued for) is used instead."""
     from urllib.parse import urlsplit
 
     configured = str(settings.get("subURI") or "").strip()
     if configured:
         return configured
+    tls = bool(str(settings.get("subCertFile") or "").strip() and str(settings.get("subKeyFile") or "").strip())
     host = str(settings.get("subDomain") or "").strip() or (urlsplit(panel_url).hostname or "")
+    if tls and (not host or _is_ip(host)):
+        host = (
+            str(settings.get("webDomain") or "").strip()
+            or _cert_domain(settings.get("subCertFile"), settings.get("subKeyFile"))
+            or _cert_domain(settings.get("webCertFile"), settings.get("webKeyFile"))
+            or host
+        )
     if not host:
         return ""
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"  # IPv6
-    tls = bool(str(settings.get("subCertFile") or "").strip() and str(settings.get("subKeyFile") or "").strip())
     scheme = "https" if tls else "http"
-    port = to_int(settings.get("subPort")) or (443 if tls else 80)
+    port = to_int(settings.get("subPort")) or DEFAULT_SUB_PORT
     path = str(settings.get("subPath") or "/sub/").strip() or "/sub/"
     if not path.startswith("/"):
         path = "/" + path
@@ -311,14 +353,28 @@ class XuiClient(HttpPanelClient):
         facts["sub_base"], facts["sub_base_at"] = base, time.monotonic()
         return base or None
 
+    async def _settings_obj(self, name: str) -> dict[str, Any] | None:
+        """`/setting/{name}` of whichever settings API this panel version has (None when neither answers)."""
+        for prefix in SETTING_PATHS:
+            try:
+                obj = await self._obj("POST", f"{prefix}/{name}", "read settings", missing_ok=True)
+            except PanelError as exc:
+                logger.debug("Panel #%s: %s/%s: %s", self.panel.id, prefix, name, exc)
+                continue
+            if isinstance(obj, dict) and "subEnable" in obj:
+                return obj
+        return None
+
     async def _detect_sub_base(self) -> str:
-        defaults = await self._obj("POST", "/panel/setting/defaultSettings", "read settings", missing_ok=True)
-        if isinstance(defaults, dict) and defaults.get("subEnable") is not False and str(defaults.get("subURI") or "").strip():
-            return str(defaults["subURI"]).strip()
-        settings = await self._obj("POST", "/panel/setting/all", "read settings", missing_ok=True)
-        if not isinstance(settings, dict) or not settings.get("subEnable"):
-            return ""
-        return sub_base_from_settings(settings, self.panel.base_url)
+        settings = await self._settings_obj("all")
+        if settings is not None:
+            if not settings.get("subEnable"):
+                return ""
+            return sub_base_from_settings(settings, self.panel.base_url)
+        defaults = await self._settings_obj("defaultSettings")
+        if defaults is not None and defaults.get("subEnable") is not False:
+            return str(defaults.get("subURI") or "").strip()
+        return ""
 
     async def _sub_url(self, sub_id: str | None) -> str | None:
         if not sub_id:
