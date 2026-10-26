@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 import re
 import time
@@ -163,6 +164,12 @@ class WhoisResult:
     expires: str | None = None  # registry expiry date as YYYY-MM-DD (registered domains)
     nameservers: tuple[str, ...] = field(default_factory=tuple)
     error: str | None = None  # no_server | connection | timeout | rate_limited | unparsed
+    registrar: str | None = None
+    created: str | None = None  # YYYY-MM-DD when parseable
+    updated: str | None = None
+    statuses: tuple[str, ...] = field(default_factory=tuple)  # EPP status codes (clientTransferProhibited, ...)
+    dnssec: str | None = None  # "signed" / "unsigned" / raw value
+    source: str | None = None  # rdap | whois | dns
 
     @property
     def status(self) -> str:
@@ -181,6 +188,12 @@ class WhoisResult:
             "expires": self.expires,
             "nameservers": list(self.nameservers),
             "error": self.error,
+            "registrar": self.registrar,
+            "created": self.created,
+            "updated": self.updated,
+            "statuses": list(self.statuses),
+            "dnssec": self.dnssec,
+            "source": self.source,
         }
 
     @classmethod
@@ -193,6 +206,12 @@ class WhoisResult:
             expires=data.get("expires"),
             nameservers=tuple(data.get("nameservers") or ()),
             error=data.get("error"),
+            registrar=data.get("registrar"),
+            created=data.get("created"),
+            updated=data.get("updated"),
+            statuses=tuple(data.get("statuses") or ()),
+            dnssec=data.get("dnssec"),
+            source=data.get("source"),
         )
 
 
@@ -218,12 +237,62 @@ def parse_expiry(text: str) -> str | None:
     match = _EXPIRY.search(text or "")
     if not match:
         return None
-    value = match.group("value")
-    date = _DATE.search(value)
-    if date:
-        return f"{date.group(1)}-{date.group(2)}-{date.group(3)}"
-    # e.g. "14-Sep-2028" or "2028.09.14 00:00:00": keep the raw value (short)
-    return value[:32]
+    return normalize_date(match.group("value"))
+
+
+_MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
+                                         "nov", "dec"), 1)}
+_TEXT_DATE = re.compile(r"(\d{4})[-./ ]([A-Za-z]{3})[A-Za-z]*[-./ ](\d{1,2})|(\d{1,2})[-./ ]([A-Za-z]{3})[A-Za-z]*[-./ ](\d{4})")
+
+
+def normalize_date(value: str | None) -> str | None:
+    """'2027-08-22T10:00:00Z' / '2027.08.22' / '2027-Aug-22' / '22-Aug-2027' -> '2027-08-22' (else raw, short)."""
+    if not value:
+        return None
+    value = value.strip().rstrip(".")
+    match = _DATE.search(value)
+    if match:
+        return f"{match.group(1)}-{match.group(2)}-{match.group(3)}"
+    match = _TEXT_DATE.search(value)
+    if match:
+        year, month, day = (match.group(1), match.group(2), match.group(3)) if match.group(1) else (
+            match.group(6), match.group(5), match.group(4))
+        number = _MONTHS.get(month.lower()[:3])
+        if number:
+            return f"{year}-{number:02d}-{int(day):02d}"
+    return value[:32] or None
+
+
+def _first(pattern: re.Pattern[str], text: str) -> str | None:
+    match = pattern.search(text or "")
+    return match.group("value").strip() if match else None
+
+
+_REGISTRAR = re.compile(r"^\s*(registrar|sponsoring registrar|registrar name|registrar organization)\s*:\s*(?P<value>\S.*?)\s*$", _FLAGS)
+_CREATED = re.compile(
+    r"^\W*(creation date|created( on| date)?\.*|registered on|registration (date|time)|domain registration date)"
+    r"\s*:\s*(?P<value>\S.*?)\s*$", _FLAGS)
+_UPDATED = re.compile(r"^\W*(updated date|last updated|last modified|last-updated|last-update|changed|modified)\.*\s*:\s*(?P<value>\S.*?)\s*$", _FLAGS)
+_STATUS = re.compile(r"^\s*(domain status|status|state)\s*:\s*(?P<value>[A-Za-z][A-Za-z ,-]*?)(\s+https?://\S+|\s+\(.*\))?\s*$", _FLAGS)
+_DNSSEC = re.compile(r"^\s*dnssec\s*:\s*(?P<value>\S.*?)\s*$", _FLAGS)
+
+
+def parse_details(text: str) -> dict:
+    """Registrar, dates, EPP statuses and DNSSEC from a WHOIS reply (missing ones are None/empty)."""
+    statuses: list[str] = []
+    for match in _STATUS.finditer(text or ""):
+        for part in re.split(r"[,\s]+", match.group("value")):
+            if part and part.lower() not in ("ok",) and part not in statuses and len(statuses) < 12:
+                statuses.append(part)
+            elif part.lower() == "ok" and "ok" not in statuses:
+                statuses.append("ok")
+    return {
+        "registrar": (_first(_REGISTRAR, text) or None),
+        "created": normalize_date(_first(_CREATED, text)),
+        "updated": normalize_date(_first(_UPDATED, text)),
+        "statuses": tuple(statuses),
+        "dnssec": _first(_DNSSEC, text),
+    }
 
 
 def parse_nameservers(text: str) -> tuple[str, ...]:
@@ -432,20 +501,30 @@ class WhoisClient:
             logger.info("RDAP %s failed: %s", domain, exc.reason)
             return WhoisResult(domain, None, base, error=exc.reason)
         if status == 404:
-            return WhoisResult(domain, True, base, raw="RDAP: 404 Not Found (no registration)")
+            return WhoisResult(domain, True, base, raw="RDAP: 404 Not Found (no registration)", source="rdap")
         if status == 200 and isinstance(data, dict) and str(data.get("ldhName") or data.get("objectClassName") or ""):
-            expires = None
+            events: dict[str, str] = {}
             for event in data.get("events") or []:
-                if isinstance(event, dict) and str(event.get("eventAction", "")).lower() == "expiration":
-                    expires = str(event.get("eventDate") or "")[:10] or None
+                if isinstance(event, dict) and event.get("eventDate"):
+                    events[str(event.get("eventAction", "")).lower()] = normalize_date(str(event["eventDate"])) or ""
+            expires = events.get("expiration") or None
             nameservers = tuple(
                 str(ns.get("ldhName")).lower().rstrip(".")
                 for ns in data.get("nameservers") or []
                 if isinstance(ns, dict) and ns.get("ldhName")
             )
-            statuses = ", ".join(str(x) for x in data.get("status") or [])
-            raw = f"RDAP: {data.get('ldhName') or domain} registered" + (f" ({statuses})" if statuses else "")
-            return WhoisResult(domain, False, base, raw=raw, expires=expires, nameservers=nameservers)
+            statuses = tuple(str(x) for x in data.get("status") or [] if x)[:12]
+            secure = data.get("secureDNS") if isinstance(data.get("secureDNS"), dict) else {}
+            dnssec = None
+            if "delegationSigned" in secure:
+                dnssec = "signed" if secure.get("delegationSigned") else "unsigned"
+            raw = f"RDAP: {data.get('ldhName') or domain} registered" + (f" ({', '.join(statuses)})" if statuses else "")
+            return WhoisResult(
+                domain, False, base, raw=raw, expires=expires, nameservers=nameservers,
+                registrar=_rdap_registrar(data), created=events.get("registration") or None,
+                updated=events.get("last changed") or None,
+                statuses=statuses, dnssec=dnssec, source="rdap",
+            )
         return WhoisResult(domain, None, base, error="rate_limited" if status == 429 else "unparsed")
 
     # ------------------------------------------------------------------ DNS (last resort)
@@ -468,7 +547,7 @@ class WhoisClient:
                 continue
             rcode = data["Status"]
             if rcode == 3:  # NXDOMAIN: the registry has no such name
-                return WhoisResult(domain, True, "dns", raw="DNS: NXDOMAIN (no delegation for this name)")
+                return WhoisResult(domain, True, "dns", raw="DNS: NXDOMAIN (no delegation for this name)", source="dns")
             if rcode == 0:
                 nameservers = tuple(
                     str(a.get("data", "")).lower().rstrip(".")
@@ -477,9 +556,9 @@ class WhoisClient:
                 )
                 if nameservers or data.get("Answer"):
                     return WhoisResult(domain, False, "dns", raw="DNS: the name is delegated (registered)",
-                                       nameservers=nameservers)
+                                       nameservers=nameservers, source="dns")
                 # NOERROR without records: the name exists in some form but has no NS of its own.
-                return WhoisResult(domain, False, "dns", raw="DNS: the name exists (registered)")
+                return WhoisResult(domain, False, "dns", raw="DNS: the name exists (registered)", source="dns")
         return None
 
     # ------------------------------------------------------------------ public
@@ -489,16 +568,25 @@ class WhoisClient:
         domain = domain.strip().strip(".").lower()
         rdap_result = await self.rdap_check(domain) if self.rdap else None
         if rdap_result is not None and rdap_result.available is not None:
-            return rdap_result
+            return await self._with_nameservers(rdap_result)
         whois_result = await self.whois_check(domain)
         if whois_result.available is not None:
-            return whois_result
+            return await self._with_nameservers(whois_result)
         dns_result = await self.dns_check(domain) if self.doh_resolvers else None
         if dns_result is not None:
             return dns_result
         if rdap_result is not None:
             return rdap_result  # nothing could decide: report the RDAP problem (https is the primary path)
         return whois_result
+
+    async def _with_nameservers(self, result: WhoisResult) -> WhoisResult:
+        """Registered domains whose registry answer listed no nameservers get them from DNS."""
+        if result.available is not False or result.nameservers or not self.doh_resolvers:
+            return result
+        dns_result = await self.dns_check(result.domain)
+        if dns_result is not None and dns_result.nameservers:
+            return dataclasses.replace(result, nameservers=dns_result.nameservers)
+        return result
 
     async def whois_check(self, domain: str) -> WhoisResult:
         """Classic WHOIS on TCP port 43."""
@@ -523,7 +611,24 @@ class WhoisClient:
             expires=parse_expiry(reply) if available is False else None,
             nameservers=parse_nameservers(reply) if available is False else (),
             error=error,
+            source="whois",
+            **(parse_details(reply) if available is False else {}),
         )
+
+
+def _rdap_registrar(data: dict) -> str | None:
+    """Name of the entity with the "registrar" role (vCard `fn`), else its handle."""
+    for entity in data.get("entities") or []:
+        if not isinstance(entity, dict) or "registrar" not in [str(r).lower() for r in entity.get("roles") or []]:
+            continue
+        vcard = entity.get("vcardArray")
+        if isinstance(vcard, list) and len(vcard) == 2 and isinstance(vcard[1], list):
+            for item in vcard[1]:
+                if isinstance(item, list) and len(item) >= 4 and item[0] == "fn" and str(item[3]).strip():
+                    return str(item[3]).strip()[:80]
+        if entity.get("handle"):
+            return str(entity["handle"])[:80]
+    return None
 
 
 _client: WhoisClient | None = None

@@ -188,8 +188,8 @@ async def search_input(message: Message, state: FSMContext, app: App, session: A
     await render(message, app, texts.CHECKING.format(domain=esc(domains.to_unicode(domain))), kb.search_prompt())
     result = await domains.whois_lookup(app, domain)
     if result.available is False:
-        expiry = texts.REGISTERED_EXPIRY.format(date=esc(result.expires)) if result.expires else ""
-        text = texts.REGISTERED.format(domain_lines=domains.domain_lines(domain), expiry=expiry)
+        details = domains.whois_details(result, app.config.tz)
+        text = texts.REGISTERED.format(domain_lines=domains.domain_lines(domain), expiry=details)
         await render(message, app, text, kb.search_again())
         return
     await state.set_state(DomainSearch.offer)
@@ -477,7 +477,7 @@ async def whois_check(
     domain = order.domain
     await session.commit()  # release the connection during the WHOIS query
     result = await domains.whois_lookup(app, domain, ttl=domains.WHOIS_LIVE_TTL)
-    await render(call, app, domains.whois_text(result, domain), kb.whois_view(service.id))
+    await render(call, app, domains.whois_text(result, domain, app.config.tz), kb.whois_view(service.id))
 
 
 # ============================================================================================ nameservers

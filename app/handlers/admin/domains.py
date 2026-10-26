@@ -818,7 +818,7 @@ async def admin_whois(call: CallbackQuery, callback_data: AdDomCB, state: FSMCon
     domain = loaded[1].domain
     await session.commit()
     result = await domains.whois_lookup(app, domain, ttl=domains.WHOIS_LIVE_TTL)
-    await render(call, app, domains.whois_text(result, domain), kb.admin_back_to_domain(callback_data.id, callback_data.arg))
+    await render(call, app, domains.whois_text(result, domain, app.config.tz), kb.admin_back_to_domain(callback_data.id, callback_data.arg))
 
 
 __all__ = ["router"]

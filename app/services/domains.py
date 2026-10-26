@@ -754,15 +754,64 @@ def ns_prompt(template: str, domain: str, collected: list[str], error: str = "")
     return f"{error}\n\n{text}" if error else text
 
 
-def whois_text(result: whois.WhoisResult, domain: str) -> str:
+def _gregorian_with_jalali(value: str | None, tz) -> str | None:
+    """'2027-08-22' -> '2027-08-22 (1406/05/31)'; other values unchanged."""
+    if not value:
+        return None
+    try:
+        when = datetime.strptime(value[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return esc(value)
+    return f"{esc(value[:10])} ({jdate(when, tz)})"
+
+
+def whois_details(result: whois.WhoisResult, tz) -> str:
+    """Full registration card of a registered domain (empty for free / unknown results)."""
+    if result.available is not False:
+        return ""
+    parts: list[str] = [texts.DETAILS_TITLE]
+    if result.registrar:
+        parts.append(texts.DETAIL_REGISTRAR.format(value=esc(result.registrar)))
+    created = _gregorian_with_jalali(result.created, tz)
+    if created:
+        parts.append(texts.DETAIL_CREATED.format(value=created))
+    expires = _gregorian_with_jalali(result.expires, tz)
+    if expires:
+        try:
+            when = datetime.strptime((result.expires or "")[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+            days = (when - datetime.now(timezone.utc)).days
+            expires = (
+                texts.DETAIL_DAYS_LEFT.format(date=expires, days=days) if days >= 0
+                else texts.DETAIL_EXPIRED.format(date=expires)
+            )
+        except ValueError:
+            pass
+        parts.append(texts.DETAIL_EXPIRES.format(value=expires))
+    updated = _gregorian_with_jalali(result.updated, tz)
+    if updated:
+        parts.append(texts.DETAIL_UPDATED.format(value=updated))
+    if result.statuses:
+        names: list[str] = []
+        for code in result.statuses:
+            name = texts.STATUS_NAMES.get(code.lower().strip(), code)
+            if name not in names:
+                names.append(name)
+        parts.append(texts.DETAIL_STATUSES.format(value=esc("، ".join(names))))
+    if result.dnssec:
+        parts.append(texts.DETAIL_DNSSEC.format(value=esc(texts.DNSSEC_NAMES.get(result.dnssec.lower(), result.dnssec))))
+    if result.nameservers:
+        parts.append(texts.DETAIL_NAMESERVERS.format(value=ns_list(list(result.nameservers))))
+    if result.source:
+        parts.append(texts.DETAIL_SOURCE.format(value=texts.SOURCE_NAMES.get(result.source, esc(result.source))))
+    return "".join(parts)
+
+
+def whois_text(result: whois.WhoisResult, domain: str, tz=None) -> str:
     return texts.WHOIS_VIEW.format(
         domain_lines=domain_lines(domain),
         result=texts.WHOIS_RESULT[result.status],
         server=texts.WHOIS_SERVER.format(server=esc(result.server)) if result.server else "",
-        expiry=texts.WHOIS_EXPIRY.format(date=esc(result.expires)) if result.expires else "",
-        nameservers=(
-            texts.WHOIS_NAMESERVERS.format(nameservers=ns_list(list(result.nameservers))) if result.nameservers else ""
-        ),
+        details=whois_details(result, tz),
         raw=texts.WHOIS_RAW.format(raw=esc(result.raw)) if result.raw else "",
         failed=texts.WHOIS_FAILED if result.available is None else "",
     )
