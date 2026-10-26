@@ -13,6 +13,7 @@ from app.core.context import App
 from app.core.vipbot import VipBot
 from app.handlers import get_routers
 from app.middlewares.base import DbSessionMiddleware, ForceJoinMiddleware, ThrottlingMiddleware, UserMiddleware
+from app.middlewares.license import LicenseMiddleware
 
 
 def create_bot(app: App, session: BaseSession | None = None) -> VipBot:
@@ -40,6 +41,7 @@ def create_dispatcher(app: App, storage: BaseStorage, *, throttle: bool = True) 
         observer.outer_middleware(DbSessionMiddleware())
         observer.outer_middleware(UserMiddleware())
         observer.middleware(ForceJoinMiddleware())
+        observer.middleware(LicenseMiddleware())
     dp.include_routers(*get_routers())
     return dp
 

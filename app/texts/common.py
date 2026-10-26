@@ -41,7 +41,7 @@ ACCOUNT = (
 )
 MY_SERVICES_TITLE = "🌍 <b>سرویس‌های من</b>\n\nبرای مدیریت هر سرویس روی آن بزنید:"
 NO_SERVICES = "📂 شما هیچ سرویسی ندارید\n🛒 برای خرید اشتراک اقدام کنید"
-SERVICE_KIND = {"vpn": "🔐", "vps": "🖥", "domain": "🌐", "reseller": "💎"}
+SERVICE_KIND = {"vpn": "🔐", "vps": "🖥", "domain": "🌐", "reseller": "💎", "virtual": "✨"}
 SERVICE_STATUS = {
     "pending": "⏳ در انتظار",
     "active": "✅ فعال",

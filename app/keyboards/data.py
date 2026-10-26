@@ -19,7 +19,7 @@ from app.texts import data as t
 from app.ui.buttons import Kb, blue, green, red
 
 ORDERS_PAGE = 10
-KIND_TOKENS: dict[str, str | None] = {"all": None, "vpn": "vpn", "vps": "vps", "dom": "domain", "res": "reseller"}
+KIND_TOKENS: dict[str, str | None] = {"all": None, "vpn": "vpn", "vps": "vps", "dom": "domain", "res": "reseller", "vir": "virtual"}
 STATUS_TOKENS: dict[str, str | None] = {
     "all": None,
     "act": ServiceStatus.ACTIVE.value,

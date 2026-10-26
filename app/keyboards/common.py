@@ -23,7 +23,7 @@ from app.ui.buttons import Kb, blue, green, red
 
 class MenuCB(CallbackData, prefix="m"):
     """Main-menu entry points. action: home | buy | cat | test | vps | domain | reseller | services |
-    renew | wallet | referral | account | tutorials | support | admin. `arg` carries an id (e.g. category)."""
+    renew | wallet | referral | account | tutorials | support | admin | license | virtual. `arg` carries an id (e.g. category)."""
 
     action: str
     arg: int = 0
@@ -32,13 +32,14 @@ class MenuCB(CallbackData, prefix="m"):
 class AdminCB(CallbackData, prefix="a"):
     """Admin-panel sections. section: home | stats | users | broadcast | settings | emoji | theme |
     force_join | admins | payments | discounts | referral | panels | vpn | vps | domains | reseller |
-    tickets | ai | tutorials | backup (H) | data (H: data center — orders, global search, exports)."""
+    tickets | ai | tutorials | backup (H) | data (H: data center — orders, global search, exports) |
+    license (bot licenses) | virtual (virtual services shop)."""
 
     section: str
 
 
 class ServiceCB(CallbackData, prefix="sv"):
-    """A user's service. Each feature handles its own `kind` (vpn/vps/domain/reseller).
+    """A user's service. Each feature handles its own `kind` (vpn/vps/domain/reseller/virtual).
     action: view | renew | (feature-specific actions)."""
 
     kind: str

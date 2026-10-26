@@ -34,6 +34,7 @@ KIND_TITLES = {
     ProductKind.VPN.value: "سرویس‌های VPN (کانفیگ V2Ray/Xray)",
     ProductKind.VPS.value: "سرور مجازی (VPS)",
     ProductKind.RESELLER.value: "پنل نمایندگی",
+    ProductKind.VIRTUAL.value: "خدمات مجازی (تلگرام پریمیوم، اشتراک هوش مصنوعی و ...)",
 }
 
 SPEC_LABELS = {
@@ -51,6 +52,7 @@ SPEC_LABELS = {
     "max_users": "سقف کاربر",
     "data_gb": "حجم کل",
     "panel": "نوع پنل",
+    "input_prompt": "اطلاعات لازم از خریدار",
 }
 
 GUIDE = """\
@@ -295,6 +297,11 @@ async def generate(app: App) -> str:
     if s[K.RESELLER_INFO]:
         out.append(f"- {' '.join(str(s[K.RESELLER_INFO]).split())}")
     out.extend(catalog.get(ProductKind.RESELLER.value) or ["- در حال حاضر پلن فعالی ثبت نشده است."])
+
+    # ---- virtual services ----
+    out.append(f"\n## {KIND_TITLES[ProductKind.VIRTUAL.value]}")
+    out.append("- از منوی «خدمات مجازی ✨»؛ پس از پرداخت از کیف پول، سفارش توسط پشتیبانی تحویل داده می‌شود و در «سرویس‌های من» قابل پیگیری است.")
+    out.extend(catalog.get(ProductKind.VIRTUAL.value) or ["- در حال حاضر محصولی ثبت نشده است."])
 
     # ---- payments ----
     out.append("\n## پرداخت و کیف پول")

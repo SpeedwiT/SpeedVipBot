@@ -296,6 +296,15 @@ async def _details(app: App, session: AsyncSession, service: Service) -> str:
             username=esc(res.username or "—"), mode=t.AUTO if res.auto else t.MANUAL,
             delivered=jdatetime_str(res.delivered_at, app.config.tz),
         )
+    if service.kind == "virtual":
+        order = service.virtual
+        if order is None:
+            return t.DETAILS_MISSING
+        return t.VIRTUAL_DETAILS.format(
+            input=f"<code>{esc(fit(order.customer_input, 300))}</code>" if order.customer_input else t.NONE,
+            delivery=esc(fit(order.delivery_text, 600)) if order.delivery_text else t.NONE,
+            delivered=jdatetime_str(order.delivered_at, app.config.tz),
+        )
     return ""
 
 

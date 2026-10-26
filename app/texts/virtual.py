@@ -1,0 +1,240 @@
+"""Texts of the virtual services shop (Telegram Premium, AI subscriptions, ...) and its admin section."""
+
+from __future__ import annotations
+
+# ---- buttons (themable)
+BTN_VIRTUAL = "خدمات مجازی ✨"
+BTN_VS_BUY = "خرید ✅"
+BTN_VS_DISCOUNT = "کد تخفیف 🏷"
+BTN_VS_PAY = "پرداخت از کیف پول ✅"
+BTN_VS_MY_ORDERS = "سفارش‌های من 📦"
+BTN_VS_VIEW_ORDER = "مشاهده سفارش 🔍"
+BTN_VS_SUPPORT = "پشتیبانی ☎️"
+
+BTN_AVS_CATEGORIES = "دسته‌بندی‌ها و محصولات 🗂"
+BTN_AVS_PENDING = "سفارش‌های در انتظار ({count}) ⏳"
+BTN_AVS_ALL_ORDERS = "همه سفارش‌ها 📋"
+BTN_AVS_ADD_CATEGORY = "افزودن دسته‌بندی ➕"
+BTN_AVS_ADD_PRODUCT = "افزودن محصول ➕"
+BTN_AVS_EDIT_TITLE = "ویرایش نام ✏️"
+BTN_AVS_EDIT_ICON = "ویرایش آیکون 😀"
+BTN_AVS_EDIT_DESC = "ویرایش توضیحات 📝"
+BTN_AVS_EDIT_PRICE = "ویرایش قیمت 💰"
+BTN_AVS_EDIT_DAYS = "ویرایش مدت ⏳"
+BTN_AVS_EDIT_PROMPT = "اطلاعات دریافتی از خریدار ❓"
+BTN_AVS_EDIT_STOCK = "موجودی 📦"
+BTN_AVS_PRODUCTS = "محصولات این دسته 🛍"
+BTN_AVS_ACTIVATE = "فعال کردن ✅"
+BTN_AVS_DEACTIVATE = "غیرفعال کردن ⏸"
+BTN_AVS_DELETE = "حذف 🗑"
+BTN_AVS_DELETE_OK = "بله، حذف شود 🗑"
+BTN_AVS_CONFIRM = "تایید و ذخیره ✅"
+BTN_AVS_SKIP = "رد کردن ⏭"
+BTN_AVS_CLEAR = "حذف مقدار 🧹"
+BTN_AVS_DELIVER = "تحویل سفارش ✅"
+BTN_AVS_REJECT = "رد و بازگشت وجه ❌"
+BTN_AVS_EDIT_DELIVERY = "ویرایش اطلاعات تحویل ✏️"
+BTN_AVS_USER = "کارت کاربر 👤"
+BTN_AVS_BACK_SECTION = "بازگشت به خدمات مجازی ⏮"
+
+# ---- user
+HOME = "✨ <b>خدمات مجازی</b>\n\nتلگرام پریمیوم، اشتراک هوش مصنوعی و سایر خدمات 👇\nیک دسته را انتخاب کنید:"
+HOME_EMPTY = "✨ <b>خدمات مجازی</b>\n\nدر حال حاضر محصولی در این بخش موجود نیست."
+CATEGORY = "{icon} <b>{title}</b>\n\n{description}یکی از محصولات را انتخاب کنید 👇"
+CATEGORY_EMPTY = "{icon} <b>{title}</b>\n\nدر حال حاضر محصولی در این دسته موجود نیست."
+PRODUCT_BUTTON = "{title} - {price}"
+PRODUCT = (
+    "✨ <b>{title}</b>\n\n"
+    "💰 قیمت: <b>{price}</b>\n"
+    "⏳ مدت: {days}\n"
+    "📦 موجودی: {stock}\n"
+    "🚚 تحویل: توسط پشتیبانی پس از پرداخت"
+    "{description}"
+    "{discount}"
+)
+DESCRIPTION_BLOCK = "\n\n📝 {description}"
+PRICE_AFTER_DISCOUNT = "\n\n{applied}\n💳 مبلغ نهایی: <b>{final}</b>"
+DAYS_NONE = "یک‌بار مصرف / بدون انقضا"
+DAYS_VALUE = "{days} روز"
+STOCK_UNLIMITED = "موجود ✅"
+STOCK_VALUE = "{stock} عدد"
+STOCK_EMPTY = "ناموجود ❌"
+UNAVAILABLE = "❗️ این محصول در حال حاضر قابل خرید نیست."
+SOLD_OUT = "❗️ موجودی این محصول تمام شده است."
+ASK_INPUT = "✏️ <b>{title}</b>\n\n{prompt}\n\n<i>(حداکثر 300 کاراکتر)</i>"
+ERR_INPUT = "❗️ لطفاً پاسخ را به صورت متن و حداکثر 300 کاراکتر ارسال کنید."
+CONFIRM = (
+    "🧾 <b>پیش‌فاکتور</b>\n\n"
+    "✨ محصول: <b>{title}</b>\n"
+    "{input_line}"
+    "💰 قیمت: {price}\n"
+    "{discount_line}"
+    "💳 مبلغ قابل پرداخت: <b>{final}</b>\n"
+    "👛 موجودی کیف پول: {balance}\n\n"
+    "پس از پرداخت، سفارش شما توسط پشتیبانی بررسی و تحویل داده می‌شود."
+)
+CONFIRM_INPUT_LINE = "📝 اطلاعات شما: <code>{value}</code>\n"
+CONFIRM_DISCOUNT_LINE = "🏷 تخفیف ({code}): {amount}\n"
+ORDER_EXPIRED = "❗️ این پیش‌فاکتور منقضی شده است؛ لطفاً دوباره اقدام کنید."
+PROCESSING = "⏳ درخواست قبلی شما در حال پردازش است؛ لطفاً چند لحظه صبر کنید."
+ORDER_REGISTERED = (
+    "✅ <b>سفارش شما ثبت شد</b>\n\n"
+    "✨ محصول: {title}\n"
+    "💰 مبلغ پرداختی: {amount}\n"
+    "🧾 شماره فاکتور: <code>{code}</code>\n\n"
+    "⏳ سفارش شما در صف تحویل است و پس از تحویل، اطلاعات آن برای شما ارسال می‌شود."
+)
+ORDER = (
+    "✨ <b>{title}</b>\n\n"
+    "📌 وضعیت: {status}\n"
+    "💰 مبلغ: {price}\n"
+    "📅 تاریخ سفارش: {created}\n"
+    "{input_line}"
+    "{expires_line}"
+    "{delivery}"
+)
+ORDER_INPUT_LINE = "📝 اطلاعات ارسالی: <code>{value}</code>\n"
+ORDER_EXPIRES_LINE = "⏳ اعتبار تا: {date}\n"
+ORDER_DELIVERY = "\n📦 <b>اطلاعات تحویل:</b>\n{text}"
+ORDER_REJECTED = "\n❌ <b>دلیل رد سفارش:</b> {reason}\nمبلغ سفارش به کیف پول شما برگشت داده شد."
+ORDER_WAITING = "\n⏳ سفارش شما در صف تحویل است."
+NOT_YOURS = "❗️ این سفارش پیدا نشد."
+DELIVERED_USER = (
+    "🎉 <b>سفارش شما تحویل داده شد</b>\n\n"
+    "✨ محصول: {title}\n"
+    "{expires_line}"
+    "\n📦 <b>اطلاعات تحویل:</b>\n{text}"
+)
+DELIVERY_UPDATED_USER = "✏️ <b>اطلاعات سفارش «{title}» به‌روز شد</b>\n\n{text}"
+REJECTED_USER = (
+    "❌ <b>سفارش «{title}» رد شد</b>\n\n"
+    "📝 دلیل: {reason}\n"
+    "💰 مبلغ {amount} به کیف پول شما برگشت داده شد."
+)
+
+# ---- admin notifications
+NEW_ORDER = (
+    "✨ <b>سفارش جدید خدمات مجازی</b> #{id}\n\n"
+    "👤 کاربر: {user}\n"
+    "🛍 محصول: {title}\n"
+    "{input_line}"
+    "💰 مبلغ: {amount}\n"
+    "🧾 فاکتور: <code>{code}</code>"
+)
+
+# ---- admin
+SECTION = (
+    "✨ <b>خدمات مجازی</b>\n\n"
+    "فروش تلگرام پریمیوم، اشتراک هوش مصنوعی و هر خدمت دیگری که پس از پرداخت توسط شما تحویل داده می‌شود.\n\n"
+    "🗂 دسته‌بندی‌ها: <b>{categories}</b> · 🛍 محصولات فعال: <b>{products}</b>\n"
+    "⏳ سفارش‌های در انتظار: <b>{pending}</b> · ✅ تحویل‌شده: <b>{delivered}</b>"
+)
+CATEGORIES = "🗂 <b>دسته‌بندی‌های خدمات مجازی</b>\n\nبرای مدیریت هر دسته روی آن بزنید 👇"
+CATEGORIES_EMPTY = "🗂 <b>دسته‌بندی‌های خدمات مجازی</b>\n\nهنوز دسته‌ای ساخته نشده است (مثلاً «تلگرام پریمیوم» یا «هوش مصنوعی»)."
+CATEGORY_BUTTON = "{mark}{icon} {title} ({count})"
+CATEGORY_CARD = (
+    "🗂 <b>{icon} {title}</b>\n\n"
+    "📌 وضعیت: {state}\n"
+    "🛍 محصولات: {count}\n"
+    "📝 توضیحات: {description}"
+)
+PRODUCTS = "🛍 <b>محصولات «{title}»</b>\n\nبرای مدیریت هر محصول روی آن بزنید 👇"
+PRODUCTS_EMPTY = "🛍 <b>محصولات «{title}»</b>\n\nهنوز محصولی در این دسته ثبت نشده است."
+PRODUCT_ADMIN_BUTTON = "{mark}{title} · {price}"
+PRODUCT_CARD = (
+    "🛍 <b>{title}</b>\n\n"
+    "🗂 دسته: {category}\n"
+    "📌 وضعیت: {state}\n"
+    "💰 قیمت: {price}\n"
+    "⏳ مدت: {days}\n"
+    "📦 موجودی: {stock}\n"
+    "❓ اطلاعات دریافتی از خریدار: {prompt}\n"
+    "📝 توضیحات: {description}\n"
+    "🧾 فروش: {sold} عدد"
+)
+STATE_ACTIVE = "✅ فعال"
+STATE_INACTIVE = "⏸ غیرفعال"
+NONE = "—"
+
+ASK_CAT_TITLE = "🗂 نام دسته‌بندی را بنویسید (حداکثر 40 کاراکتر)، مثلاً «تلگرام پریمیوم»:"
+ASK_CAT_ICON = "😀 یک ایموجی برای دسته بفرستید (مثلاً ⭐️ یا 🤖) یا «رد کردن» را بزنید:"
+ASK_CAT_DESC = "📝 توضیحات دسته را بنویسید (حداکثر 500 کاراکتر) یا «رد کردن» را بزنید:"
+CAT_SUMMARY = "🧾 <b>تایید دسته‌بندی</b>\n\n🗂 نام: {icon} {title}\n📝 توضیحات: {description}"
+CAT_SAVED = "✅ دسته‌بندی ذخیره شد."
+CAT_DELETE_ASK = "🗑 دسته «{title}» حذف شود؟"
+CAT_HAS_PRODUCTS = "❗️ این دسته محصول دارد؛ ابتدا محصولاتش را حذف کنید یا دسته را غیرفعال کنید."
+CAT_DELETED = "🗑 دسته‌بندی حذف شد."
+
+ASK_PROD_TITLE = "🛍 <b>محصول جدید</b> · مرحله 1 از 5\n\nنام محصول را بنویسید (حداکثر 60 کاراکتر)، مثلاً «تلگرام پریمیوم 3 ماهه»:"
+ASK_PROD_PRICE = "🛍 <b>محصول جدید</b> · مرحله 2 از 5\n\nقیمت را به تومان بنویسید (حداقل 1,000):"
+ASK_PROD_DAYS = (
+    "🛍 <b>محصول جدید</b> · مرحله 3 از 5\n\n"
+    "مدت اعتبار سرویس را به روز بنویسید (مثلاً 30، 90، 365).\n"
+    "برای خدمات یک‌بار مصرف یا بدون انقضا عدد 0 را بفرستید:"
+)
+ASK_PROD_PROMPT = (
+    "🛍 <b>محصول جدید</b> · مرحله 4 از 5\n\n"
+    "چه اطلاعاتی باید از خریدار گرفته شود؟ این متن هنگام خرید به خریدار نمایش داده می‌شود.\n"
+    "مثلاً: «یوزرنیم تلگرام خود را (با @) ارسال کنید» یا «ایمیل حساب ChatGPT خود را ارسال کنید».\n\n"
+    "اگر اطلاعاتی لازم نیست «رد کردن» را بزنید:"
+)
+ASK_PROD_DESC = "🛍 <b>محصول جدید</b> · مرحله 5 از 5\n\nتوضیحات محصول را بنویسید (حداکثر 1000 کاراکتر) یا «رد کردن» را بزنید:"
+PROD_SUMMARY = (
+    "🧾 <b>تایید محصول</b>\n\n"
+    "🛍 نام: {title}\n"
+    "💰 قیمت: {price}\n"
+    "⏳ مدت: {days}\n"
+    "❓ اطلاعات دریافتی: {prompt}\n"
+    "📝 توضیحات: {description}"
+)
+PROD_SAVED = "✅ محصول ذخیره شد."
+PROD_DELETE_ASK = "🗑 محصول «{title}» حذف شود؟ سفارش‌های قبلی باقی می‌مانند."
+PROD_DELETED = "🗑 محصول حذف شد."
+ASK_EDIT = {
+    "title": "✏️ نام جدید محصول را بنویسید (حداکثر 60 کاراکتر):",
+    "price": "💰 قیمت جدید را به تومان بنویسید (حداقل 1,000):",
+    "days": "⏳ مدت جدید را به روز بنویسید (0 = بدون انقضا):",
+    "prompt": "❓ متن درخواست اطلاعات از خریدار را بنویسید یا «حذف مقدار» را بزنید:",
+    "desc": "📝 توضیحات جدید را بنویسید (حداکثر 1000 کاراکتر) یا «حذف مقدار» را بزنید:",
+    "stock": "📦 موجودی را به عدد بنویسید یا «حذف مقدار» را بزنید تا نامحدود شود:",
+    "ctitle": "✏️ نام جدید دسته را بنویسید (حداکثر 40 کاراکتر):",
+    "cicon": "😀 ایموجی جدید دسته را بفرستید یا «حذف مقدار» را بزنید:",
+    "cdesc": "📝 توضیحات جدید دسته را بنویسید (حداکثر 500 کاراکتر) یا «حذف مقدار» را بزنید:",
+}
+SAVED = "✅ ذخیره شد."
+ERR_TITLE = "❗️ نام باید یک‌خطی و حداکثر {max} کاراکتر باشد."
+ERR_ICON = "❗️ آیکون باید حداکثر 8 کاراکتر باشد (یک ایموجی)."
+ERR_PRICE = "❗️ قیمت باید عددی بین 1,000 تا 1,000,000,000 تومان باشد."
+ERR_DAYS = "❗️ مدت باید عددی بین 0 تا 3650 روز باشد."
+ERR_STOCK = "❗️ موجودی باید عددی بین 0 تا 1,000,000 باشد."
+ERR_LONG = "❗️ متن حداکثر {max} کاراکتر است."
+ERR_TEXT = "❗️ لطفاً پاسخ را به صورت متن ارسال کنید."
+
+PENDING = "⏳ <b>سفارش‌های در انتظار تحویل</b>\n\nتعداد: <b>{count}</b>"
+PENDING_EMPTY = "⏳ <b>سفارش‌های در انتظار تحویل</b>\n\nسفارشی در انتظار نیست 👌"
+ORDER_BUTTON = "#{id} · {title}"
+ORDER_CARD = (
+    "✨ <b>سفارش خدمات مجازی</b> #{id}\n\n"
+    "👤 کاربر: {user}\n"
+    "🛍 محصول: {title}\n"
+    "📌 وضعیت: {status}\n"
+    "💰 مبلغ: {price}\n"
+    "🧾 فاکتور: {invoice}\n"
+    "📅 ثبت: {created}\n"
+    "{input_line}"
+    "{expires_line}"
+    "{delivery}"
+)
+ADMIN_DELIVERY = "\n📦 <b>اطلاعات تحویل:</b>\n{text}\n🕘 تحویل: {date}"
+ADMIN_REJECTED = "\n❌ <b>رد شده:</b> {reason}"
+ASK_DELIVERY = (
+    "📦 <b>تحویل سفارش #{id}</b>\n\n"
+    "اطلاعات تحویل را بنویسید (مثلاً «پریمیوم روی اکانت شما فعال شد» یا اطلاعات ورود حساب؛ حداکثر 2000 کاراکتر).\n"
+    "این متن عیناً برای خریدار ارسال می‌شود."
+)
+ASK_REJECT = "❌ <b>رد سفارش #{id}</b>\n\nدلیل رد را بنویسید (حداکثر 300 کاراکتر). مبلغ سفارش به کیف پول خریدار برمی‌گردد."
+DELIVERED = "✅ سفارش تحویل داده شد و برای خریدار ارسال شد."
+DELIVERY_UPDATED = "✅ اطلاعات تحویل به‌روز شد و برای خریدار ارسال شد."
+REJECTED = "❌ سفارش رد شد و مبلغ به کیف پول خریدار برگشت."
+ALREADY_HANDLED = "ℹ️ این سفارش قبلاً رسیدگی شده است."
+ORDER_NOT_FOUND = "❗️ سفارش پیدا نشد."

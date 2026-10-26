@@ -47,8 +47,8 @@ SERVICE_LINE = "   {label}: {count}"
 NO_SERVICES = "   —"
 
 # ---- kinds / statuses (filters & cards) ----
-KIND_NAMES = {"vpn": "VPN", "vps": "سرور", "domain": "دامنه", "reseller": "نمایندگی"}
-KIND_FULL = {"vpn": "اشتراک VPN", "vps": "سرور مجازی", "domain": "دامنه", "reseller": "پنل نمایندگی"}
+KIND_NAMES = {"vpn": "VPN", "vps": "سرور", "domain": "دامنه", "reseller": "نمایندگی", "virtual": "مجازی"}
+KIND_FULL = {"vpn": "اشتراک VPN", "vps": "سرور مجازی", "domain": "دامنه", "reseller": "پنل نمایندگی", "virtual": "خدمات مجازی"}
 STATUS_SHORT = {
     "pending": "در انتظار",
     "active": "فعال",
@@ -74,6 +74,7 @@ INVOICE_KIND = {
     "refund": "بازگشت وجه",
     "admin": "تغییر دستی",
     "referral": "پورسانت",
+    "license": "لایسنس ربات",
 }
 DOMAIN_STATUS = {
     "awaiting_admin": "⏳ در انتظار ثبت توسط ادمین",
@@ -151,6 +152,12 @@ DOMAIN_DETAILS = (
     "📊 وضعیت: {status}\n"
     "🧭 نیم‌سرورها: {ns}\n"
     "🕓 نیم‌سرورهای درخواستی: {requested}"
+)
+VIRTUAL_DETAILS = (
+    "\n✨ <b>جزئیات خدمات مجازی</b>\n"
+    "📝 اطلاعات خریدار: {input}\n"
+    "📦 اطلاعات تحویل: {delivery}\n"
+    "📅 زمان تحویل: {delivered}"
 )
 RESELLER_DETAILS = (
     "\n💎 <b>جزئیات نمایندگی</b>\n"
