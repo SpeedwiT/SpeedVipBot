@@ -164,6 +164,52 @@ REGISTERED = (
     "{expiry}"
     "\nنام دیگری را امتحان کنید؛ می‌توانید همین حالا دامنه‌ی جدید را ارسال کنید 👇"
 )
+# full registration details (registered domains): search result and WHOIS screens
+DETAILS_TITLE = "\n📋 <b>مشخصات ثبت در رجیستری</b>\n"
+DETAIL_REGISTRAR = "🏢 ثبت‌کننده (Registrar): {value}\n"
+DETAIL_CREATED = "🗓 تاریخ ثبت: {value}\n"
+DETAIL_EXPIRES = "⏳ تاریخ انقضا: {value}\n"
+DETAIL_UPDATED = "🔄 آخرین تغییر: {value}\n"
+DETAIL_STATUSES = "🔒 وضعیت: {value}\n"
+DETAIL_DNSSEC = "🛡 DNSSEC: {value}\n"
+DETAIL_NAMESERVERS = "🖧 نیم‌سرورها:\n{value}\n"
+DETAIL_SOURCE = "🔎 منبع استعلام: {value}\n"
+DETAIL_DAYS_LEFT = "{date} ({days} روز مانده)"
+DETAIL_EXPIRED = "{date} (منقضی شده)"
+DNSSEC_NAMES = {"signed": "فعال ✅", "unsigned": "غیرفعال"}
+SOURCE_NAMES = {"rdap": "RDAP (رجیستری)", "whois": "WHOIS", "dns": "DNS (بررسی نیم‌سرورها)"}
+# EPP status codes (https://icann.org/epp) in Persian
+STATUS_NAMES = {
+    "ok": "عادی",
+    "active": "فعال",
+    "inactive": "بدون نیم‌سرور",
+    "clienttransferprohibited": "قفل انتقال",
+    "servertransferprohibited": "قفل انتقال (رجیستری)",
+    "clientdeleteprohibited": "قفل حذف",
+    "serverdeleteprohibited": "قفل حذف (رجیستری)",
+    "clientupdateprohibited": "قفل تغییرات",
+    "serverupdateprohibited": "قفل تغییرات (رجیستری)",
+    "clientrenewprohibited": "قفل تمدید",
+    "serverrenewprohibited": "قفل تمدید (رجیستری)",
+    "clienthold": "معلق (Hold)",
+    "serverhold": "معلق توسط رجیستری (Hold)",
+    "redemptionperiod": "دوره بازخرید (پس از انقضا)",
+    "pendingdelete": "در انتظار حذف",
+    "pendingtransfer": "در حال انتقال",
+    "pendingrenew": "در حال تمدید",
+    "pendingcreate": "در حال ثبت",
+    "autorenewperiod": "تمدید خودکار",
+    "addperiod": "تازه ثبت‌شده",
+    "renewperiod": "دوره تمدید",
+    "transferperiod": "تازه منتقل‌شده",
+    "transfer prohibited": "قفل انتقال",
+    "delete prohibited": "قفل حذف",
+    "update prohibited": "قفل تغییرات",
+    "renew prohibited": "قفل تمدید",
+    "client transfer prohibited": "قفل انتقال",
+    "client delete prohibited": "قفل حذف",
+    "client update prohibited": "قفل تغییرات",
+}
 REGISTERED_EXPIRY = "📅 تاریخ انقضا در رجیستری: {date}\n"
 ALREADY_YOURS = (
     "ℹ️ <b>این دامنه را قبلاً سفارش داده‌اید</b>\n\n"
@@ -284,7 +330,7 @@ WHOIS_VIEW = (
     "🔎 <b>استعلام WHOIS</b>\n\n"
     "{domain_lines}"
     "📌 نتیجه: {result}\n"
-    "{server}{expiry}{nameservers}{raw}{failed}"
+    "{server}{details}{raw}{failed}"
 )
 WHOIS_RESULT = {
     "available": "🟢 ثبت نشده (آزاد)",

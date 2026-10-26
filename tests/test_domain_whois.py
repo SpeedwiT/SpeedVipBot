@@ -51,7 +51,7 @@ def test_parse_unknown(reply):
 def test_parse_details():
     assert whois.parse_expiry(TAKEN) == "2030-01-15"
     assert whois.parse_expiry(TAKEN_IR) == "2027-03-01"
-    assert whois.parse_expiry("Expiry date: 14-Sep-2028\n") == "14-Sep-2028"
+    assert whois.parse_expiry("Expiry date: 14-Sep-2028\n") == "2028-09-14"
     assert whois.parse_nameservers(TAKEN) == ("ns1.taken.com", "ns2.taken.com")
     assert whois.parse_nameservers(TAKEN_IR) == ("ns1.taken.ir",)
     assert whois.parse_referral("refer:  whois.verisign-grs.com\nwhois: other\n") == "whois.verisign-grs.com"
@@ -275,7 +275,12 @@ class FakeRdap:
         self.registered = {"taken.xyz": {"ldhName": "TAKEN.XYZ", "objectClassName": "domain", "status": ["active"],
                                           "events": [{"eventAction": "registration", "eventDate": "2020-01-02T00:00:00Z"},
                                                      {"eventAction": "expiration", "eventDate": "2027-03-04T10:00:00Z"}],
-                                          "nameservers": [{"ldhName": "NS1.HOST.COM"}, {"ldhName": "ns2.host.com."}]}}
+                                          "nameservers": [{"ldhName": "NS1.HOST.COM"}, {"ldhName": "ns2.host.com."}],
+                                          "status": ["client transfer prohibited", "active"],
+                                          "secureDNS": {"delegationSigned": False},
+                                          "entities": [{"roles": ["registrar"], "handle": "1234",
+                                                        "vcardArray": ["vcard", [["version", {}, "text", "4.0"],
+                                                                                 ["fn", {}, "text", "Example Registrar, Inc."]]]}]}}
         self.bootstrap_hits = 0
         self.limited = False
         self.app = web.Application()
@@ -319,6 +324,9 @@ async def test_rdap_registered_and_free_without_port_43(rdap_server):
     taken = await client.check("Taken.xyz")
     assert taken.available is False and taken.expires == "2027-03-04"
     assert taken.nameservers == ("ns1.host.com", "ns2.host.com") and "registered" in taken.raw
+    assert taken.registrar == "Example Registrar, Inc." and taken.created == "2020-01-02"
+    assert taken.statuses == ("client transfer prohibited", "active") and taken.dnssec == "unsigned"
+    assert taken.source == "rdap"
     free = await client.check("free-name-123.xyz")
     assert free.available is True and free.error is None
     await client.check("other.online")
@@ -389,6 +397,32 @@ def test_trabis_whois_format():
     reply = ("** Domain Name: google.com.tr\nFrozen Status: -\n** Registrant:\n   Google LLC\n"
              "** Additional Info:\nCreated on..............: 2001-Aug-23.\nExpires on..............: 2027-Aug-22.\n")
     assert whois.parse_availability(reply) is False
-    assert whois.parse_expiry(reply) == "2027-Aug-22"
+    assert whois.parse_expiry(reply) == "2027-08-22"
     assert whois.parse_availability('No match found for "zz-free-91.tr"') is True
     assert whois.WhoisClient().servers["tr"] == "whois.trabis.gov.tr"
+
+
+
+def test_whois_details_parsing_and_card():
+    from zoneinfo import ZoneInfo
+
+    from app.services import domains
+
+    reply = ("Domain Name: GOOGLE.COM\nRegistrar: MarkMonitor Inc.\nUpdated Date: 2019-09-09T15:39:04Z\n"
+             "Creation Date: 1997-09-15T04:00:00Z\nRegistry Expiry Date: 2028-09-14T04:00:00Z\n"
+             "Domain Status: clientDeleteProhibited https://icann.org/epp#clientDeleteProhibited\n"
+             "Domain Status: clientTransferProhibited https://icann.org/epp#clientTransferProhibited\n"
+             "Name Server: NS1.GOOGLE.COM\nDNSSEC: unsigned\n")
+    details = whois.parse_details(reply)
+    assert details == {"registrar": "MarkMonitor Inc.", "created": "1997-09-15", "updated": "2019-09-09",
+                       "statuses": ("clientDeleteProhibited", "clientTransferProhibited"), "dnssec": "unsigned"}
+    assert whois.parse_details("last-updated:\t2024-06-01\nexpire-date:\t2027-03-14\n")["updated"] == "2024-06-01"
+    assert whois.normalize_date("22-Aug-2027") == "2027-08-22"
+    result = whois.WhoisResult("google.com", False, "x", expires="2028-09-14", nameservers=("ns1.google.com",),
+                               source="whois", **details)
+    card = domains.whois_details(result, ZoneInfo("Asia/Tehran"))
+    for part in ("MarkMonitor Inc.", "1997-09-15 (1376/06/24)", "2028-09-14", "روز مانده", "قفل حذف",
+                 "قفل انتقال", "DNSSEC: غیرفعال", "ns1.google.com", "منبع استعلام: WHOIS"):
+        assert part in card, part
+    assert domains.whois_details(whois.WhoisResult("free.com", True), None) == ""
+    assert whois.WhoisResult.from_dict(result.to_dict()) == result
