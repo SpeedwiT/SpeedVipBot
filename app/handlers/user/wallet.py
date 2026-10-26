@@ -309,8 +309,13 @@ async def cb_coin(
             await render(call, app, texts.METHOD_UNAVAILABLE, kb.retry_topup())
             return
         except NowPaymentsError as exc:
-            reason = topup.nowpayments_error_text(exc.code)
+            minimum = None
+            if exc.min_usd is not None:
+                minimum = topup.min_toman(exc.min_usd, int(await app.settings.get(K.USD_RATE) or 0))
+            reason = topup.nowpayments_error_text(exc.code, minimum=minimum)
             await render(call, app, texts.GATEWAY_START_FAILED.format(reason=reason), kb.retry_topup())
+            if exc.code not in ("AMOUNT_MINIMAL_ERROR", "network"):
+                await topup.alert_admins_gateway_error(app, call.bot, "NowPayments", exc.code, exc.message)
             return
         await show_crypto_invoice(call, app, invoice)
     finally:

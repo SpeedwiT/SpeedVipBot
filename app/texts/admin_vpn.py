@@ -23,7 +23,8 @@ BTN_REFRESH = "بروزرسانی 🔄"
 BTN_RETRY = "تلاش مجدد 🔄"
 
 BTN_TYPE_MARZBAN = "Marzban"
-BTN_TYPE_XUI = "3x-ui (HMPanel)"
+BTN_TYPE_XUI = "3x-ui (ثنایی)"
+BTN_TYPE_HMPANEL = "HMPanel"
 BTN_TYPE_PASARGUARD = "Pasarguard"
 BTN_SSL_ON = "فعال (پیشنهادی) 🔒"
 BTN_SSL_OFF = "غیرفعال (self-signed) 🔓"
@@ -118,8 +119,8 @@ CHECKED_AT = "🕒 آخرین بررسی: {time}"
 
 # ============================================================== panels
 
-PANEL_TYPE_NAMES = {"marzban": "Marzban", "xui": "3x-ui (HMPanel)", "pasarguard": "Pasarguard"}
-PANEL_TYPE_SHORT = {"marzban": "Marzban", "xui": "3x-ui", "pasarguard": "Pasarguard"}
+PANEL_TYPE_NAMES = {"marzban": "Marzban", "xui": "3x-ui (ثنایی)", "pasarguard": "Pasarguard", "hmpanel": "HMPanel"}
+PANEL_TYPE_SHORT = {"marzban": "Marzban", "xui": "3x-ui", "pasarguard": "Pasarguard", "hmpanel": "HMPanel"}
 
 PANELS_TITLE = "🖧 <b>پنل‌های VPN</b>"
 PANELS_LIST = (
@@ -130,7 +131,7 @@ PANELS_LIST = (
 PANELS_EMPTY = (
     PANELS_TITLE + "\n\n"
     "هنوز هیچ پنلی اضافه نشده است.\n"
-    "برای تحویل خودکار اشتراک‌ها، یک پنل Marzban، 3x-ui (HMPanel) یا Pasarguard اضافه کنید 👇"
+    "برای تحویل خودکار اشتراک‌ها، یک پنل Marzban، 3x-ui (ثنایی)، Pasarguard یا HMPanel اضافه کنید 👇"
 )
 
 ADD_PANEL_TITLE = "➕ <b>افزودن پنل جدید</b>"
@@ -161,8 +162,9 @@ PANEL_ASK_SUB_URL = (
     "اگر رد کنید، از آدرسی که خود پنل برمی‌گرداند استفاده می‌شود."
 )
 PANEL_ASK_SUB_URL_XUI = (
-    "\n\n⚠️ در 3x-ui لینک اشتراک از روی همین آدرس ساخته می‌شود "
-    "(مثلاً <code>https://domain.com:2096/sub</code>)؛ بدون آن فقط کانفیگ‌ها تحویل داده می‌شوند."
+    "\n\nℹ️ در 3x-ui اگر این مرحله را رد کنید، آدرس لینک اشتراک به‌طور خودکار از تنظیمات اشتراک خود پنل "
+    "(Subscription) خوانده می‌شود. فقط اگر لینک اشتراک را پشت دامنه یا پروکسی دیگری منتشر می‌کنید، "
+    "آدرس آن را وارد کنید (مثلاً <code>https://domain.com:2096/sub</code>)."
 )
 PANEL_EDIT_TOKEN = (
     "توکن API جدید را بفرستید.\n"
@@ -224,6 +226,19 @@ CONNECT_FAILED_OPTIONS_ADD = (
 )
 CONNECT_FAILED_OPTIONS_XUI = (
     "می‌توانید دوباره تلاش کنید یا شناسه‌ی اینباندها را دستی وارد کنید و پنل را بدون تست ذخیره کنید."
+)
+CONNECT_FAILED_OPTIONS_HM = (
+    "نشانی پنل، نام کاربری و رمز عبور HMPanel را بررسی کنید و دوباره تلاش کنید "
+    "(HMPanel کلید API ندارد و ربات با همان نام کاربری و رمز وارد پنل می‌شود)."
+)
+INBOUNDS_EMPTY_HM = (
+    "⚠️ <b>هیچ اینباندی در HMPanel پیدا نشد</b>\n\n"
+    "ابتدا در HMPanel سرور 3x-ui را اضافه و همگام‌سازی کنید (اینباندها باید در HMPanel دیده شوند)، "
+    "سپس «دریافت مجدد» را بزنید."
+)
+PANEL_ASK_SUB_URL_HM = (
+    "\n\nℹ️ در HMPanel لینک اشتراک خودِ HMPanel (<code>/s/…</code>) به‌طور خودکار تحویل داده می‌شود؛ "
+    "فقط اگر برای لینک‌ها دامنه‌ی جداگانه دارید، آدرس پایه را وارد کنید."
 )
 CONNECT_FAILED_OPTIONS_EDIT = "می‌توانید دوباره تلاش کنید یا به صفحه‌ی پنل برگردید."
 MANUAL_ASK = (

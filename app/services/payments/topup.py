@@ -16,6 +16,7 @@ import contextlib
 import logging
 import random
 from dataclasses import dataclass, field
+from decimal import ROUND_CEILING, Decimal
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -426,8 +427,17 @@ async def start_nowpayments(app: App, session: AsyncSession, *, user_id: int, am
     """Create the invoice and the NowPayments payment. Raises GatewayUnavailable or NowPaymentsError."""
     if not await nowpayments_ready(app) or coin not in await coins(app):
         raise GatewayUnavailable("nowpayments")
-    api_key = str(await app.settings.get(K.NOWPAYMENTS_API_KEY))
-    usd = usd_from_toman(amount, int(await app.settings.get(K.USD_RATE)))
+    api_key = str(await app.settings.get(K.NOWPAYMENTS_API_KEY)).strip()
+    rate = int(await app.settings.get(K.USD_RATE))
+    usd = usd_from_toman(amount, rate)
+    client = NowPaymentsClient(app.http, api_key)
+    # NowPayments refuses payments below a per-coin minimum (network fees): tell the user the real minimum
+    # instead of creating an invoice that fails.
+    minimum = await client.min_amount_usd(coin)
+    if minimum is not None and usd < minimum:
+        error = NowPaymentsError("AMOUNT_MINIMAL_ERROR", f"minimum {minimum} USD", 400)
+        error.min_usd = minimum
+        raise error
     invoice = await wallet.create_invoice(
         session,
         user_id=user_id,
@@ -439,7 +449,6 @@ async def start_nowpayments(app: App, session: AsyncSession, *, user_id: int, am
         gateway_data={"price_usd": str(usd), "coin": coin},
     )
     await session.commit()
-    client = NowPaymentsClient(app.http, api_key)
     try:
         payment = await client.create_payment(
             price_usd=usd, pay_currency=coin, order_id=invoice.code, description=f"Wallet top-up {invoice.code}"
@@ -473,9 +482,32 @@ def zarinpal_error_text(code: int | None) -> str:
     return "⚠️ " + texts.ZARINPAL_ERRORS.get(code, texts.GATEWAY_ERROR.removeprefix("⚠️ "))
 
 
-def nowpayments_error_text(code: str | None) -> str:
+async def alert_admins_gateway_error(app: App, bot: Bot, gateway: str, code: str | None, message: str) -> None:
+    """Tell the admins (at most once an hour per gateway/code) that a gateway refuses to create payments."""
+    key = f"vipbot:gateway-alert:{gateway}:{code}"
+    try:
+        if not await app.redis.set(key, 1, nx=True, ex=3600):
+            return
+    except Exception:  # Redis hiccup: still tell the admins
+        logger.warning("Could not throttle the gateway alert", exc_info=True)
+    await notify_admins(
+        bot, app, texts.ADMIN_GATEWAY_ERROR.format(gateway=esc(gateway), code=esc(code or "?"), message=esc(message[:300]))
+    )
+
+
+def min_toman(min_usd: Decimal, usd_rate: int) -> int:
+    """USD minimum -> Toman, rounded up to a whole thousand (plus 2% so the rate wobble never refuses it)."""
+    value = int((min_usd * Decimal(usd_rate) * Decimal("1.02")).to_integral_value(rounding=ROUND_CEILING))
+    return -(-value // 1000) * 1000
+
+
+def nowpayments_error_text(code: str | None, *, minimum: int | None = None) -> str:
+    if code == "AMOUNT_MINIMAL_ERROR" and minimum:
+        return "⚠️ " + texts.NOWPAYMENTS_MINIMUM.format(minimum=money(minimum))
     if code in texts.NOWPAYMENTS_ERRORS:
         return "⚠️ " + texts.NOWPAYMENTS_ERRORS[code]  # type: ignore[index]
+    if code and code not in ("network", "invalid_response"):
+        return texts.GATEWAY_ERROR + texts.GATEWAY_ERROR_CODE.format(code=esc(code))
     return texts.GATEWAY_ERROR
 
 

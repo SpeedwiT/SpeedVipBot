@@ -347,3 +347,32 @@ async def test_modern_system_status(session, app, modern):
     status = await client.system_status()
     assert status.version == "3.10.2" and status.users_online == 1
     assert "/panel/api/clients/onlines" in modern.paths("POST")
+
+
+async def test_sub_link_read_from_panel_settings_when_sub_url_is_empty(session, app, classic):
+    """No Sub URL entered by the admin: the link comes from the panel's own subscription settings."""
+    from app.services.panels.xui import sub_base_from_settings
+
+    classic.default_settings = {"subEnable": True, "subURI": "https://sub.example.com:2096/feed/"}
+    client = await client_for(session, app, classic, sub_url=None, options={"inbound_ids": [1]})
+    info = await client.create_user(spec())
+    assert info.sub_url == f"https://sub.example.com:2096/feed/{info.panel_ref}"
+    again = await client.get_user(info.username, panel_ref=info.panel_ref)
+    assert again.sub_url == info.sub_url
+    assert len([p for p in classic.paths("POST") if p.endswith("/defaultSettings")]) == 1  # cached
+
+    # older panels: computed from subDomain / subPort / subPath / TLS like 3x-ui does
+    assert sub_base_from_settings({"subPort": 2096, "subPath": "/sub/", "subDomain": "d.example.com",
+                                   "subCertFile": "/c.pem", "subKeyFile": "/k.pem"}, "https://p.example.com:54321") \
+        == "https://d.example.com:2096/sub/"
+    assert sub_base_from_settings({"subPort": 2096, "subPath": "sub"}, "http://1.2.3.4:2053/x") == "http://1.2.3.4:2096/sub"
+    assert sub_base_from_settings({"subPort": 443, "subPath": "/s/", "subCertFile": "a", "subKeyFile": "b"},
+                                  "https://p.example.com") == "https://p.example.com/s/"
+
+
+async def test_sub_link_disabled_on_panel_falls_back_to_configs(session, app, classic):
+    classic.default_settings = {"subEnable": False, "subURI": ""}
+    classic.all_settings = {"subEnable": False}
+    client = await client_for(session, app, classic, sub_url=None, options={"inbound_ids": [1]})
+    info = await client.create_user(spec())
+    assert info.sub_url is None

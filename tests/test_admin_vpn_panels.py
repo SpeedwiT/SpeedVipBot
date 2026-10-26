@@ -262,7 +262,7 @@ async def test_add_xui_panel_inbound_toggle_selection(admin, session, fake):
     ]
     await start_add(admin, "HM", t.BTN_TYPE_XUI, "https://1.2.3.4:2053/AbCd/panel/inbounds")
     await admin.click(common.BTN_SKIP)  # token
-    assert "بدون آن فقط کانفیگ‌ها" in admin.screen().text  # 3x-ui sub URL hint
+    assert "به‌طور خودکار از تنظیمات اشتراک" in admin.screen().text  # 3x-ui sub URL hint
     await admin.click(common.BTN_SKIP)  # sub URL
     await admin.click(t.BTN_SSL_ON)
     assert "3 اینباند" in admin.screen().text
@@ -288,6 +288,40 @@ async def test_add_xui_panel_inbound_toggle_selection(admin, session, fake):
     # detail shows the inbound names
     await admin.click(t.BTN_PANEL_VIEW)
     assert "VLESS Reality (#1)" in admin.screen().text
+
+
+async def test_add_hmpanel_skips_api_token_and_needs_inbounds(admin, session, fake):
+    fake.inbounds = [
+        InboundInfo("cm1inbound000de", "DE-1 - Germany Reality", "vless", 443),
+        InboundInfo("cm2inbound000nl", "NL-1 - Trojan", "trojan", 8443),
+    ]
+    await start_add(admin, "HMPanel main", t.BTN_TYPE_HMPANEL, "https://hm.example.com/login")
+    screen = admin.screen()  # HMPanel has no API key: straight to the (optional) Sub URL question
+    assert "لینک اشتراک خودِ HMPanel" in screen.text and "توکن" not in screen.text
+    await admin.click(common.BTN_SKIP)  # sub URL
+    await admin.click(t.BTN_SSL_ON)
+    await admin.click(t.BTN_INBOUNDS_DONE)
+    assert t.ERR_SELECT_ONE in admin.alerts()  # at least one inbound
+    await admin.click("DE-1 - Germany Reality")
+    await admin.click(t.BTN_INBOUNDS_DONE)
+    await admin.click(t.BTN_SAVE_PANEL)
+    panel = await only_panel(session)
+    assert panel.type == "hmpanel" and panel.base_url == "https://hm.example.com"
+    assert panel.options["inbound_ids"] == ["cm1inbound000de"] and panel.api_token_enc is None
+    await admin.click(t.BTN_PANEL_VIEW)
+    assert "HMPanel" in admin.screen().text and "DE-1 - Germany Reality" in admin.screen().text
+
+
+async def test_hmpanel_connect_failure_only_offers_retry(admin, session, fake):
+    url = "https://hm2.example.com"
+    fake.fail[url] = PanelError("login failed: Invalid credentials")
+    await start_add(admin, "HM2", t.BTN_TYPE_HMPANEL, url)
+    await admin.click(common.BTN_SKIP)  # sub URL
+    await admin.click(t.BTN_SSL_ON)
+    screen = admin.screen()
+    assert "Invalid credentials" in screen.text and "نام کاربری و رمز عبور HMPanel" in screen.text
+    assert t.BTN_SAVE_WITHOUT_TEST not in screen.labels() and t.BTN_MANUAL_INBOUND not in screen.labels()
+    assert t.BTN_RETRY in screen.labels()
 
 
 async def test_connect_failure_retry_and_save_without_test(admin, session, fake):

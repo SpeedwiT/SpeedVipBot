@@ -1,4 +1,4 @@
-"""Common interface every VPN panel client implements (Marzban, 3x-ui, Pasarguard).
+"""Common interface every VPN panel client implements (Marzban, 3x-ui, Pasarguard, HMPanel).
 
 Contract:
   * All sizes are bytes, all times are timezone-aware UTC datetimes; `None` means unlimited.
@@ -147,8 +147,10 @@ class PanelClient(ABC):
         *,
         data_limit_bytes: int | None = None,
         users_limit: int | None = None,
+        expire_at: datetime | None = None,
     ) -> AdminAccount:
-        """Create a non-sudo admin (reseller) account. Raise NotSupported where the panel can't."""
+        """Create a non-sudo admin (reseller) account. Raise NotSupported where the panel can't.
+        `expire_at` is applied by panels that support admin expiry (HMPanel); others ignore it."""
         raise NotSupported(f"{self.panel.type} panels have no admin-account API")
 
     async def delete_admin(self, username: str) -> None:
@@ -168,7 +170,7 @@ def register(panel_type: str):
 
 def get_client(panel: Panel, app: App) -> PanelClient:
     # Import the implementations so they register themselves.
-    from app.services.panels import marzban, pasarguard, xui  # noqa: F401
+    from app.services.panels import hmpanel, marzban, pasarguard, xui  # noqa: F401
 
     try:
         cls = _REGISTRY[panel.type]

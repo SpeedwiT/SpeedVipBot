@@ -76,6 +76,7 @@ PANEL_TYPE_BUTTONS = (
     (PanelType.MARZBAN.value, t.BTN_TYPE_MARZBAN),
     (PanelType.XUI.value, t.BTN_TYPE_XUI),
     (PanelType.PASARGUARD.value, t.BTN_TYPE_PASARGUARD),
+    (PanelType.HMPANEL.value, t.BTN_TYPE_HMPANEL),
 )
 
 

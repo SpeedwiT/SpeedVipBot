@@ -242,6 +242,18 @@ COIN_NETWORKS: dict[str, str] = {
 
 # ---- gateway results ----
 GATEWAY_ERROR = "⚠️ ارتباط با درگاه پرداخت برقرار نشد. لطفاً چند دقیقه دیگر دوباره تلاش کنید."
+ADMIN_GATEWAY_ERROR = (
+    "⚠️ <b>خطای درگاه {gateway}</b>\n\n"
+    "درگاه هنگام صدور فاکتور برای کاربر خطا داد و فاکتور صادر نشد.\n"
+    "کد خطا: <code>{code}</code>\n"
+    "پیام درگاه: {message}\n\n"
+    "تنظیمات درگاه (API Key، ارزها و نرخ دلار) را در «مالی و پرداخت» بررسی کنید."
+)
+GATEWAY_ERROR_CODE = "\nکد خطای درگاه: <code>{code}</code>"
+NOWPAYMENTS_MINIMUM = (
+    "حداقل مبلغ قابل پرداخت با این ارز <b>{minimum}</b> است (به‌خاطر کارمزد شبکه). "
+    "لطفاً مبلغ بیشتری وارد کنید یا ارز دیگری انتخاب کنید."
+)
 GATEWAY_START_FAILED = (
     "⚠️ <b>ساخت فاکتور پرداخت ناموفق بود</b>\n\n"
     "{reason}\n\n"
@@ -642,6 +654,12 @@ ASK_API_KEY = (
 )
 BAD_API_KEY = "❗️ API Key معتبر نیست (بدون فاصله و بین 16 تا 128 کاراکتر)."
 API_KEY_SAVED = "✅ API Key ذخیره شد."
+API_KEY_VERIFIED = "🔐 کلید با موفقیت توسط NowPayments تأیید شد."
+API_KEY_UNVERIFIED = "⚠️ ارتباط با NowPayments برای بررسی کلید برقرار نشد؛ کلید ذخیره شد، بعداً با یک فاکتور آزمایشی بررسی کنید."
+API_KEY_REJECTED = (
+    "❗️ NowPayments این کلید را نپذیرفت (کد: <code>{code}</code> {message}).\n"
+    "مطمئن شوید «API Key» را از بخش Store Settings → API keys کپی کرده‌اید (نه IPN Secret یا Public Key)."
+)
 ASK_USD_RATE = (
     "💵 <b>نرخ دلار</b>\n\n"
     "نرخ فعلی: <b>{rate}</b>\n\n"

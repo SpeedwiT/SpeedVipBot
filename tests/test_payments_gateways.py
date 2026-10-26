@@ -259,6 +259,28 @@ async def test_nowpayments_amount_too_small(tg, app, session, fake_nowpayments):
     assert await invoices(session) == []
 
 
+async def test_nowpayments_minimum_checked_before_invoice(tg, app, session, fake_nowpayments):
+    fake_nowpayments.min_usd = 19.6  # USDT TRC20 needs about $20 because of network fees
+    await _crypto_invoice(tg, app)
+    text = tg.screen().text
+    assert "حداقل مبلغ قابل پرداخت با این ارز" in text and "2,000,000 تومان" in text  # 19.6$ x 100,000 (+2%)
+    assert fake_nowpayments.created == [] and await invoices(session) == []
+    # minimum unavailable: the payment is still tried
+    fake_nowpayments.min_usd = None
+    await _crypto_invoice(tg, app)
+    assert len(fake_nowpayments.created) == 1
+
+
+async def test_nowpayments_unknown_error_shows_code_and_alerts_admins(tg, app, session, fake_nowpayments, mock_session):
+    from aiogram.methods import SendMessage
+
+    fake_nowpayments.create_error = (400, "PAYOUT_WALLET_NOT_SET")
+    await _crypto_invoice(tg, app)
+    assert "PAYOUT_WALLET_NOT_SET" in tg.screen().text and await invoices(session) == []
+    alerts = [r for r in mock_session.requests if isinstance(r, SendMessage) and int(r.chat_id) == 1000]
+    assert alerts and "خطای درگاه NowPayments" in alerts[-1].text
+
+
 def test_usd_conversion_rounds_up():
     assert str(nowpayments.usd_from_toman(150_000, 100_000)) == "1.50"
     assert str(nowpayments.usd_from_toman(100_001, 100_000)) == "1.01"

@@ -33,11 +33,18 @@ class FakePanelClient:
         self.panels: list[Panel] = []
 
     async def create_admin(
-        self, username: str, password: str, *, data_limit_bytes: int | None = None, users_limit: int | None = None
+        self,
+        username: str,
+        password: str,
+        *,
+        data_limit_bytes: int | None = None,
+        users_limit: int | None = None,
+        expire_at: datetime | None = None,
     ) -> AdminAccount:
         self.calls.append(
             {"username": username, "password": password, "data_limit_bytes": data_limit_bytes, "users_limit": users_limit}
         )
+        self.expire_at = expire_at
         if self.error is not None:
             raise self.error
         if username in self.taken:

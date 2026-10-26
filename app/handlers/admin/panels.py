@@ -89,6 +89,15 @@ STEP_OF = {
 # ================================================================= helpers
 
 
+# Panel types whose users must be attached to chosen inbounds (no "all inbounds" default).
+NEEDS_INBOUNDS = frozenset({PanelType.XUI.value, PanelType.HMPANEL.value})
+SUB_URL_HINTS = {PanelType.XUI.value: t.PANEL_ASK_SUB_URL_XUI, PanelType.HMPANEL.value: t.PANEL_ASK_SUB_URL_HM}
+
+
+def data_type(data: dict[str, Any]) -> str:
+    return str(data.get("type") or "")
+
+
 def _type_name(panel_type: str) -> str:
     return t.PANEL_TYPE_NAMES.get(panel_type, panel_type)
 
@@ -150,6 +159,8 @@ def normalize_url(text: str | None, panel_type: str | None = None) -> str | None
             path = path[: -len("/login")]
     elif panel_type in (PanelType.MARZBAN.value, PanelType.PASARGUARD.value):
         path = _cut_suffix(path, "/dashboard")
+    elif panel_type == PanelType.HMPANEL.value:
+        path = ""  # HMPanel is served from the domain root (its API lives under /api)
     return f"{parts.scheme.lower()}://{parts.netloc}{path.rstrip('/')}"
 
 
@@ -272,7 +283,7 @@ def _inbounds_of(panel: Panel) -> str:
             esc(f"{labels[str(i)]} (#{i})") if str(i) in labels else esc(f"#{i}") for i in ids
         )
 
-    if panel.type == PanelType.XUI.value:
+    if panel.type in NEEDS_INBOUNDS:
         ids = options.get("inbound_ids") or []
         return named(ids) if ids else t.INBOUNDS_MISSING
     if panel.type == PanelType.MARZBAN.value:
@@ -285,7 +296,7 @@ def _inbounds_of(panel: Panel) -> str:
 
 def _current_selection(panel: Panel) -> set[str]:
     options = panel.options or {}
-    if panel.type == PanelType.XUI.value:
+    if panel.type in NEEDS_INBOUNDS:
         return {str(i) for i in options.get("inbound_ids") or []}
     if panel.type == PanelType.MARZBAN.value:
         return {str(tag) for tags in (options.get("inbounds") or {}).values() for tag in (tags or [])}
@@ -300,7 +311,7 @@ def build_options(
     manual_ids: list[int],
     base: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Panel.options for the panel clients: `verify_ssl` plus `inbound_ids` (3x-ui),
+    """Panel.options for the panel clients: `verify_ssl` plus `inbound_ids` (3x-ui ints, HMPanel strings),
     `inbounds` {protocol: [tags]} (Marzban) or `group_ids` (Pasarguard); `inbound_labels` for display."""
     options = {k: v for k, v in (base or {}).items() if k not in ("inbound_ids", "inbounds", "group_ids", "inbound_labels")}
     options["verify_ssl"] = bool(verify_ssl)
@@ -317,6 +328,14 @@ def build_options(
                     ids.append(number)
                     labels[str(number)] = str(item.get("name") or number)
         options["inbound_ids"] = ids
+    elif panel_type == PanelType.HMPANEL.value:
+        hm_ids: list[str] = []
+        for item in chosen:
+            key = str(item["id"])
+            if key not in hm_ids:
+                hm_ids.append(key)
+                labels[key] = str(item.get("name") or key)
+        options["inbound_ids"] = hm_ids
     elif panel_type == PanelType.MARZBAN.value:
         if chosen:
             grouped: dict[str, list[str]] = {}
@@ -784,7 +803,7 @@ async def _ask(event: Message | CallbackQuery, app: App, state: FSMContext, targ
     elif target == PanelForm.token:
         text, markup = t.PANEL_ASK_TOKEN, panel_form_step(cancel, skip=True)
     elif target == PanelForm.sub_url:
-        text = t.PANEL_ASK_SUB_URL + (t.PANEL_ASK_SUB_URL_XUI if data.get("type") == PanelType.XUI.value else "")
+        text = t.PANEL_ASK_SUB_URL + SUB_URL_HINTS.get(data.get("type") or "", "")
         markup = panel_form_step(cancel, skip=True)
     else:
         text, markup = t.PANEL_ASK_SSL, panel_ssl(cancel)
@@ -849,6 +868,10 @@ async def msg_password(message: Message, app: App, session: AsyncSession, state:
         await _ask(message, app, state, PanelForm.password, error=error, secret=True)
         return
     await state.update_data(password_enc=value)
+    if data_type(await state.get_data()) == PanelType.HMPANEL.value:
+        await state.update_data(api_token_enc=None)  # HMPanel has no API key: username/password only
+        await _ask(message, app, state, PanelForm.sub_url, secret=True)
+        return
     await _ask(message, app, state, PanelForm.token, secret=True)
 
 
@@ -955,15 +978,18 @@ async def connect_and_fetch(event: Message | CallbackQuery, app: App, session: A
 
 async def _show_failed(event: Message | CallbackQuery, app: App, data: dict[str, Any]) -> None:
     is_xui = data.get("type") == PanelType.XUI.value
+    is_hm = data.get("type") == PanelType.HMPANEL.value
     if data.get("mode") == "edit":
         options = t.CONNECT_FAILED_OPTIONS_EDIT
+    elif is_hm:
+        options = t.CONNECT_FAILED_OPTIONS_HM
     else:
         options = t.CONNECT_FAILED_OPTIONS_XUI if is_xui else t.CONNECT_FAILED_OPTIONS_ADD
     text = _prefix(data) + t.CONNECT_FAILED.format(error=data.get("connect_error") or t.ERR_UNREACHABLE, options=options)
     kb = Kb().row(blue(t.BTN_RETRY, AvPanelFormCB(action="refetch")))
     if is_xui:
         kb.row(green(t.BTN_MANUAL_INBOUND, AvPanelFormCB(action="manual")))
-    elif data.get("mode") != "edit":
+    elif data.get("mode") != "edit" and not is_hm:
         kb.row(green(t.BTN_SAVE_WITHOUT_TEST, AvPanelFormCB(action="nosave")))
     kb.cancel(_cancel_cb(data))
     await render(event, app, text, kb.markup())
@@ -974,7 +1000,7 @@ def _selected_names(data: dict[str, Any]) -> str:
     names = [esc(fit(_inbound_label(items[i]), 40)) for i in sorted(data.get("selected") or []) if 0 <= i < len(items)]
     if names:
         return "، ".join(names[:15]) + ("، …" if len(names) > 15 else "")
-    return t.NONE if data.get("type") == PanelType.XUI.value else t.ALL_INBOUNDS
+    return t.NONE if data.get("type") in NEEDS_INBOUNDS else t.ALL_INBOUNDS
 
 
 async def _show_pick(event: Message | CallbackQuery, app: App, data: dict[str, Any]) -> None:
@@ -991,7 +1017,11 @@ async def _show_pick(event: Message | CallbackQuery, app: App, data: dict[str, A
         )
         await render(event, app, _prefix(data) + t.INBOUNDS_EMPTY_XUI, kb.markup())
         return
-    hint = t.INBOUNDS_HINT_XUI if panel_type == PanelType.XUI.value else t.INBOUNDS_HINT_ALL.format(word=word)
+    if not items and panel_type == PanelType.HMPANEL.value:
+        kb = Kb().row(blue(t.BTN_REFETCH, AvPanelFormCB(action="refetch"))).cancel(cancel)
+        await render(event, app, _prefix(data) + t.INBOUNDS_EMPTY_HM, kb.markup())
+        return
+    hint = t.INBOUNDS_HINT_XUI if panel_type in NEEDS_INBOUNDS else t.INBOUNDS_HINT_ALL.format(word=word)
     text = _prefix(data) + t.INBOUNDS_PICK.format(
         count=len(items), word=word, hint=hint, selected=_selected_names(data)
     )
@@ -1044,7 +1074,7 @@ async def cb_refetch(call: CallbackQuery, app: App, session: AsyncSession, state
 @router.callback_query(AvPanelFormCB.filter(F.action == "done"), StateFilter(PanelInbounds.pick))
 async def cb_inbound_done(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
     data = await state.get_data()
-    if data.get("type") == PanelType.XUI.value and not data.get("selected"):
+    if data.get("type") in NEEDS_INBOUNDS and not data.get("selected"):
         await _toast(call, t.ERR_SELECT_ONE, alert=True)
         return
     await state.update_data(manual_ids=[])
@@ -1054,8 +1084,8 @@ async def cb_inbound_done(call: CallbackQuery, app: App, session: AsyncSession, 
 @router.callback_query(AvPanelFormCB.filter(F.action == "nosave"), StateFilter(PanelInbounds.failed))
 async def cb_save_without_test(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
     data = await state.get_data()
-    if data.get("mode") == "edit" or data.get("type") == PanelType.XUI.value:
-        await _show_failed(call, app, data)  # 3x-ui needs inbound IDs: use manual entry
+    if data.get("mode") == "edit" or data.get("type") in NEEDS_INBOUNDS:
+        await _show_failed(call, app, data)  # 3x-ui / HMPanel need inbound IDs (3x-ui: manual entry)
         return
     await state.update_data(inbounds=[], selected=[], manual_ids=[], tested=False)
     await _inbounds_chosen(call, app, session, state)
@@ -1261,7 +1291,11 @@ QUESTIONS = {
 
 async def show_edit_menu(event: Message | CallbackQuery, app: App, panel: Panel) -> None:
     kb = Kb()
-    buttons = [blue(label, AvPanelCB(action="edit_field", id=panel.id, arg=field)) for field, label in EDIT_FIELDS]
+    buttons = [
+        blue(label, AvPanelCB(action="edit_field", id=panel.id, arg=field))
+        for field, label in EDIT_FIELDS
+        if not (field == "api_token" and panel.type == PanelType.HMPANEL.value)
+    ]
     kb.rows(buttons, width=2)
     ssl_on = (panel.options or {}).get("verify_ssl", True)
     kb.row(
@@ -1313,8 +1347,8 @@ def _current_text(panel: Panel, field: str) -> str:
 async def _ask_edit(event: Message | CallbackQuery, app: App, panel: Panel, field: str, *, error: str | None = None, secret: bool = False) -> None:
     label = t.PANEL_FIELD_LABELS[field]
     question = QUESTIONS[field]
-    if field == "sub_url" and panel.type == PanelType.XUI.value:
-        question += t.PANEL_ASK_SUB_URL_XUI
+    if field == "sub_url":
+        question += SUB_URL_HINTS.get(panel.type, "")
     text = t.PANEL_EDIT_ASK.format(label=label, name=esc(panel.name), current=_current_text(panel, field), question=question)
     if error:
         text = f"{error}\n\n{text}"

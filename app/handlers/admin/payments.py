@@ -28,6 +28,7 @@ from app.keyboards import wallet as kb
 from app.keyboards.common import AdminCB, AdminListCB
 from app.services import wallet as wallet_service
 from app.services.payments import topup
+from app.services.payments.nowpayments import NowPaymentsClient, NowPaymentsError
 from app.services.settings import K
 from app.states.wallet import CardForm, InvoiceAdminForm, PaymentSettingsForm
 from app.texts import common
@@ -701,9 +702,20 @@ async def msg_np_key(message: Message, app: App, state: FSMContext) -> None:
     if not API_KEY_RE.fullmatch(value):
         await render(message, app, _with_note(texts.BAD_API_KEY, texts.ASK_API_KEY), kb.form_cancel("np"), delete_user_message=True)
         return
+    # Check the key with NowPayments before saving it (a wrong key = every crypto invoice fails later).
+    try:
+        await NowPaymentsClient(app.http, value).check_api_key()
+        note = texts.API_KEY_SAVED + "\n" + texts.API_KEY_VERIFIED
+    except NowPaymentsError as exc:
+        if exc.code == "network" or (exc.status or 0) >= 500:
+            note = texts.API_KEY_SAVED + "\n" + texts.API_KEY_UNVERIFIED
+        else:
+            error = texts.API_KEY_REJECTED.format(code=esc(exc.code or "?"), message=esc((exc.message or "")[:200]))
+            await render(message, app, _with_note(error, texts.ASK_API_KEY), kb.form_cancel("np"), delete_user_message=True)
+            return
     await app.settings.set(K.NOWPAYMENTS_API_KEY, value)
     await state.clear()
-    await show_nowpayments(message, app, texts.API_KEY_SAVED, delete_user_message=True)
+    await show_nowpayments(message, app, note, delete_user_message=True)
 
 
 @router.callback_query(kb.PayAdminCB.filter(F.action == "np_rate"))

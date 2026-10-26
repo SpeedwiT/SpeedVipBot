@@ -520,3 +520,21 @@ async def test_menu_entry_and_back_navigation(tg):
 
 def test_reseller_account_row_has_no_plain_password_column():
     assert "password" not in ResellerAccount.__table__.columns
+
+
+
+async def test_hmpanel_reseller_is_delivered_automatically_with_expiry(tg, app, session, fake_panel):
+    """HMPanel resellers are created through its admin API (username/password login), with the period."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.db.enums import PanelType
+
+    await setup_shop(session, app, panel_type=PanelType.HMPANEL.value, days=30)
+    await open_product(tg)
+    await tg.click(texts.BTN_BUY)
+    await tg.send("shop12")
+    await tg.click(texts.BTN_PAY)
+    assert "پنل نمایندگی شما آماده است" in tg.screen().text
+    assert fake_panel.calls[0]["username"] == "shop12"
+    expected = datetime.now(UTC) + timedelta(days=30)
+    assert abs((fake_panel.expire_at - expected).total_seconds()) < 120

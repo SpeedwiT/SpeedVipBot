@@ -1,4 +1,4 @@
-"""3x-ui (MHSanaei) panel client - also HMPanel / Sanaei forks that keep the 3x-ui API.
+"""3x-ui (MHSanaei) panel client - also forks that keep the 3x-ui API (HMPanel has its own client: hmpanel.py).
 
 Two API generations are supported and detected automatically (cached per panel):
 
@@ -22,7 +22,8 @@ Every response is `{"success": bool, "msg": str, "obj": ...}`; limits are `total
 
 Panel options: `inbound_ids: list[int]` (required), `verify_ssl` (default true), `flow` (VLESS flow for new
 clients; classic API default: the flow most existing clients of that inbound use).
-`panel_ref` = the shared `subId`. Subscription link = `{panel.sub_url}/{subId}` (None without `sub_url`).
+`panel_ref` = the shared `subId`. Subscription link = `{base}/{subId}`; base = `panel.sub_url`, or (when empty)
+the panel's own subscription settings (`/panel/setting/defaultSettings` `subURI`, else `/panel/setting/all`).
 """
 
 from __future__ import annotations
@@ -77,6 +78,31 @@ MODERN_CLIENT_FIELDS = (
     "trafficResetDay", "secret", "adTag",
 )  # fields of a v3 client record that its update endpoint accepts back unchanged
 
+
+SUB_BASE_TTL = 600.0
+
+
+def sub_base_from_settings(settings: dict[str, Any], panel_url: str) -> str:
+    """Subscription base like 3x-ui's `BuildSubURIBase(host) + subPath` (configured `subURI` wins)."""
+    from urllib.parse import urlsplit
+
+    configured = str(settings.get("subURI") or "").strip()
+    if configured:
+        return configured
+    host = str(settings.get("subDomain") or "").strip() or (urlsplit(panel_url).hostname or "")
+    if not host:
+        return ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"  # IPv6
+    tls = bool(str(settings.get("subCertFile") or "").strip() and str(settings.get("subKeyFile") or "").strip())
+    scheme = "https" if tls else "http"
+    port = to_int(settings.get("subPort")) or (443 if tls else 80)
+    path = str(settings.get("subPath") or "/sub/").strip() or "/sub/"
+    if not path.startswith("/"):
+        path = "/" + path
+    if (port == 443 and tls) or (port == 80 and not tls):
+        return f"{scheme}://{host}{path}"
+    return f"{scheme}://{host}:{port}{path}"
 
 class XuiFailure(PanelError):
     """The panel answered `success: false`; `msg` is its message."""
@@ -267,10 +293,40 @@ class XuiClient(HttpPanelClient):
             raise PanelError("list inbounds: unexpected response from the panel")
         return [i for i in obj if isinstance(i, dict) and i.get("id") is not None]
 
-    def _sub_url(self, sub_id: str | None) -> str | None:
-        if not sub_id or not self.panel.sub_url:
+    async def _sub_base(self) -> str | None:
+        """Base of the subscription links: the panel's `sub_url`, otherwise read from the 3x-ui settings
+        (`subURI`, or `subDomain`/`subPort`/`subPath`/TLS like 3x-ui's own Client Information page).
+        Cached per panel for 10 minutes; None when subscriptions are disabled on the panel."""
+        if self.panel.sub_url and self.panel.sub_url.strip():
+            return self.panel.sub_url.strip()
+        facts = panel_facts(self.key)
+        cached = facts.get("sub_base")
+        if cached is not None and time.monotonic() - facts.get("sub_base_at", 0.0) < SUB_BASE_TTL:
+            return cached or None
+        base = ""
+        try:
+            base = await self._detect_sub_base()
+        except Exception:  # never fail a delivery because of this; the configs are delivered anyway
+            logger.warning("Panel #%s: could not read the subscription settings", self.panel.id, exc_info=True)
+        facts["sub_base"], facts["sub_base_at"] = base, time.monotonic()
+        return base or None
+
+    async def _detect_sub_base(self) -> str:
+        defaults = await self._obj("POST", "/panel/setting/defaultSettings", "read settings", missing_ok=True)
+        if isinstance(defaults, dict) and defaults.get("subEnable") is not False and str(defaults.get("subURI") or "").strip():
+            return str(defaults["subURI"]).strip()
+        settings = await self._obj("POST", "/panel/setting/all", "read settings", missing_ok=True)
+        if not isinstance(settings, dict) or not settings.get("subEnable"):
+            return ""
+        return sub_base_from_settings(settings, self.panel.base_url)
+
+    async def _sub_url(self, sub_id: str | None) -> str | None:
+        if not sub_id:
             return None
-        return f"{self.panel.sub_url.strip().rstrip('/')}/{sub_id}"
+        base = await self._sub_base()
+        if not base:
+            return None
+        return f"{base.rstrip('/')}/{sub_id}"
 
     def _flow_option(self) -> str:
         return str(self.options.get("flow") or "").strip()
@@ -293,7 +349,7 @@ class XuiClient(HttpPanelClient):
     async def get_user(self, username: str, panel_ref: str | None = None) -> VpnUserInfo:
         if await self._modern():
             return await self._modern_get(username)
-        return self._classic_info(username, panel_ref, await self._classic_find(username, panel_ref))
+        return await self._classic_info(username, panel_ref, await self._classic_find(username, panel_ref))
 
     async def renew_user(
         self,
@@ -396,7 +452,7 @@ class XuiClient(HttpPanelClient):
 
     # ======================================================================== clients API (v3.1+)
 
-    def _modern_info(self, payload: Any, traffic: Any = None, links: Any = None) -> VpnUserInfo:
+    async def _modern_info(self, payload: Any, traffic: Any = None, links: Any = None) -> VpnUserInfo:
         record = payload.get("client") if isinstance(payload, dict) else None
         if not isinstance(record, dict) or not record.get("email"):
             raise PanelError("get client: unexpected response from the panel")
@@ -414,7 +470,7 @@ class XuiClient(HttpPanelClient):
             used_bytes=max(used, 0),
             data_limit_bytes=limit_or_none(total),
             expire_at=from_ms(expiry),
-            sub_url=self._sub_url(sub_id),
+            sub_url=await self._sub_url(sub_id),
             links=[str(link) for link in links if link] if isinstance(links, list) else [],
             panel_ref=sub_id or (str(record.get("uuid") or "") or None),
             online_at=from_ms(traffic.get("lastOnline")),
@@ -444,7 +500,7 @@ class XuiClient(HttpPanelClient):
         traffic, links = await asyncio.gather(
             optional(f"/panel/api/clients/traffic/{email}"), optional(f"/panel/api/clients/links/{email}")
         )
-        return self._modern_info(payload, traffic, links)
+        return await self._modern_info(payload, traffic, links)
 
     async def _modern_create(self, spec: VpnUserSpec) -> VpnUserInfo:
         sub_id = random_sub_id()
@@ -474,7 +530,7 @@ class XuiClient(HttpPanelClient):
             logger.warning("Panel #%s: created %s but could not read it back: %s", self.panel.id, spec.username, exc)
             return VpnUserInfo(
                 username=spec.username, status="active", used_bytes=0, data_limit_bytes=spec.data_limit_bytes or None,
-                expire_at=from_ms(to_ms(spec.expire_at)), sub_url=self._sub_url(sub_id), panel_ref=sub_id,
+                expire_at=from_ms(to_ms(spec.expire_at)), sub_url=await self._sub_url(sub_id), panel_ref=sub_id,
             )
 
     async def _modern_renew(
@@ -558,7 +614,7 @@ class XuiClient(HttpPanelClient):
             used_bytes=0,
             data_limit_bytes=spec.data_limit_bytes or None,
             expire_at=from_ms(to_ms(spec.expire_at)),
-            sub_url=self._sub_url(sub_id),
+            sub_url=await self._sub_url(sub_id),
             panel_ref=sub_id,
         )
 
@@ -583,7 +639,7 @@ class XuiClient(HttpPanelClient):
             return []
         return primary + [m for m in siblings if sub_id and str(m[1].get("subId") or "") == sub_id]
 
-    def _classic_info(
+    async def _classic_info(
         self, username: str, panel_ref: str | None, matches: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]]
     ) -> VpnUserInfo:
         if not matches:
@@ -601,7 +657,7 @@ class XuiClient(HttpPanelClient):
             used_bytes=used,
             data_limit_bytes=limit_or_none(total),
             expire_at=from_ms(expiry),
-            sub_url=self._sub_url(sub_id),
+            sub_url=await self._sub_url(sub_id),
             panel_ref=sub_id or (str(client.get("id") or "") or None),
             online_at=from_ms(online),
         )
@@ -621,7 +677,7 @@ class XuiClient(HttpPanelClient):
             if reset:
                 email = path_quote(str(client.get("email")))
                 await self._obj("POST", f"/panel/api/inbounds/{inbound_id}/resetClientTraffic/{email}", "reset traffic")
-        return self._classic_info(username, panel_ref, await self._classic_find(username, panel_ref))
+        return await self._classic_info(username, panel_ref, await self._classic_find(username, panel_ref))
 
     async def _classic_remove(self, inbound: dict[str, Any], client: dict[str, Any], *, quiet: bool = False) -> None:
         inbound_id = to_int(inbound["id"])
