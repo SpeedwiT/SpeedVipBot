@@ -51,6 +51,7 @@ from app.services.panels.base import (
     InboundInfo,
     PanelError,
     PanelStatus,
+    PanelTimeout,
     UserExists,
     UserNotFound,
     VpnUserInfo,
@@ -68,6 +69,9 @@ def _from_ms(value: Any) -> datetime | None:
     if ms <= 0:
         return None
     return datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
+
+
+ADMIN_CREATE_TIMEOUT = 60.0  # seconds; creating a reseller can take HMPanel longer than a normal call
 
 
 @register(PanelType.HMPANEL.value)
@@ -336,11 +340,18 @@ class HmPanelClient(BearerPanelClient):
             "inboundIds": self._inbound_ids(),
             "permissions": [],
         }
-        resp = await self._call("POST", f"{self.api}/admins", json_body=payload)
-        if resp.status == 409:
-            raise UserExists(f"admin {username!r} already exists on the panel")
-        if not resp.ok:
-            raise self._fail(resp, "create admin")
+        try:
+            resp = await self._call("POST", f"{self.api}/admins", json_body=payload, timeout_s=ADMIN_CREATE_TIMEOUT)
+        except PanelTimeout:
+            # HMPanel can be slow to answer while it still creates the account: look before giving up.
+            if await self._find_admin(username) is None:
+                raise
+            logger.warning("Panel #%s: admin %s was created although the panel answered late", self.panel.id, username)
+        else:
+            if resp.status == 409:
+                raise UserExists(f"admin {username!r} already exists on the panel")
+            if not resp.ok:
+                raise self._fail(resp, "create admin")
         return AdminAccount(
             username=username,
             password=password,
@@ -348,6 +359,15 @@ class HmPanelClient(BearerPanelClient):
             data_limit_bytes=data_limit_bytes or None,
             users_limit=users_limit or None,
         )
+
+    async def _find_admin(self, username: str) -> dict[str, Any] | None:
+        resp = await self._call("GET", f"{self.api}/admins", params={"search": username, "limit": 100})
+        data = self._expect(resp, "search admins")
+        rows = data.get("data") if isinstance(data, dict) else data
+        for row in rows if isinstance(rows, list) else []:
+            if isinstance(row, dict) and str(row.get("username") or "").lower() == username.lower():
+                return row
+        return None
 
     async def delete_admin(self, username: str) -> None:
         resp = await self._call("GET", f"{self.api}/admins", params={"search": username, "limit": 100})

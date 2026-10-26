@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -56,7 +57,7 @@ R = kb.ResellerCB
 KIND = ProductKind.RESELLER
 PAGE = 10
 AUTO_PANEL_TYPES = frozenset({PanelType.MARZBAN.value, PanelType.PASARGUARD.value, PanelType.HMPANEL.value})
-API_TIMEOUT = 60  # seconds for one create_admin call
+API_TIMEOUT = 90  # seconds for one create_admin call (HMPanel may take up to 60 s, then a lookup)
 USERNAME_RETRIES = 2  # extra random usernames tried when the panel says the username exists
 DELIVERY_LOCK = "vipbot:reseller:deliver:{id}"
 DELIVERY_LOCK_TTL = 4 * API_TIMEOUT
@@ -317,7 +318,8 @@ async def _deliver_automatically(
     days = product.days or 0
     expire_at = datetime.now(timezone.utc) + timedelta(days=days) if days > 0 else None
     username = account.username if account.username and valid_username(account.username) else random_username()
-    password = random_password()
+    chosen = decrypt_password(app, account) if account.password_enc else None
+    password = chosen if chosen and valid_panel_password(chosen, panel.type) else random_password()
     await session.commit()  # never keep a transaction (and row locks) open during the API call
 
     client: PanelClient | None = None
@@ -593,6 +595,43 @@ async def reseller_discount_input(
 # ======================================================================= purchase
 
 
+PASSWORD_RE = re.compile(r"^[A-Za-z0-9!@#$%^&*._-]{8,64}$")
+
+
+STRICT_PASSWORD_PANELS = {PanelType.PASARGUARD.value}  # >= 12 chars, 2 upper, 2 lower, 2 digits, 1 symbol
+
+
+def valid_panel_password(value: str, panel_type: str | None = None) -> bool:
+    if not PASSWORD_RE.match(value or ""):
+        return False
+    if panel_type in STRICT_PASSWORD_PANELS:
+        return (
+            len(value) >= 12
+            and sum(c.isupper() for c in value) >= 2
+            and sum(c.islower() for c in value) >= 2
+            and sum(c.isdigit() for c in value) >= 2
+            and any(not c.isalnum() for c in value)
+        )
+    return True
+
+
+async def _ask_password(
+    event: CallbackQuery | Message,
+    app: App,
+    state: FSMContext,
+    product: Product,
+    username: str,
+    error: str | None = None,
+    panel_type: str | None = None,
+) -> None:
+    await state.set_state(ResellerBuy.password)
+    await state.update_data(rs_buy=product.id, rs_user=username)
+    text = texts.PASSWORD_PROMPT.format(title=esc(product.title), username=esc(username))
+    if panel_type in STRICT_PASSWORD_PANELS:
+        text += texts.PASSWORD_RULES_STRICT
+    await render(event, app, f"{error}\n\n{text}" if error else text, kb.password_kb(product.id))
+
+
 def _username_prompt(product: Product, error: str | None = None) -> str:
     text = texts.USERNAME_PROMPT.format(title=esc(product.title))
     return f"{error}\n\n{text}" if error else text
@@ -606,7 +645,9 @@ async def _show_confirm(
     user: User,
     product: Product,
     username: str | None,
+    password_enc: str | None = None,
 ) -> None:
+    """`password_enc`: the encrypted panel password the user chose (None = a random one)."""
     quote = await _quote(session, state, user, product.price, "rs_code", product.id)
     discount_line = (
         texts.CONFIRM_DISCOUNT_LINE.format(code=esc(quote.code), amount=money(quote.discount_amount))
@@ -615,14 +656,21 @@ async def _show_confirm(
     )
     text = texts.CONFIRM.format(
         title=esc(product.title),
-        username_line=texts.CONFIRM_USERNAME_LINE.format(username=esc(username)) if username else "",
+        username_line=(
+            texts.CONFIRM_USERNAME_LINE.format(username=esc(username))
+            + texts.CONFIRM_PASSWORD_LINE.format(
+                password=texts.CONFIRM_PASSWORD_OWN if password_enc else texts.CONFIRM_PASSWORD_RANDOM
+            )
+            if username
+            else ""
+        ),
         delivery=texts.DELIVERY_AUTO if username else texts.DELIVERY_MANUAL,
         price=money(product.price),
         discount_line=discount_line,
         final=money(quote.final_price),
         balance=money(user.balance),
     )
-    await state.update_data(rs_pay={"product": product.id, "username": username})
+    await state.update_data(rs_pay={"product": product.id, "username": username, "password_enc": password_enc})
     await render(event, app, text, kb.confirm_kb(product.id))
 
 
@@ -668,8 +716,7 @@ async def reseller_username_input(
         error = texts.USERNAME_TAKEN.format(value=esc(value))
         await render(message, app, _username_prompt(product, error), kb.username_kb(product.id))
         return
-    await state.set_state(None)
-    await _show_confirm(message, app, session, state, user, product, value)
+    await _ask_password(message, app, state, product, value, panel_type=panel.type)
 
 
 @router.callback_query(R.filter(F.action == "rand"))
@@ -689,7 +736,60 @@ async def reseller_random_username(
         if not await username_taken(session, panel.id, name):
             break
         name = random_username()
-    await _show_confirm(call, app, session, state, user, product, name)
+    await _ask_password(call, app, state, product, name, panel_type=panel.type)
+
+
+async def _password_step_product(
+    event: CallbackQuery | Message, app: App, session: AsyncSession, state: FSMContext, user: User
+) -> tuple[Product, str, Panel] | None:
+    """Product, username and panel of the password step (None after showing the right screen instead)."""
+    data = await state.get_data()
+    product = await _sellable(session, data.get("rs_buy"))
+    username = data.get("rs_user")
+    if product is None:
+        await state.set_state(None)
+        await _show_shop(event, app, session)
+        return None
+    panel = await auto_panel(session, product)
+    if panel is None:  # switched to manual delivery meanwhile
+        await state.set_state(None)
+        await _show_confirm(event, app, session, state, user, product, None)
+        return None
+    if not username or not valid_username(username):
+        await state.set_state(ResellerBuy.username)
+        await render(event, app, _username_prompt(product), kb.username_kb(product.id))
+        return None
+    return product, username, panel
+
+
+@router.message(ResellerBuy.password)
+async def reseller_password_input(
+    message: Message, app: App, session: AsyncSession, state: FSMContext, user: User
+) -> None:
+    value = (message.text or "").strip()
+    with contextlib.suppress(Exception):
+        await message.delete()  # never leave the password in the chat
+    found = await _password_step_product(message, app, session, state, user)
+    if found is None:
+        return
+    product, username, panel = found
+    if not valid_panel_password(value, panel.type):
+        await _ask_password(message, app, state, product, username, texts.PASSWORD_INVALID, panel.type)
+        return
+    await state.set_state(None)
+    await _show_confirm(message, app, session, state, user, product, username, app.cipher.encrypt(value))
+
+
+@router.callback_query(R.filter(F.action == "rpw"))
+async def reseller_random_password(
+    call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext, user: User
+) -> None:
+    found = await _password_step_product(call, app, session, state, user)
+    if found is None:
+        return
+    product, username, _ = found
+    await state.set_state(None)
+    await _show_confirm(call, app, session, state, user, product, username, None)
 
 
 @router.callback_query(R.filter(F.action == "pay"))
@@ -776,7 +876,10 @@ async def _pay(
         expires_at=now + timedelta(days=product.days) if product.days > 0 else None,
     )
     result.invoice.service_id = service.id
-    session.add(ResellerAccount(service_id=service.id, panel_id=product.panel_id, username=username))
+    password_enc = pending.get("password_enc") if panel is not None and username else None
+    session.add(
+        ResellerAccount(service_id=service.id, panel_id=product.panel_id, username=username, password_enc=password_enc)
+    )
     service_id, invoice_code, title = service.id, result.invoice.code, product.title
     await session.commit()
     await state.update_data(rs_code=None)

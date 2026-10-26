@@ -6,9 +6,10 @@ from aiogram.fsm.state import State, StatesGroup
 
 
 class ResellerBuy(StatesGroup):
-    """User purchase: panel username (automatic products) and discount code."""
+    """User purchase: panel username and password (automatic products) and discount code."""
 
     username = State()
+    password = State()
     discount = State()
 
 

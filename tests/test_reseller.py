@@ -113,8 +113,13 @@ async def test_automatic_delivery_success(tg, app, session, fake_panel, mock_ses
         assert "معتبر نیست" in tg.screen().text
         assert common.BTN_CANCEL in tg.screen().labels()
     await tg.send("Ali12")
+    assert "انتخاب رمز عبور پنل" in tg.screen().text and texts.BTN_USER_RANDOM_PASSWORD in tg.screen().labels()
+    await tg.send("short")
+    assert texts.PASSWORD_INVALID in tg.screen().text
+    await tg.send("My.Pass-2026")
     confirm = tg.screen()
     assert "پیش‌فاکتور" in confirm.text and "<code>ali12</code>" in confirm.text
+    assert texts.CONFIRM_PASSWORD_OWN in confirm.text and "My.Pass-2026" not in confirm.text
     assert texts.DELIVERY_AUTO in confirm.text and "1,000,000 تومان" in confirm.text
 
     await tg.click(texts.BTN_PAY)
@@ -123,7 +128,7 @@ async def test_automatic_delivery_success(tg, app, session, fake_panel, mock_ses
     call = fake_panel.calls[0]
     assert call["username"] == "ali12"
     assert call["data_limit_bytes"] == 500 * GIB and call["users_limit"] == 100
-    assert len(call["password"]) >= 16
+    assert call["password"] == "My.Pass-2026"  # the password the user chose
     assert f"<tg-spoiler><code>{call['password']}</code></tg-spoiler>" in screen.text
     assert "<code>https://panel.example.com/dashboard</code>" in screen.text
     assert screen.find(texts.BTN_LOGIN).url == "https://panel.example.com/dashboard"
@@ -150,6 +155,7 @@ async def test_random_username_button(tg, app, session, fake_panel):
     await open_product(tg)
     await tg.click(texts.BTN_BUY)
     await tg.click(texts.BTN_RANDOM_NAME)
+    await tg.click(texts.BTN_USER_RANDOM_PASSWORD)
     assert "پیش‌فاکتور" in tg.screen().text
     await tg.click(texts.BTN_PAY)
     _, account = await only_service(session)
@@ -175,6 +181,7 @@ async def test_user_exists_retries_with_random_names(tg, app, session, fake_pane
     await open_product(tg)
     await tg.click(texts.BTN_BUY)
     await tg.send("ali12")
+    await tg.click(texts.BTN_USER_RANDOM_PASSWORD)
     await tg.click(texts.BTN_PAY)
     assert len(fake_panel.calls) == 2
     service, account = await only_service(session)
@@ -189,6 +196,7 @@ async def test_user_exists_after_two_retries_falls_back_to_manual(tg, app, sessi
     await open_product(tg)
     await tg.click(texts.BTN_BUY)
     await tg.send("ali12")
+    await tg.click(texts.BTN_USER_RANDOM_PASSWORD)
     await tg.click(texts.BTN_PAY)
     assert len(fake_panel.calls) == 3  # requested name + 2 random retries
     assert "اطلاعات پنل به‌زودی توسط پشتیبانی ارسال می‌شود" in tg.screen().text
@@ -204,6 +212,7 @@ async def test_not_supported_falls_back_then_retry_automatic(tg, admin, app, ses
     await open_product(tg)
     await tg.click(texts.BTN_BUY)
     await tg.send("ali12")
+    await tg.click(texts.BTN_USER_RANDOM_PASSWORD)
     await tg.click(texts.BTN_PAY)
 
     screen = tg.screen()
@@ -241,6 +250,7 @@ async def test_retry_failure_shows_reason(tg, admin, app, session, fake_panel):
     await open_product(tg)
     await tg.click(texts.BTN_BUY)
     await tg.send("ali12")
+    await tg.click(texts.BTN_USER_RANDOM_PASSWORD)
     await tg.click(texts.BTN_PAY)
     assert "HTTP 502 &lt;Bad Gateway&gt;" in admin.screen_with(texts.BTN_DELIVER).text
     await admin.click(texts.BTN_RETRY_AUTO)
@@ -265,6 +275,7 @@ async def test_timeout_falls_back(tg, app, session, fake_panel, monkeypatch, moc
     await open_product(tg)
     await tg.click(texts.BTN_BUY)
     await tg.send("ali12")
+    await tg.click(texts.BTN_USER_RANDOM_PASSWORD)
     await tg.click(texts.BTN_PAY)
     assert "پاسخ نداد" in admin_texts(mock_session)[-1]
 
@@ -533,8 +544,31 @@ async def test_hmpanel_reseller_is_delivered_automatically_with_expiry(tg, app, 
     await open_product(tg)
     await tg.click(texts.BTN_BUY)
     await tg.send("shop12")
+    await tg.click(texts.BTN_USER_RANDOM_PASSWORD)
     await tg.click(texts.BTN_PAY)
     assert "پنل نمایندگی شما آماده است" in tg.screen().text
     assert fake_panel.calls[0]["username"] == "shop12"
     expected = datetime.now(UTC) + timedelta(days=30)
     assert abs((fake_panel.expire_at - expected).total_seconds()) < 120
+
+
+async def test_password_message_is_deleted_and_strict_panels_need_strong_passwords(tg, app, session, fake_panel, mock_session):
+    from aiogram.methods import DeleteMessage
+
+    from app.db.enums import PanelType
+    from app.handlers.user.reseller import valid_panel_password
+
+    assert valid_panel_password("abcdefgh") and not valid_panel_password("abc def gh")
+    assert not valid_panel_password("abcdefgh", PanelType.PASARGUARD.value)
+    assert valid_panel_password("AbCd12!xyzwq", PanelType.PASARGUARD.value)
+    await setup_shop(session, app, panel_type=PanelType.PASARGUARD.value)
+    await open_product(tg)
+    await tg.click(texts.BTN_BUY)
+    await tg.send("ali12")
+    assert "رمز قوی" in tg.screen().text
+    await tg.send("abcdefgh")
+    assert texts.PASSWORD_INVALID in tg.screen().text
+    assert any(isinstance(r, DeleteMessage) for r in mock_session.requests)
+    await tg.send("AbCd12!xyzwq")
+    await tg.click(texts.BTN_PAY)
+    assert fake_panel.calls[0]["password"] == "AbCd12!xyzwq"

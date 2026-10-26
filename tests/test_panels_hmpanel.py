@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import secrets
 import time
 import uuid
@@ -31,6 +33,8 @@ class FakeHmPanel(FakeBase):
         self.logins = 0
         self.clients: dict[str, dict[str, Any]] = {}
         self.admins: dict[str, dict[str, Any]] = {}
+        self.admin_delay = 0.0  # seconds POST /api/admins takes to answer (after storing, unless admin_lost)
+        self.admin_lost = False
         self.inbounds = [
             {"id": "cm1inbound000de", "tag": "inbound-443", "remark": "Germany Reality", "port": 443,
              "protocol": "vless", "panel": {"id": "p1", "name": "DE-1", "panelType": "3x-ui"}},
@@ -176,7 +180,10 @@ class FakeHmPanel(FakeBase):
         if any(a["username"] == body.get("username") for a in self.admins.values()):
             return web.json_response({"statusCode": 409, "message": "Username or email already exists"}, status=409)
         aid = "ad" + uuid.uuid4().hex[:10]
-        self.admins[aid] = {"id": aid, **body}
+        if not self.admin_lost:
+            self.admins[aid] = {"id": aid, **body}
+        if self.admin_delay:
+            await asyncio.sleep(self.admin_delay)
         return web.json_response({"id": aid, "username": body["username"], "role": body.get("role")}, status=201)
 
     async def list_admins(self, request: web.Request) -> web.Response:
@@ -340,3 +347,19 @@ async def test_reseller_admin_create_and_delete(session, app, hm):
         await client.create_admin("rs_shop1", "x")
     await client.delete_admin("rs_shop1")
     assert hm.admins == {}
+
+
+async def test_reseller_admin_created_although_the_panel_answers_late(session, app, hm, monkeypatch):
+    """HMPanel sometimes answers POST /api/admins after the timeout: the account exists, so it is delivered."""
+    from app.services.panels import hmpanel
+    from app.services.panels.base import PanelTimeout
+
+    monkeypatch.setattr(hmpanel, "ADMIN_CREATE_TIMEOUT", 0.3)
+    hm.admin_delay = 1.0
+    client = await client_for(session, app, hm)
+    account = await client.create_admin("late_shop", "Pa55#word!X", data_limit_bytes=GB, users_limit=5)
+    assert account.username == "late_shop" and account.password == "Pa55#word!X"
+    assert [a["username"] for a in hm.admins.values()] == ["late_shop"]
+    hm.admin_lost = True  # no answer and nothing created: the error is reported
+    with pytest.raises(PanelTimeout):
+        await client.create_admin("lost_shop", "Pa55#word!X")

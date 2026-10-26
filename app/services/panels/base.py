@@ -31,6 +31,10 @@ class UserNotFound(PanelError):
     pass
 
 
+class PanelTimeout(PanelError):
+    """The panel did not answer in time: the request may still have been carried out."""
+
+
 class NotSupported(PanelError):
     """The panel type has no API for this operation (e.g. admin accounts on 3x-ui)."""
 
