@@ -19,7 +19,7 @@ from app.utils.text import fit
 
 
 class ResellerCB(CallbackData, prefix="r"):
-    """User screens. action: home | info | shop | prod | disc | buy | rand | pay | accts (id=page) |
+    """User screens. action: home | info | shop | prod | disc | buy | rand | rpw | pay | accts (id=page) |
     rdisc | rpay (id=service)."""
 
     action: str
@@ -91,6 +91,15 @@ def username_kb(product_id: int) -> InlineKeyboardMarkup:
     return (
         Kb()
         .row(green(texts.BTN_RANDOM_NAME, R(action="rand", id=product_id)))
+        .cancel(R(action="prod", id=product_id))
+        .markup()
+    )
+
+
+def password_kb(product_id: int) -> InlineKeyboardMarkup:
+    return (
+        Kb()
+        .row(green(texts.BTN_USER_RANDOM_PASSWORD, R(action="rpw", id=product_id)))
         .cancel(R(action="prod", id=product_id))
         .markup()
     )

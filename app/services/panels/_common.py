@@ -30,7 +30,7 @@ from urllib.parse import quote, urlsplit
 
 import aiohttp
 
-from app.services.panels.base import PanelClient, PanelError
+from app.services.panels.base import PanelClient, PanelError, PanelTimeout
 
 if TYPE_CHECKING:
     from app.core.context import App
@@ -378,6 +378,7 @@ async def request(
     form: Mapping[str, Any] | None = None,
     allow_redirects: bool = True,
     isolated: bool = False,
+    timeout_s: float | None = None,
 ) -> Response:
     """One HTTP request to the panel (`path` is appended to `panel.base_url`).
 
@@ -387,7 +388,8 @@ async def request(
     """
     url = normalize_base_url(panel.base_url) + path
     ssl: bool = bool_option(panel.options, "verify_ssl", True)
-    timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT, connect=CONNECT_TIMEOUT)
+    total = timeout_s or REQUEST_TIMEOUT
+    timeout = aiohttp.ClientTimeout(total=total, connect=CONNECT_TIMEOUT)
     kwargs: dict[str, Any] = {
         "headers": dict(headers or {}),
         "params": {k: v for k, v in (params or {}).items() if v is not None} or None,
@@ -419,7 +421,7 @@ async def request(
                 cookies={name: morsel.value for name, morsel in resp.cookies.items()},
             )
     except TimeoutError:
-        raise PanelError(f"{method} {path}: no response within {REQUEST_TIMEOUT:.0f}s") from None
+        raise PanelTimeout(f"{method} {path}: no response within {total:.0f}s") from None
     except (aiohttp.ClientConnectorCertificateError, aiohttp.ClientSSLError) as exc:
         raise PanelError(
             f"TLS error ({exc.__class__.__name__}); for a self-signed certificate turn SSL verification off"
@@ -567,11 +569,12 @@ class BearerPanelClient(HttpPanelClient):
         *,
         json_body: Any = None,
         params: Mapping[str, Any] | None = None,
+        timeout_s: float | None = None,
     ) -> Response:
         """Authenticated API call; on 401/403 with a reused login, logs in again and retries once."""
         auth, fresh = await self._auth()
         headers = {"Accept": "application/json", **self._auth_headers(auth)}
-        resp = await self._raw(method, path, headers=headers, json_body=json_body, params=params)
+        resp = await self._raw(method, path, headers=headers, json_body=json_body, params=params, timeout_s=timeout_s)
         if resp.status in (401, 403) and (not fresh or (auth.via_api_token and resp.status == 401)):
             if auth.via_api_token and resp.status == 401:
                 if not (self.panel.username and self.password):
@@ -581,7 +584,7 @@ class BearerPanelClient(HttpPanelClient):
             drop_auth(self.key, auth)
             auth, _ = await self._auth(refresh=True, stale=auth)
             headers = {"Accept": "application/json", **self._auth_headers(auth)}
-            resp = await self._raw(method, path, headers=headers, json_body=json_body, params=params)
+            resp = await self._raw(method, path, headers=headers, json_body=json_body, params=params, timeout_s=timeout_s)
         if resp.status == 401:
             drop_auth(self.key, auth)
             raise PanelError(f"{method} {path}: not authorised (HTTP 401) - {resp.detail() or 'login rejected'}")

@@ -45,6 +45,7 @@ async def buy_pending_order(tg, app, session, fake_panel, *, error: Exception | 
     await open_product(tg)
     await tg.click(texts.BTN_BUY)
     await tg.send("ali12")
+    await tg.click(texts.BTN_USER_RANDOM_PASSWORD)
     await tg.click(texts.BTN_PAY)
     service, _ = await only_service(session)
     assert service.status == ServiceStatus.PENDING.value
