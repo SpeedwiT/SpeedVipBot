@@ -526,7 +526,7 @@ def test_main_menu_invalid_input_is_reported_and_menu_shown_again(cli: Cli) -> N
     assert out.count("SpeedVipBot control panel (v1.0.0)") == 4
     assert out.count("Invalid option") == 3
     for item in ("1) System Status", "2) Backup & Restore", "3) Update Bot", "4) Live Logs", "5) Settings",
-                 "6) Uninstall", "0) Exit"):
+                 "6) Restart Bot", "7) Uninstall", "0) Exit"):
         assert item in out
     assert "Goodbye." in out
 
@@ -1025,12 +1025,21 @@ def test_logs_and_restart_subcommands(cli: Cli) -> None:
     assert ["up", "-d", "--force-recreate", "bot", "worker"] in calls
 
 
+def test_restart_from_the_menu(cli: Cli) -> None:
+    result = cli.run(input="6\n0\n")
+    assert result.returncode == 0, result.stdout
+    assert "The bot and the worker were restarted." in result.stdout
+    assert ["up", "-d", "--force-recreate", "bot", "worker"] in cli.compose()
+    failed = cli.run(input="6\n0\n", env={"FAKE_COMPOSE_FAIL": "up"})
+    assert "Restarting the containers failed" in failed.stdout
+
+
 # ----------------------------------------------------------------------------- uninstall
 
 
 def test_uninstall_cancel_does_nothing(cli: Cli) -> None:
     before = sorted(p.relative_to(cli.project) for p in cli.project.rglob("*"))
-    for answers in ("6\n0\n0\n", "6\n1\n0\n0\n", "6\nx\n0\n0\n"):
+    for answers in ("7\n0\n0\n", "7\n1\n0\n0\n", "7\nx\n0\n0\n"):
         result = cli.run(input=answers)
         assert result.returncode == 0
         assert "Uninstall cancelled. Nothing was changed." in result.stdout
@@ -1045,7 +1054,7 @@ def test_uninstall_keeps_backups(cli: Cli) -> None:
     (bindir / "vipbot").symlink_to(VIPBOT)
     keep = cli.base / "kept-backups"
     env = {"VIPBOT_BIN_DIR": str(bindir), "VIPBOT_BACKUP_KEEP_DIR": str(keep)}
-    result = cli.run(input="6\n1\n1\n", env=env)
+    result = cli.run(input="7\n1\n1\n", env=env)
     assert result.returncode == 0, result.stdout
     assert "SpeedVipBot has been uninstalled." in result.stdout
     assert ["down", "-v", "--rmi", "local", "--remove-orphans"] in cli.compose()
@@ -1059,7 +1068,7 @@ def test_uninstall_keeps_backups(cli: Cli) -> None:
 def test_uninstall_delete_backups(cli: Cli) -> None:
     make_tool_backup(cli.backups / "speedvipbot-backup-20261001-100000.tar.gz")
     keep = cli.base / "kept-backups"
-    result = cli.run(input="6\n1\n2\n", env={"VIPBOT_BACKUP_KEEP_DIR": str(keep),
+    result = cli.run(input="7\n1\n2\n", env={"VIPBOT_BACKUP_KEEP_DIR": str(keep),
                                              "VIPBOT_BIN_DIR": str(cli.base / "nobin")})
     assert result.returncode == 0, result.stdout
     assert not cli.project.exists()
@@ -1067,7 +1076,7 @@ def test_uninstall_delete_backups(cli: Cli) -> None:
 
 
 def test_uninstall_aborts_when_docker_fails(cli: Cli) -> None:
-    result = cli.run(input="6\n1\n2\n0\n", env={"FAKE_COMPOSE_FAIL": "down"})
+    result = cli.run(input="7\n1\n2\n0\n", env={"FAKE_COMPOSE_FAIL": "down"})
     assert "Could not remove the containers" in result.stdout
     assert (cli.project / ".env").exists()
 
