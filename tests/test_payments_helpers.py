@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.enums import InvoiceKind, InvoiceStatus, PaymentMethod
 from app.db.models import Invoice, PaymentCard, User
 from app.services import wallet
-from app.services.payments import nowpayments, zarinpal
+from app.services.payments import cubepay, nowpayments, zarinpal
 from app.services.settings import K
 
 def luhn_valid(prefix: str) -> str:
@@ -117,6 +117,68 @@ class FakeZarinpal:
         return web.json_response({"data": [], "errors": {"code": self.verify_code, "message": "err"}}, status=400)
 
 
+class FakeCubePay:
+    """cubevps.ir card API as documented: create-payment.php / verify-payment.php with Bearer auth."""
+
+    TOKEN = "cube-token-0123456789abcdef"
+
+    def __init__(self) -> None:
+        self.created: list[dict[str, Any]] = []
+        self.verifies: list[str] = []
+        self.create_error: tuple[int, str] | None = None
+        self.state = "pending"  # pending | paid | verified | expired
+        self.offset = 72  # Toman CubePay adds so the bank SMS can be matched
+        self.order_override: str | None = None
+        self.card = {"number": "6219861900412221", "holder": "علی رضایی", "sheba": None}
+        self.authority = "bdc9e0497c121d6187750d53798dae81"
+
+    def app(self) -> web.Application:
+        application = web.Application()
+        application.router.add_post("/smspay/api/create-payment.php", self._create)
+        application.router.add_post("/smspay/api/verify-payment.php", self._verify)
+        return application
+
+    def _authorized(self, request: web.Request) -> bool:
+        return request.headers.get("Authorization") == f"Bearer {self.TOKEN}"
+
+    async def _create(self, request: web.Request) -> web.Response:
+        if not self._authorized(request):
+            return web.json_response({"success": False, "message": "Token invalid"}, status=401)
+        body = await request.json()
+        self.created.append(body)
+        if self.create_error is not None:
+            status, message = self.create_error
+            return web.json_response({"success": False, "message": message}, status=status)
+        toman = body["amount"] // 10 + self.offset
+        return web.json_response({
+            "success": True, "authority": self.authority,
+            "payment_link": f"https://cubevps.ir/smspay/pay.php?authority={self.authority}",
+            "pay_amount": toman * 10, "pay_amount_toman": toman, "card": self.card,
+            "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat(),
+            "expires_in_minutes": 30, "show_card_in_bot": True,
+        })
+
+    async def _verify(self, request: web.Request) -> web.Response:
+        if not self._authorized(request):
+            return web.json_response({"success": False, "message": "Token invalid"}, status=401)
+        authority = (await request.json()).get("authority")
+        self.verifies.append(authority)
+        if authority != self.authority:
+            return web.json_response({"success": False, "message": "not found"}, status=404)
+        order = self.order_override or (self.created[-1]["order_id"] if self.created else "")
+        amount = self.created[-1]["amount"] if self.created else 0
+        if self.state == "paid":
+            self.state = "verified"  # only the first verify succeeds
+            return web.json_response({"success": True, "message": "Payment verified.", "order_id": order,
+                                      "amount": amount, "status": "verified"})
+        if self.state == "verified":
+            return web.json_response({"success": False, "message": "already verified", "order_id": order,
+                                      "status": "verified"}, status=409)
+        if self.state == "expired":
+            return web.json_response({"success": False, "status": "expired"}, status=410)
+        return web.json_response({"success": False, "status": "pending"}, status=402)
+
+
 class FakeNowPayments:
     def __init__(self) -> None:
         self.created: list[dict[str, Any]] = []
@@ -210,6 +272,19 @@ async def fake_nowpayments(monkeypatch, app):
     monkeypatch.setattr(nowpayments, "BASE_URL_OVERRIDE", str(server.make_url("")).rstrip("/"))
     await app.settings.set(K.NOWPAYMENTS_ENABLED, True)
     await app.settings.set(K.NOWPAYMENTS_API_KEY, "NP-KEY-0123456789ABCDEF")
+    await app.settings.set(K.CARD_ENABLED, False)
+    yield fake
+    await server.close()
+
+
+@pytest.fixture
+async def fake_cubepay(monkeypatch, app):
+    fake = FakeCubePay()
+    server = TestServer(fake.app())
+    await server.start_server()
+    monkeypatch.setattr(cubepay, "BASE_URL_OVERRIDE", str(server.make_url("")).rstrip("/"))
+    await app.settings.set(K.CUBEPAY_ENABLED, True)
+    await app.settings.set(K.CUBEPAY_TOKEN, FakeCubePay.TOKEN)
     await app.settings.set(K.CARD_ENABLED, False)
     yield fake
     await server.close()

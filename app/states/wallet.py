@@ -26,6 +26,7 @@ class PaymentSettingsForm(StatesGroup):
     preset = State()
     ttl = State()
     merchant = State()
+    cubepay_token = State()
     api_key = State()
     usd_rate = State()
     coin = State()

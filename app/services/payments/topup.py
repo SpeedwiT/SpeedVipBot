@@ -43,6 +43,7 @@ from app.services.payments.nowpayments import (
     NowPaymentsError,
     usd_from_toman,
 )
+from app.services.payments.cubepay import CubePayClient, CubePayError
 from app.services.payments.zarinpal import ZarinpalClient, ZarinpalError
 from app.services.settings import K
 from app.texts import wallet as texts
@@ -57,7 +58,7 @@ GATEWAY_GRACE = timedelta(hours=24)  # keep checking slow (confirming) crypto pa
 # payments still verified (and credited) this long after an invoice expired.
 LATE_PAYMENT_WINDOW = timedelta(hours=48)
 AMOUNT_STEP = 1_000
-GATEWAY_METHODS = (PaymentMethod.ZARINPAL.value, PaymentMethod.NOWPAYMENTS.value)
+GATEWAY_METHODS = (PaymentMethod.ZARINPAL.value, PaymentMethod.NOWPAYMENTS.value, PaymentMethod.CUBEPAY.value)
 CARD_ROTATION_KEY = "vipbot:wallet:card_rr"
 
 
@@ -128,6 +129,10 @@ async def coins(app: App) -> list[str]:
     return [str(c).lower() for c in raw if str(c).strip()]
 
 
+async def cubepay_ready(app: App) -> bool:
+    return bool(await app.settings.get(K.CUBEPAY_ENABLED)) and bool(await app.settings.get(K.CUBEPAY_TOKEN))
+
+
 async def zarinpal_ready(app: App) -> bool:
     return bool(await app.settings.get(K.ZARINPAL_ENABLED)) and bool(await app.settings.get(K.ZARINPAL_MERCHANT))
 
@@ -154,6 +159,8 @@ async def available_methods(app: App, session: AsyncSession) -> list[str]:
     methods: list[str] = []
     if await card_method_ready(app, session):
         methods.append(PaymentMethod.CARD.value)
+    if await cubepay_ready(app):
+        methods.append(PaymentMethod.CUBEPAY.value)
     if await zarinpal_ready(app):
         methods.append(PaymentMethod.ZARINPAL.value)
     if await nowpayments_ready(app):
@@ -417,6 +424,62 @@ async def tell_user_reviewed(bot: Bot, session: AsyncSession, invoice: Invoice) 
 # =====================================================================================
 
 
+async def start_cubepay(app: App, bot: Bot, session: AsyncSession, *, user_id: int, amount: int) -> Invoice:
+    """Create the invoice and the CubePay payment (card-to-card confirmed automatically from the bank SMS).
+
+    The callback URL is the bot's own deep link (the bot polls verify-payment, the callback is only a hint).
+    Raises GatewayUnavailable or CubePayError (the invoice is removed again on failure)."""
+    if not await cubepay_ready(app):
+        raise GatewayUnavailable("cubepay")
+    token = str(await app.settings.get(K.CUBEPAY_TOKEN))
+    try:
+        bot_username = (await bot.me()).username
+    except TelegramAPIError as exc:
+        raise CubePayError(None, "could not resolve bot username") from exc
+    user = await session.get(User, user_id)
+    invoice = await wallet.create_invoice(
+        session,
+        user_id=user_id,
+        kind=InvoiceKind.TOPUP,
+        method=PaymentMethod.CUBEPAY,
+        amount=amount,
+        expires_at=utcnow() + await invoice_ttl(app),
+        description="شارژ کیف پول (کارت‌به‌کارت خودکار)",
+        gateway_data={"amount_rial": amount * 10},
+    )
+    await session.commit()  # never hold a transaction while waiting on the gateway
+    try:
+        payment = await CubePayClient(app.http, token).create_payment(
+            amount_rial=amount * 10,
+            order_id=invoice.code,
+            callback_url=f"https://t.me/{bot_username}?start=pay_{invoice.code}",
+            customer_user_id=user_id,
+            customer_username=user.username if user is not None else None,
+            description=texts.ZARINPAL_DESCRIPTION.format(code=invoice.code),
+        )
+    except CubePayError:
+        await session.delete(invoice)
+        await session.commit()
+        raise
+    invoice.gateway_ref = payment.authority
+    # CubePay's invoice lives 30 minutes: ours never outlives it
+    invoice.expires_at = min(invoice.expires_at, payment.expires_at) if invoice.expires_at else payment.expires_at
+    invoice.gateway_data = {
+        **(invoice.gateway_data or {}),
+        "pay_url": payment.payment_link,
+        "pay_amount_toman": payment.pay_amount_toman,
+        "card_number": payment.card_number,
+        "card_holder": payment.card_holder,
+        "show_card": payment.show_card_in_bot,
+    }
+    await session.commit()
+    return invoice
+
+
+def cubepay_error_text(error: CubePayError) -> str:
+    return "⚠️ " + texts.CUBEPAY_ERRORS.get(error.status or 0, texts.GATEWAY_ERROR.removeprefix("⚠️ "))
+
+
 async def start_zarinpal(app: App, bot: Bot, session: AsyncSession, *, user_id: int, amount: int) -> tuple[Invoice, str]:
     """Create the invoice and the Zarinpal payment; returns (invoice, pay_url).
 
@@ -612,6 +675,24 @@ async def query_gateway(app: App, invoice: Invoice) -> GatewayCheck:
         if result.paid:
             return GatewayCheck("paid", {"ref_id": result.ref_id, "card_pan": result.card_pan, "zp_code": result.code})
         return GatewayCheck("waiting")
+    if invoice.method == PaymentMethod.CUBEPAY:
+        token = await app.settings.get(K.CUBEPAY_TOKEN)
+        if not token:
+            return GatewayCheck("error", error=texts.GATEWAY_ERROR)
+        try:
+            result = await CubePayClient(app.http, str(token)).verify(invoice.gateway_ref)
+        except CubePayError as exc:
+            return GatewayCheck("error", error=cubepay_error_text(exc), permanent=exc.status == 401)
+        if result.paid:
+            if result.order_id and result.order_id != invoice.code:
+                logger.error("CubePay authority %s belongs to order %s, not %s", invoice.gateway_ref, result.order_id, invoice.code)
+                return GatewayCheck("error", error=texts.GATEWAY_ERROR, permanent=True)
+            return GatewayCheck("paid", {"cube_status": result.outcome, "cube_amount_rial": result.amount_rial})
+        if result.outcome == "waiting":
+            return GatewayCheck("waiting")
+        if result.outcome == "unknown":
+            return GatewayCheck("error", error=texts.GATEWAY_ERROR, permanent=True)
+        return GatewayCheck("failed")
     if invoice.method == PaymentMethod.NOWPAYMENTS:
         api_key = await app.settings.get(K.NOWPAYMENTS_API_KEY)
         if not api_key:
@@ -901,6 +982,7 @@ __all__ = [
     "review_receipt",
     "settle_paid",
     "start_nowpayments",
+    "start_cubepay",
     "start_zarinpal",
     "submit_receipt",
 ]

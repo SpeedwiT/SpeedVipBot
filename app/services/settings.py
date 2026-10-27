@@ -54,6 +54,9 @@ class K:
     ZARINPAL_ENABLED = "zarinpal_enabled"
     ZARINPAL_MERCHANT = "zarinpal_merchant"  # secret
     ZARINPAL_SANDBOX = "zarinpal_sandbox"
+    CUBEPAY_ENABLED = "cubepay_enabled"
+    CUBEPAY_TOKEN = "cubepay_token"  # secret: API token from @cubepy_bot
+    CUBEPAY_SHOW_CARD = "cubepay_show_card"  # show the card and exact amount inside the bot
     NOWPAYMENTS_ENABLED = "nowpayments_enabled"
     NOWPAYMENTS_API_KEY = "nowpayments_api_key"  # secret
     NOWPAYMENTS_CURRENCIES = "nowpayments_currencies"
@@ -150,6 +153,9 @@ DEFAULTS: dict[str, Any] = {
     K.ZARINPAL_ENABLED: False,
     K.ZARINPAL_MERCHANT: None,
     K.ZARINPAL_SANDBOX: False,
+    K.CUBEPAY_ENABLED: False,
+    K.CUBEPAY_TOKEN: None,
+    K.CUBEPAY_SHOW_CARD: True,
     K.NOWPAYMENTS_ENABLED: False,
     K.NOWPAYMENTS_API_KEY: None,
     K.NOWPAYMENTS_CURRENCIES: ["usdttrc20", "trx", "ton"],
@@ -207,7 +213,7 @@ DEFAULTS: dict[str, Any] = {
     K.AI_EXTRA_PROMPT: "",
 }
 
-SECRET_KEYS = frozenset({K.ZARINPAL_MERCHANT, K.NOWPAYMENTS_API_KEY, K.AI_API_KEY})
+SECRET_KEYS = frozenset({K.ZARINPAL_MERCHANT, K.NOWPAYMENTS_API_KEY, K.AI_API_KEY, K.CUBEPAY_TOKEN})
 
 
 @dataclass
