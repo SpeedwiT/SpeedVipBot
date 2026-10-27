@@ -110,13 +110,28 @@ async def prices(call: CallbackQuery, state: FSMContext, app: App, session: Asyn
     if not tlds:
         await render(call, app, texts.PRICES_EMPTY, kb.prices(False))
         return
-    rows = "\n".join(
-        texts.PRICE_ROW.format(
-            tld=esc(domains.to_unicode(t.tld)), register=money(t.register_price), renew=money(t.renew_price)
-        )
-        for t in tlds
+    split = any(t.register_price != t.renew_price for t in tlds)
+    text = texts.PRICES.format(
+        note=texts.PRICES_NOTE_SPLIT if split else texts.PRICES_NOTE_SAME, table=esc(price_table(tlds, split))
     )
-    await render(call, app, texts.PRICES.format(rows=rows), kb.prices(can_search))
+    await render(call, app, text, kb.prices(can_search))
+
+
+def price_table(tlds: list, split: bool) -> str:
+    """Monospaced price list: extensions left, prices right-aligned (a renew column only when it differs)."""
+    rows = [(f".{domains.to_unicode(t.tld)}", f"{t.register_price:,}", f"{t.renew_price:,}") for t in tlds]
+    if split:
+        rows.insert(0, texts.PRICES_HEAD)
+    name_w = max(len(r[0]) for r in rows)
+    reg_w = max(len(r[1]) for r in rows)
+    ren_w = max(len(r[2]) for r in rows)
+    lines = []
+    for name, register, renew in rows:
+        line = f"{name.ljust(name_w)}  {register.rjust(reg_w)}"
+        if split:
+            line += f"  {renew.rjust(ren_w)}"
+        lines.append(line)
+    return "\n".join(lines)
 
 
 # ============================================================================================ search
