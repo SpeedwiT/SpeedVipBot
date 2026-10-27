@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
+import logging
+
 from aiogram import Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.base import BaseSession
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.base import BaseStorage
-from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefault
+from aiogram.exceptions import TelegramAPIError
+from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefault, ErrorEvent
 
 from app.core.context import App
 from app.core.vipbot import VipBot
@@ -43,7 +47,29 @@ def create_dispatcher(app: App, storage: BaseStorage, *, throttle: bool = True) 
         observer.outer_middleware(BotLicenseMiddleware())
         observer.middleware(ForceJoinMiddleware())
     dp.include_routers(*get_routers())
+    dp.errors.register(on_error)
     return dp
+
+
+logger = logging.getLogger(__name__)
+
+
+async def on_error(event: ErrorEvent) -> bool:
+    """A handler failed: log it with the update (for `vipbot logs bot`) and tell the user instead of
+    leaving the button spinning."""
+    from app.texts import common
+
+    update = event.update
+    call, message = update.callback_query, update.message
+    where = f"callback {call.data!r}" if call else f"message {(message.text or '')[:40]!r}" if message else update.event_type
+    user_id = (call.from_user.id if call else message.from_user.id if message and message.from_user else None)
+    logger.error("Handler failed for %s from %s", where, user_id, exc_info=event.exception)
+    with contextlib.suppress(TelegramAPIError):
+        if call is not None:
+            await call.answer(common.ERROR, show_alert=True)
+        elif message is not None:
+            await message.answer(common.ERROR)
+    return True
 
 
 async def set_commands(bot: VipBot, app: App) -> None:

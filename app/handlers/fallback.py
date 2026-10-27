@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 
 from aiogram import Router
 from aiogram.exceptions import TelegramAPIError
@@ -15,6 +16,8 @@ from app.filters import IsPrivate
 from app.handlers.user.start import show_main_menu
 from app.texts import common
 
+logger = logging.getLogger(__name__)
+
 router = Router(name="fallback")
 router.message.filter(IsPrivate())
 router.callback_query.filter(IsPrivate())
@@ -22,6 +25,8 @@ router.callback_query.filter(IsPrivate())
 
 @router.callback_query()
 async def unknown_callback(call: CallbackQuery, state: FSMContext, app: App, session: AsyncSession, is_admin: bool = False) -> None:
+    # Logged so a button that unexpectedly leads back to the menu can be found in `vipbot logs bot`.
+    logger.info("Unhandled button %r from %s (state %s)", call.data, call.from_user.id, await state.get_state())
     with contextlib.suppress(TelegramAPIError):
         await call.answer(common.EXPIRED_BUTTON)
     await state.clear()
@@ -34,4 +39,5 @@ async def unknown_message(message: Message, state: FSMContext, app: App, session
         # In a form, but the input type was wrong (e.g. a sticker instead of text).
         await message.answer(common.SEND_TEXT)
         return
+    logger.info("Unhandled message %r from %s", (message.text or message.content_type)[:40], message.from_user and message.from_user.id)
     await show_main_menu(message, app, session, is_admin)

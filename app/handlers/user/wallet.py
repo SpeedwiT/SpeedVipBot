@@ -298,11 +298,7 @@ async def start_topup(
         )
         await render(event, app, text, kb.coins(amount, usable))
         return
-    if (
-        method in (PaymentMethod.CARD, PaymentMethod.CUBEPAY)
-        and await kyc.required(app, amount)
-        and await kyc.approved(session, user.id) is None
-    ):
+    if method in (PaymentMethod.CARD, PaymentMethod.CUBEPAY) and await _needs_verification(app, session, user, amount):
         # Large card-to-card top-ups only from a verified card (anti-phishing / stolen cards).
         from app.handlers.user.kyc import show_required
 
@@ -384,6 +380,18 @@ async def cb_coin(
 # =====================================================================================
 # Invoice screens
 # =====================================================================================
+
+
+async def _needs_verification(app: App, session: AsyncSession, user: User, amount: int) -> bool:
+    """A card top-up of `amount` needs a verified card the user does not have. Fails closed: if the check
+    itself breaks (e.g. the database), a large amount is treated as unverified rather than let through."""
+    user_id = user.id
+    try:
+        async with session.begin_nested():  # a failed lookup only rolls back this savepoint
+            return await kyc.required(app, amount) and await kyc.approved(session, user_id) is None
+    except Exception:
+        logger.exception("Card verification check failed for user %s", user_id)
+        return amount > 1_000_000
 
 
 async def show_card_invoice(
