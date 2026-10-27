@@ -144,5 +144,8 @@ class VirtualOrder(TimestampMixin, Base):
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     delivered_by: Mapped[int | None]
     reject_reason: Mapped[str | None] = mapped_column(Text)
+    # Virtual numbers: the buyer asks for the login code, an admin sends it (history kept here).
+    code_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    login_codes: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)
 
     service: Mapped[Service] = relationship(back_populates="virtual")

@@ -262,6 +262,7 @@ async def show_product(event: Event, app: App, session: AsyncSession, product: P
         state=t.STATE_ACTIVE if product.is_active else t.STATE_INACTIVE,
         price=_price_text(product.price, product.price_usd),
         days=_days(product.days), stock=stock, prompt=esc(vs.input_prompt(product)) or t.NONE,
+        number_type=t.NUMBER_TYPE.format(app=vs.NUMBER_APPS[app_key]) if (app_key := vs.number_app(product)) else "",
         description=esc(fit(product.description, 600)) if product.description else t.NONE, sold=sold or 0,
     )
     await render(event, app, _with_note(note, text), kb.product_card(product))
@@ -298,6 +299,23 @@ async def cb_product_toggle(call: CallbackQuery, callback_data: kb.AgsCB, app: A
         await show_categories(call, app, session)
         return
     product.is_active = not product.is_active
+    await session.flush()
+    await show_product(call, app, session, product)
+
+
+@router.callback_query(kb.AgsCB.filter(F.action == "prod_number"))
+async def cb_product_number(call: CallbackQuery, callback_data: kb.AgsCB, app: App, session: AsyncSession) -> None:
+    """Switch a product between a normal virtual service and a Telegram virtual number."""
+    product = await _product(session, callback_data.id)
+    if product is None:
+        await show_categories(call, app, session)
+        return
+    specs = dict(product.specs or {})
+    if specs.get("number_app"):
+        specs.pop("number_app")
+    else:
+        specs["number_app"] = "telegram"
+    product.specs = specs
     await session.flush()
     await show_product(call, app, session, product)
 
@@ -648,7 +666,70 @@ async def show_order(event: Event, app: App, session: AsyncSession, service: Ser
         expires_line=t.ORDER_EXPIRES_LINE.format(date=jdate(service.expires_at, tz)) if service.expires_at else "",
         delivery=delivery,
     )
-    await render(event, app, _with_note(note, text), kb.order_card(service.id, service.user_id, service.status))
+    product = await session.get(Product, service.product_id) if service.product_id else None
+    number = vs.number_app(product) is not None
+    if number and order is not None:
+        if order.login_codes:
+            lines = "".join(
+                t.ADMIN_CODE_LINE.format(code=esc(c.get("code", "")), time=_iso_time(app, c.get("at")))
+                for c in order.login_codes[-5:]
+            )
+            text += t.ADMIN_CODES.format(lines=lines)
+        if order.code_requested_at is not None:
+            text += t.ADMIN_CODE_PENDING.format(time=jdatetime_str(order.code_requested_at, tz))
+    await render(event, app, _with_note(note, text), kb.order_card(service.id, service.user_id, service.status, number=number))
+
+
+def _iso_time(app: App, value: object) -> str:
+    from datetime import datetime
+
+    try:
+        return jdatetime_str(datetime.fromisoformat(str(value)), app.config.tz)
+    except (TypeError, ValueError):
+        return "—"
+
+
+@router.callback_query(kb.AgsCB.filter(F.action == "code"))
+async def cb_send_code(call: CallbackQuery, callback_data: kb.AgsCB, app: App, session: AsyncSession, state: FSMContext) -> None:
+    service = await _order(session, callback_data.id)
+    if service is None:
+        await call.answer(t.ORDER_NOT_FOUND, show_alert=True)
+        return
+    product = await session.get(Product, service.product_id) if service.product_id else None
+    app_key = vs.number_app(product)
+    if app_key is None or service.status not in (ServiceStatus.ACTIVE.value, ServiceStatus.EXPIRED.value):
+        await call.answer(t.CODE_NOT_READY, show_alert=True)
+        return
+    await state.clear()
+    await state.set_state(VirtualAdmin.code)
+    await state.update_data(order_id=service.id)
+    number = (service.virtual.delivery_text if service.virtual else "") or ""
+    text = t.ASK_CODE.format(id=service.id, number=esc(number.split("\n")[0]), app=vs.NUMBER_APPS[app_key])
+    await render(call, app, text, kb.form_step(kb.AgsCB(action="order", id=service.id)))
+
+
+@router.message(VirtualAdmin.code, F.text, NOT_COMMAND)
+async def msg_code(message: Message, app: App, session: AsyncSession, state: FSMContext, bot: Bot) -> None:
+    service_id = int((await state.get_data()).get("order_id") or 0)
+    code = (message.text or "").strip()
+    if not code or len(code) > vs.CODE_MAX:
+        await render(message, app, t.ERR_LONG.format(max=vs.CODE_MAX), kb.form_step(kb.AgsCB(action="order", id=service_id)))
+        return
+    await state.clear()
+    try:
+        service, order = await vs.add_code(session, service_id, code, message.from_user.id if message.from_user else None)
+    except vs.VirtualError:
+        await render(message, app, t.ALREADY_HANDLED, kb.back_to_section())
+        return
+    product = await session.get(Product, service.product_id) if service.product_id else None
+    app_name = vs.NUMBER_APPS.get(vs.number_app(product) or "telegram", "")
+    user_id, number = service.user_id, (order.delivery_text or "").split("\n")[0]
+    await session.commit()
+    await safe_send(bot, user_id, t.LOGIN_CODE_USER.format(app=app_name, number=esc(number), code=esc(code)),
+                    kb.order_registered(service_id))
+    service = await _order(session, service_id)
+    if service is not None:
+        await show_order(message, app, session, service, t.CODE_SENT)
 
 
 async def _order(session: AsyncSession, service_id: int) -> Service | None:
@@ -688,7 +769,9 @@ async def cb_order_action(
     await state.clear()
     await state.set_state(VirtualAdmin.deliver if deliver else VirtualAdmin.reject)
     await state.update_data(order_id=service.id)
-    text = (t.ASK_DELIVERY if deliver else t.ASK_REJECT).format(id=service.id)
+    product = await session.get(Product, service.product_id) if service.product_id else None
+    ask = t.ASK_DELIVERY_NUMBER if deliver and vs.number_app(product) else t.ASK_DELIVERY
+    text = (ask if deliver else t.ASK_REJECT).format(id=service.id)
     await render(call, app, text, kb.form_step(kb.AgsCB(action="order", id=service.id)))
 
 
@@ -708,13 +791,19 @@ async def msg_deliver(message: Message, app: App, session: AsyncSession, state: 
         await render(message, app, t.ALREADY_HANDLED, kb.back_to_section())
         return
     user_id, title, expires = service.user_id, service.title, service.expires_at
+    product = await session.get(Product, service.product_id) if service.product_id else None
+    number_app = vs.number_app(product)
     await session.commit()
     if first:
         expires_line = t.ORDER_EXPIRES_LINE.format(date=jdate(expires, app.config.tz)) if expires else ""
         note = t.DELIVERED_USER.format(title=esc(title), expires_line=expires_line, text=esc(text))
     else:
         note = t.DELIVERY_UPDATED_USER.format(title=esc(title), text=esc(text))
-    await safe_send(bot, user_id, note, kb.order_registered(service_id))
+    markup = kb.order_registered(service_id)
+    if number_app:  # virtual number: the login guide and the "get login code" button right away
+        note += t.NUMBER_GUIDE.format(app=vs.NUMBER_APPS[number_app])
+        markup = kb.order_view(service_id, get_code=True)
+    await safe_send(bot, user_id, note, markup)
     service = await _order(session, service_id)
     if service is not None:
         await show_order(message, app, session, service, t.DELIVERED if first else t.DELIVERY_UPDATED)
@@ -757,5 +846,6 @@ async def msg_reject(message: Message, app: App, session: AsyncSession, state: F
 @router.message(VirtualAdmin.edit, NOT_COMMAND)
 @router.message(VirtualAdmin.deliver, NOT_COMMAND)
 @router.message(VirtualAdmin.reject, NOT_COMMAND)
+@router.message(VirtualAdmin.code, NOT_COMMAND)
 async def msg_not_text(message: Message, app: App) -> None:
     await render(message, app, t.ERR_TEXT, kb.back_to_section())

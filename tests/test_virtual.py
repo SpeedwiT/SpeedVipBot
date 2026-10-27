@@ -344,3 +344,70 @@ async def test_data_center_lists_virtual_orders(admin, session):
     await admin.click(t.BTN_AVS_ALL_ORDERS)
     await admin.click(f"#{service.id}")
     assert "@who" in admin.screen().text
+
+
+# ---------------------------------------------------------------- virtual numbers
+
+
+async def test_telegram_virtual_number_with_manual_login_code(tg, admin, session):
+    category = await make_category(session, ProductKind.VIRTUAL, title="شماره مجازی", icon="📱")
+    product = await make_product(session, ProductKind.VIRTUAL, title="شماره آمریکا", price=150_000, days=0,
+                                 category_id=category.id)
+    await make_user(session, USER_ID, balance=500_000)
+
+    # the admin marks the product as a Telegram virtual number
+    await admin.send("/start")
+    await admin.click_data(AgsCB(action="prod", id=product.id))
+    await admin.click(t.BTN_AVS_NUMBER_OFF)
+    assert "شماره مجازی تلگرام" in admin.screen().text
+    await session.refresh(product)
+    assert vs.number_app(product) == "telegram"
+
+    await tg.send("/start")
+    await tg.click(t.BTN_VIRTUAL)
+    await tg.click("شماره مجازی")
+    await tg.click("شماره آمریکا")
+    assert "کد ورود تلگرام" in tg.screen().text
+    await tg.click(t.BTN_VS_BUY)
+    await tg.click(t.BTN_VS_PAY)
+    service = await only_service(session)
+
+    # delivery: the admin is asked for the number; the buyer gets the login guide and the code button
+    await admin.click_data(AgsCB(action="deliver", id=service.id))
+    assert "شماره را با کد کشور" in admin.screen().text
+    await admin.send("+12025550123")
+    delivered = [r for r in tg.sent(chat_id=USER_ID) if "تحویل داده شد" in (r.text or "")][-1]
+    assert "راهنمای ورود به تلگرام" in delivered.text
+    assert any(b.text == t.BTN_VS_GET_CODE for row in delivered.reply_markup.inline_keyboard for b in row)
+
+    # the buyer asks for the login code -> admins are notified
+    await tg.click_data(ServiceCB(kind="virtual", id=service.id))
+    await tg.click(t.BTN_VS_GET_CODE)
+    assert t.CODE_REQUESTED in tg.alerts()
+    request = [r for r in tg.sent(chat_id=ADMIN_ID) if "درخواست کد ورود" in (r.text or "")][-1]
+    assert "+12025550123" in request.text
+    await tg.click(t.BTN_VS_GET_CODE)
+    assert t.CODE_COOLDOWN in tg.alerts()  # one request a minute
+
+    # the admin sends the code; the buyer receives it and the order keeps the history
+    await admin.click_data(AgsCB(action="code", id=service.id))
+    assert "+12025550123" in admin.screen().text
+    await admin.send("52341")
+    assert t.CODE_SENT in admin.screen().text and "52341" in admin.screen().text
+    code_message = [r for r in tg.sent(chat_id=USER_ID) if "کد ورود تلگرام" in (r.text or "")][-1]
+    assert "52341" in code_message.text and "+12025550123" in code_message.text
+    order = await session.get(VirtualOrder, service.id, populate_existing=True)
+    assert [c["code"] for c in order.login_codes] == ["52341"] and order.code_requested_at is None
+    await tg.click_data(ServiceCB(kind="virtual", id=service.id))
+    assert "52341" in tg.screen().text  # the last code on the order screen
+
+
+async def test_code_only_for_delivered_numbers(tg, session):
+    _, product = await setup_shop(session, prompt=None)
+    await make_user(session, USER_ID, balance=500_000)
+    await open_product(tg)
+    await tg.click(t.BTN_VS_BUY)
+    await tg.click(t.BTN_VS_PAY)
+    service = await only_service(session)
+    await tg.click_data(GsCB(action="code", id=service.id))
+    assert t.CODE_NOT_READY in tg.alerts()

@@ -36,6 +36,44 @@ def now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+NUMBER_APPS = {"telegram": "تلگرام"}  # apps a virtual number can be sold for (login code sent by an admin)
+CODE_COOLDOWN = timedelta(seconds=60)  # between two login-code requests of one order
+CODE_MAX = 64
+
+
+def number_app(product: Product | None) -> str | None:
+    """The app this product is a virtual number for (e.g. "telegram"), None for other virtual services."""
+    value = str(((product.specs or {}) if product is not None else {}).get("number_app") or "")
+    return value if value in NUMBER_APPS else None
+
+
+async def request_code(session: AsyncSession, service_id: int, user_id: int) -> tuple[Service, VirtualOrder]:
+    """The buyer of a delivered virtual number asks for its login code.
+    Raises VirtualError: not_found | not_ready (not delivered / not a number) | cooldown."""
+    service, order = await _locked_order(session, service_id)
+    if service.user_id != user_id:
+        raise VirtualError("not_found")
+    product = await session.get(Product, service.product_id) if service.product_id else None
+    if number_app(product) is None or service.status != ServiceStatus.ACTIVE.value:
+        raise VirtualError("not_ready")
+    if order.code_requested_at is not None and now() - order.code_requested_at < CODE_COOLDOWN:
+        raise VirtualError("cooldown")
+    order.code_requested_at = now()
+    await session.flush()
+    return service, order
+
+
+async def add_code(session: AsyncSession, service_id: int, code: str, admin_id: int | None) -> tuple[Service, VirtualOrder]:
+    """An admin sends a login code for a delivered virtual number (kept in the order's history)."""
+    service, order = await _locked_order(session, service_id)
+    if service.status not in (ServiceStatus.ACTIVE.value, ServiceStatus.EXPIRED.value):
+        raise VirtualError("not_ready")
+    order.login_codes = [*(order.login_codes or []), {"code": code[:CODE_MAX], "at": now().isoformat(), "by": admin_id}]
+    order.code_requested_at = None
+    await session.flush()
+    return service, order
+
+
 def input_prompt(product: Product) -> str:
     return str((product.specs or {}).get("input_prompt") or "").strip()
 
