@@ -165,6 +165,9 @@ async def cb_account(call: CallbackQuery, app: App, session: AsyncSession, user:
         referrals=referrals,
         joined=jdate(user.created_at, app.config.tz),
     )
+    from app.handlers.user.kyc import account_line
+
+    text += await account_line(app, session, user.id)
     kb = Kb().row(blue(common.BTN_WALLET, MenuCB(action="wallet"))).back(MenuCB(action="home"))
     await render(call, app, text, kb.markup())
 

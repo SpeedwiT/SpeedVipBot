@@ -32,14 +32,17 @@ def user_home(can_start: bool, restart: bool = False) -> InlineKeyboardMarkup:
     return kb.back(MenuCB(action="wallet")).markup()
 
 
-def required(can_start: bool) -> InlineKeyboardMarkup:
-    from app.keyboards.wallet import WalletCB
+def required(can_start: bool, amount: int, crypto: bool) -> InlineKeyboardMarkup:
+    """Large card top-up without a verified card: verify, pay the same amount with crypto, or cancel."""
+    from app.db.enums import PaymentMethod
+    from app.keyboards.wallet import TopupMethodCB
 
     kb = Kb()
     if can_start:
         kb.row(green(texts.BTN_KYC_START, KycCB(action="start")))
-    kb.row(blue(texts.BTN_KYC_OTHER_METHOD, WalletCB(action="topup")))
-    return kb.back(MenuCB(action="wallet")).markup()
+    if crypto:
+        kb.row(blue(texts.BTN_KYC_CRYPTO, TopupMethodCB(method=PaymentMethod.NOWPAYMENTS.value, amount=amount)))
+    return kb.row(red(texts.BTN_KYC_CANCEL, MenuCB(action="wallet"))).markup()
 
 
 def phone_request() -> ReplyKeyboardMarkup:

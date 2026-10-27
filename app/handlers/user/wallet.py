@@ -108,6 +108,16 @@ async def show_methods(
         await render(event, app, text, kb.no_methods())
         return
     amount_line = texts.CHOSEN_AMOUNT_LINE.format(amount=money(amount)) if amount else ""
+    if (
+        amount
+        and PaymentMethod.CARD.value in methods
+        and await kyc.required(app, amount)
+        and await kyc.approved(session, user.id) is None
+    ):
+        from app.handlers.user.kyc import crypto_possible
+
+        crypto = kyc_texts.METHODS_NOTE_CRYPTO if await crypto_possible(app, amount) else ""
+        note += kyc_texts.METHODS_NOTE.format(threshold=money(await kyc.threshold(app) or 0), crypto=crypto)
     text = note + texts.CHOOSE_METHOD.format(balance=money(user.balance), amount_line=amount_line)
     await render(event, app, text, kb.methods(methods, amount))
 
@@ -361,6 +371,14 @@ async def cb_coin(
 async def show_card_invoice(
     event: Event, app: App, session: AsyncSession, state: FSMContext, invoice: Invoice, *, error: str = ""
 ) -> None:
+    if await kyc.required(app, invoice.amount) and await kyc.approved(session, invoice.user_id) is None:
+        from app.handlers.user.kyc import show_required
+
+        user = await session.get(User, invoice.user_id)
+        if user is not None:
+            await state.clear()
+            await show_required(event, app, session, user, invoice.amount)
+            return
     card = await topup.invoice_card(app, session, invoice)
     if card is None:
         await state.clear()
