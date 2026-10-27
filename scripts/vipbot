@@ -511,7 +511,8 @@ package_update() {
 
 # ----------------------------------------------------------------------------- updater agent
 #
-# The bot's admin panel (in-bot updater) writes control/request.json ({"id", "action": check|update});
+# The bot's admin panel (in-bot updater, troubleshooting) writes control/request.json
+# ({"id", "action": check|update|restart, "target": worker|all});
 # systemd (a path unit) or cron runs `vipbot agent`, which answers in control/status.json.
 
 CONTROL_DIR="$DIR/control"
@@ -585,6 +586,24 @@ agent_update() {
   fi
 }
 
+# agent_restart ID TARGET - restart containers for the bot's smart troubleshooting (target: worker | all).
+agent_restart() {
+  local id=$1 target=$2 out
+  agent_status "$id" restart running
+  if [[ $target == all ]]; then
+    out=$(compose up -d 2>&1 && compose restart postgres redis worker 2>&1) || {
+      agent_status "$id" restart failed "" "" "" "$(printf '%s' "$out" | tail -n 8)"
+      return 0
+    }
+  else
+    out=$(compose up -d --force-recreate --no-deps worker 2>&1) || {
+      agent_status "$id" restart failed "" "" "" "$(printf '%s' "$out" | tail -n 8)"
+      return 0
+    }
+  fi
+  agent_status "$id" restart done "" "" "" "$target"
+}
+
 action_agent() {
   local request="$CONTROL_DIR/request.json" body id action
   if [[ ! -f $request ]]; then
@@ -600,6 +619,12 @@ action_agent() {
   case $action in
     check) agent_check "$id" ;;
     update) agent_update "$id" ;;
+    restart)
+      local target
+      target=$(json_string target "$body")
+      [[ $target == all ]] || target=worker
+      agent_restart "$id" "$target"
+      ;;
   esac
 }
 
@@ -2373,6 +2398,7 @@ run_action() {
 # action_restart - recreate the bot and worker containers (applies .env changes) and show the result.
 action_restart() {
   require_docker
+  agent_setup >/dev/null 2>&1 || true  # lets the bot's troubleshooting restart services by itself
   if ! spin "Restarting the bot and the worker" compose up -d --force-recreate bot worker; then
     err "Restarting the containers failed. See: vipbot logs bot"
     return 1

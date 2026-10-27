@@ -36,7 +36,6 @@ class AgsCB(CallbackData, prefix="ags"):
 def home(categories: list[Category]) -> InlineKeyboardMarkup:
     kb = Kb()
     kb.rows([blue(fit(f"{c.icon or '✨'} {c.title}", 32), GsCB(action="cat", id=c.id)) for c in categories], width=2)
-    kb.row(blue(t.BTN_VS_MY_ORDERS, MenuCB(action="services")))
     return kb.back(MenuCB(action="home")).markup()
 
 

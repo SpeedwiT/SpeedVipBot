@@ -130,6 +130,23 @@ async def send_request(app: App, action: str, by: int) -> str:
     return request_id
 
 
+def send_restart(app: App, target: str) -> str:
+    """Ask `vipbot agent` to restart containers (target: "worker" | "all"); returns the request id.
+
+    Unlike updates nothing is remembered in the settings: the troubleshooting screen reads the status itself.
+    Raises OSError when the control directory is not writable."""
+    if target not in ("worker", "all"):
+        raise ValueError(target)
+    request_id = secrets.token_hex(6)
+    directory = control_dir(app)
+    directory.mkdir(parents=True, exist_ok=True)
+    tmp = directory / f".{REQUEST}.{request_id}"
+    tmp.write_text(json.dumps({"id": request_id, "action": "restart", "target": target,
+                               "at": datetime.now(timezone.utc).isoformat()}))
+    os.replace(tmp, directory / REQUEST)
+    return request_id
+
+
 async def pending(app: App) -> dict[str, Any] | None:
     value = await app.settings.get(K.UPDATE_PENDING)
     return value if isinstance(value, dict) and value.get("id") else None
