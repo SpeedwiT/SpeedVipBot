@@ -111,7 +111,7 @@ async def show_methods(
     amount_line = texts.CHOSEN_AMOUNT_LINE.format(amount=money(amount)) if amount else ""
     if (
         amount
-        and (PaymentMethod.CARD.value in methods or PaymentMethod.CUBEPAY.value in methods)
+        and any(m in kyc.CARD_TO_CARD_METHODS for m in methods)
         and await kyc.required(app, amount)
         and await kyc.approved(session, user.id) is None
     ):
@@ -298,7 +298,7 @@ async def start_topup(
         )
         await render(event, app, text, kb.coins(amount, usable))
         return
-    if method in (PaymentMethod.CARD, PaymentMethod.CUBEPAY) and await _needs_verification(app, session, user, amount):
+    if method in kyc.CARD_TO_CARD_METHODS and await _needs_verification(app, session, user, amount):
         # Large card-to-card top-ups only from a verified card (anti-phishing / stolen cards).
         from app.handlers.user.kyc import show_required
 
@@ -427,6 +427,14 @@ async def show_card_invoice(
 
 
 async def show_cubepay_invoice(event: Event, app: App, invoice: Invoice, *, note: str = "", back_to_list: bool = False) -> None:
+    if invoice.status == InvoiceStatus.PENDING:
+        async with app.session_factory() as check:
+            user = await check.get(User, invoice.user_id)
+            if user is not None and await _needs_verification(app, check, user, invoice.amount):
+                from app.handlers.user.kyc import show_required
+
+                await show_required(event, app, check, user, invoice.amount)
+                return
     data = invoice.gateway_data or {}
     exact = int(data.get("pay_amount_toman") or invoice.amount)
     show_card = bool(await app.settings.get(K.CUBEPAY_SHOW_CARD)) and bool(data.get("card_number"))

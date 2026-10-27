@@ -22,6 +22,9 @@ from app.services.settings import K
 from app.utils.text import to_en_digits
 
 PENDING, APPROVED, REJECTED = "pending", "approved", "rejected"
+# Every card-to-card payment method (manual receipt and automatic confirmation): the verification rule
+# applies to all of them. Add new card-to-card gateways here.
+CARD_TO_CARD_METHODS = frozenset({"card", "cubepay"})
 
 
 def normalize_card(text: str | None) -> str | None:
