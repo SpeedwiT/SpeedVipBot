@@ -83,6 +83,7 @@ SECRET_COLUMNS: dict[str, tuple[str, ...]] = {
     "panels": ("password_enc", "api_token_enc"),
     "vps_servers": ("password_enc",),
     "reseller_accounts": ("password_enc",),
+    "card_verifications": ("card_number_enc",),
 }
 
 ROOT = Path(app_package.__file__).resolve().parent.parent

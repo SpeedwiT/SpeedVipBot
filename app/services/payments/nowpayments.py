@@ -155,24 +155,29 @@ class NowPaymentsClient:
         return payment
 
     async def min_amount_usd(self, pay_currency: str) -> Decimal | None:
-        """Smallest price (USD) NowPayments accepts for this coin; None when it cannot be read."""
-        try:
-            payload = await self._call(
-                "GET",
-                "/min-amount",
-                params={"currency_from": "usd", "currency_to": pay_currency, "fiat_equivalent": "usd"},
-            )
-        except NowPaymentsError as exc:
-            logger.info("NowPayments minimum for %s unavailable: %s", pay_currency, exc)
-            return None
-        for key in ("fiat_equivalent", "min_amount"):
+        """Smallest price (USD) NowPayments accepts when paying with this coin; None when it cannot be read.
+
+        `/min-amount` takes the coin the customer pays with as `currency_from` (the payout currency of the
+        account is used when `currency_to` is left out); asking `usd -> coin` returned the much higher
+        minimum of a fiat-to-coin exchange. `min_amount` is in coin units, so only `fiat_equivalent` (USD)
+        is used."""
+        payload = None
+        for params in (
+            {"currency_from": pay_currency, "fiat_equivalent": "usd"},
+            {"currency_from": pay_currency, "currency_to": pay_currency, "fiat_equivalent": "usd"},
+        ):
             try:
-                value = Decimal(str(payload.get(key)))
-            except (InvalidOperation, TypeError):
-                continue
-            if value > 0:
-                return value
-        return None
+                payload = await self._call("GET", "/min-amount", params=params)
+                break
+            except NowPaymentsError as exc:
+                logger.info("NowPayments minimum for %s unavailable (%s): %s", pay_currency, params, exc)
+        if payload is None:
+            return None
+        try:
+            value = Decimal(str(payload.get("fiat_equivalent")))
+        except (InvalidOperation, TypeError):
+            return None
+        return value if value > 0 else None
 
     async def estimate(self, price_usd: Decimal, pay_currency: str) -> str | None:
         """How much of the coin `price_usd` is right now (NowPayments /estimate); None when unavailable."""

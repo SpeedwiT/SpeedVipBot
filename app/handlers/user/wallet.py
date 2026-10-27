@@ -22,6 +22,7 @@ from app.db.models import Invoice, User
 from app.filters import IsPrivate
 from app.keyboards import wallet as kb
 from app.keyboards.common import MenuCB, TopupCB
+from app.services import kyc
 from app.services import wallet as wallet_service
 from app.services.payments import topup
 from app.services.payments.nowpayments import NowPaymentsError, usd_from_toman
@@ -29,6 +30,7 @@ from app.services.payments.zarinpal import ZarinpalError
 from app.services.settings import K
 from app.states.wallet import TopupStates
 from app.texts import common
+from app.texts import kyc as kyc_texts
 from app.texts import wallet as texts
 from app.ui.buttons import Kb, blue, red
 from app.ui.screen import render
@@ -133,11 +135,11 @@ async def cb_topup_shortcut(
 
 
 async def show_amounts(event: Event, app: App, method: str, note: str = "") -> None:
-    low, high = await topup.limits(app)
+    low, high = await topup.limits(app, method)
     text = note + texts.CHOOSE_AMOUNT.format(
         method=texts.METHOD_NAMES.get(method, method), min=money(low), max=money(high)
     )
-    await render(event, app, text, kb.amounts(method, await topup.preset_amounts(app)))
+    await render(event, app, text, kb.amounts(method, await topup.preset_amounts(app, method)))
 
 
 @router.callback_query(kb.TopupMethodCB.filter())
@@ -156,7 +158,7 @@ async def cb_method(
         await _alert(call, texts.METHOD_UNAVAILABLE)
         await show_methods(call, app, session, user)
         return
-    low, high = await topup.limits(app)
+    low, high = await topup.limits(app, method)
     if callback_data.amount > 0 and low <= callback_data.amount <= high:
         await start_topup(call, app, session, user, state, bot, method=method, amount=callback_data.amount)
         return
@@ -179,7 +181,7 @@ async def cb_amount(
         await _alert(call, texts.METHOD_UNAVAILABLE)
         await show_methods(call, app, session, user)
         return
-    low, high = await topup.limits(app)
+    low, high = await topup.limits(app, method)
     if callback_data.amount == 0:
         await state.set_state(TopupStates.amount)
         await state.update_data(method=method)
@@ -201,7 +203,7 @@ async def msg_custom_amount(
     if method is None:
         await show_wallet(message, app, session, user, state)
         return
-    low, high = await topup.limits(app)
+    low, high = await topup.limits(app, method)
     prompt = texts.ENTER_AMOUNT.format(min=money(low), max=money(high))
     value = parse_int(message.text)
     if value is None:
@@ -218,7 +220,7 @@ async def msg_custom_amount(
 @router.message(TopupStates.amount, NOT_COMMAND)
 async def msg_custom_amount_wrong(message: Message, app: App, state: FSMContext) -> None:
     method = (await state.get_data()).get("method", PaymentMethod.CARD.value)
-    low, high = await topup.limits(app)
+    low, high = await topup.limits(app, method)
     prompt = texts.ENTER_AMOUNT.format(min=money(low), max=money(high))
     await render(message, app, f"{common.SEND_TEXT}\n\n{prompt}", kb.custom_amount(method))
 
@@ -261,15 +263,35 @@ async def start_topup(
             return
         rate = int(await app.settings.get(K.USD_RATE))
         usd = usd_from_toman(amount, rate)
-        estimates = await topup.coin_estimates(app, usd, list(coin_list))
+        minimums = await topup.coin_minimums(app, list(coin_list))
+        # Coins whose network minimum is above this amount are not offered (they would only fail).
+        usable = [c for c in coin_list if minimums.get(c, 0) <= amount]
+        too_small = [c for c in coin_list if c not in usable]
+        if not usable:
+            lowest = min(minimums[c] for c in too_small)
+            await render(event, app, texts.COINS_ALL_ABOVE_AMOUNT.format(amount=money(amount), minimum=money(lowest)),
+                         kb.retry_topup())
+            return
+        estimates = await topup.coin_estimates(app, usd, usable)
         lines = "".join(
             texts.COIN_ESTIMATE_LINE.format(coin=esc(kb.coin_name(c)), amount=esc(estimates[c]))
-            for c in coin_list if c in estimates
+            for c in usable if c in estimates
+        )
+        blocked = "".join(
+            texts.COIN_MINIMUM_LINE.format(coin=esc(kb.coin_name(c)), minimum=money(minimums[c])) for c in too_small
         )
         text = texts.CHOOSE_COIN.format(
-            amount=money(amount), usd=usd, rate=f"{rate:,}", estimates=texts.COIN_ESTIMATE_TITLE + lines if lines else ""
+            amount=money(amount), usd=usd, rate=f"{rate:,}",
+            estimates=(texts.COIN_ESTIMATE_TITLE + lines if lines else "")
+            + (texts.COIN_MINIMUM_TITLE + blocked if blocked else ""),
         )
-        await render(event, app, text, kb.coins(amount, coin_list))
+        await render(event, app, text, kb.coins(amount, usable))
+        return
+    if method == PaymentMethod.CARD and await kyc.required(app, amount) and await kyc.approved(session, user.id) is None:
+        # Large card-to-card top-ups only from a verified card (anti-phishing / stolen cards).
+        from app.handlers.user.kyc import show_required
+
+        await show_required(event, app, session, user, amount)
         return
     if not await _guard_new_invoice(event, app, session, user):
         return
@@ -303,7 +325,7 @@ async def cb_coin(
     call: CallbackQuery, callback_data: kb.CoinCB, app: App, session: AsyncSession, user: User, state: FSMContext
 ) -> None:
     await state.clear()
-    low, high = await topup.limits(app)
+    low, high = await topup.limits(app, PaymentMethod.NOWPAYMENTS.value)
     amount, coin = callback_data.amount, callback_data.coin
     if not low <= amount <= high or not await topup.nowpayments_ready(app) or coin not in await topup.coins(app):
         await _alert(call, texts.METHOD_UNAVAILABLE)
@@ -354,6 +376,9 @@ async def show_card_invoice(
         bank_line=texts.CARD_BANK_LINE.format(bank=esc(card.bank_name)) if card.bank_name else "",
         deadline=jdatetime_str(invoice.expires_at, app.config.tz),
     )
+    verified = await kyc.approved(session, invoice.user_id) if await kyc.threshold(app) is not None else None
+    if verified is not None:
+        text += kyc_texts.INVOICE_CARD_RULE.format(card=kyc.masked(verified.card_last4))
     await render(event, app, text, kb.card_invoice(invoice, card))
 
 

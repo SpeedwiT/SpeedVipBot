@@ -1,7 +1,14 @@
 """SQLAlchemy models. Every model module is imported here so Alembic and create_all see all tables."""
 
 from app.db.models.catalog import Category, DomainTld, Panel, Product
-from app.db.models.finance import DiscountCode, DiscountUsage, Invoice, PaymentCard, WalletTransaction
+from app.db.models.finance import (
+    CardVerification,
+    DiscountCode,
+    DiscountUsage,
+    Invoice,
+    PaymentCard,
+    WalletTransaction,
+)
 from app.db.models.license import BotLicenseActivation, BotLicensePlan, IssuedBotLicense
 from app.db.models.service import (
     DomainOrder,
@@ -21,6 +28,7 @@ __all__ = [
     "AiChat",
     "AiMessage",
     "BotLicenseActivation",
+    "CardVerification",
     "BotLicensePlan",
     "Broadcast",
     "Category",

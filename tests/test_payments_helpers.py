@@ -125,6 +125,8 @@ class FakeNowPayments:
         self.create_error: tuple[int, str] | None = None
         self.actually_paid = 0.0
         self.min_usd: float | None = 0.1  # GET /min-amount; None -> 500 (unavailable)
+        self.min_by_coin: dict[str, float] = {}  # per-coin minimum (USD) overriding min_usd
+        self.min_queries: list[dict[str, str]] = []
         self.valid_keys = {"NP-KEY-0123456789ABCDEF"}
 
     def app(self) -> web.Application:
@@ -136,11 +138,14 @@ class FakeNowPayments:
         return application
 
     async def _min_amount(self, request: web.Request) -> web.Response:
-        if self.min_usd is None:
+        self.min_queries.append(dict(request.query))
+        minimum = self.min_by_coin.get(request.query.get("currency_from", ""), self.min_usd)
+        if minimum is None:
             return web.json_response({"status": False, "code": "INTERNAL_ERROR"}, status=500)
+        # min_amount is in coin units (here: 1 coin = 2 USD); fiat_equivalent is the USD value
         return web.json_response({"currency_from": request.query.get("currency_from"),
                                   "currency_to": request.query.get("currency_to"),
-                                  "min_amount": self.min_usd, "fiat_equivalent": self.min_usd})
+                                  "min_amount": minimum / 2, "fiat_equivalent": minimum})
 
     async def _coins(self, request: web.Request) -> web.Response:
         if request.headers.get("x-api-key") not in self.valid_keys:
