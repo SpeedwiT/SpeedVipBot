@@ -84,7 +84,14 @@ async def show_required(event: Event, app: App, session: AsyncSession, user: Use
     limit = await kyc.threshold(app) or 0
     crypto = await crypto_possible(app, amount)
     crypto_line = texts.REQUIRED_CRYPTO_LINE if crypto else ""
-    if await kyc.pending(session, user.id) is not None:
+    user_id = user.id
+    try:
+        async with session.begin_nested():  # a failed lookup only rolls back this savepoint
+            waiting = await kyc.pending(session, user_id) is not None
+    except Exception:  # never fall through to a card invoice because this lookup broke
+        logger.exception("Card verification lookup failed for user %s", user_id)
+        waiting = False
+    if waiting:
         text = texts.REQUIRED_PENDING.format(amount=money(amount), threshold=money(limit), crypto_line=crypto_line)
         await render(event, app, text, kb.required(False, amount, crypto))
         return

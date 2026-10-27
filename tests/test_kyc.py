@@ -205,3 +205,33 @@ async def test_admin_sees_every_card_of_a_user(tg, admin, app, session):
     assert "09121234567" in cards and "502229******5995" in cards  # Zarinpal card as reported by the bank
     await admin.click(t.BTN_ADM_KYC_PHOTO.format(id=1))
     assert admin.screen().kind == "photo" and card_format(CARD) in admin.screen().text
+
+
+async def test_failing_check_still_blocks_and_errors_are_reported(tg, app, session, monkeypatch, mock_session):
+    """If the verification lookup breaks (e.g. the table is missing after a failed update), a large card
+    top-up still shows the verification screen; any other failure is answered instead of ignored."""
+    await make_card(session)
+    await app.settings.set(K.TOPUP_PRESETS, [2_000_000])
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("relation card_verifications does not exist")
+
+    monkeypatch.setattr(kyc, "approved", broken)
+    monkeypatch.setattr(kyc, "pending", broken)
+    await open_card_topup(tg, "2,000,000 تومان")
+    assert "احراز هویت کارت لازم است" in tg.screen().text
+
+
+async def test_unhandled_errors_are_answered(tg, app, monkeypatch, mock_session):
+    from aiogram.methods import AnswerCallbackQuery
+
+    from app.handlers.user import wallet
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(wallet, "show_wallet", boom)
+    await tg.send("/start")
+    await tg.click(common.BTN_WALLET)
+    answers = [r for r in mock_session.requests if isinstance(r, AnswerCallbackQuery) and r.show_alert]
+    assert answers and answers[-1].text == common.ERROR
