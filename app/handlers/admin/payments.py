@@ -112,6 +112,7 @@ async def show_home(event: Event, app: App, session: AsyncSession, note: str = "
     text = texts.PAYMENTS_HOME.format(
         card=texts.ON if await app.settings.get(K.CARD_ENABLED) else texts.OFF,
         cards=cards,
+        cubepay=await _gateway_status(app, K.CUBEPAY_ENABLED, bool(await app.settings.get(K.CUBEPAY_TOKEN))),
         zarinpal=await _gateway_status(app, K.ZARINPAL_ENABLED, bool(await app.settings.get(K.ZARINPAL_MERCHANT))),
         nowpayments=await _gateway_status(app, K.NOWPAYMENTS_ENABLED, await _np_configured(app)),
         min=money(low),
@@ -151,6 +152,8 @@ async def cb_form_cancel(call: CallbackQuery, callback_data: kb.FormCB, app: App
         await show_presets(call, app)
     elif target == "zp":
         await show_zarinpal(call, app)
+    elif target == "cp":
+        await show_cubepay(call, app)
     elif target == "np":
         await show_nowpayments(call, app)
     elif target == "coins":
@@ -671,6 +674,65 @@ async def msg_merchant(message: Message, app: App, state: FSMContext) -> None:
     await app.settings.set(K.ZARINPAL_MERCHANT, value.lower())
     await state.clear()
     await show_zarinpal(message, app, texts.MERCHANT_SAVED, delete_user_message=True)
+
+
+# =====================================================================================
+# CubePay (card-to-card with automatic confirmation)
+# =====================================================================================
+
+CUBEPAY_TOKEN_RE = re.compile(r"^\S{16,256}$")
+
+
+async def show_cubepay(event: Event, app: App, note: str = "", *, delete_user_message: bool = False) -> None:
+    enabled = bool(await app.settings.get(K.CUBEPAY_ENABLED))
+    token = await app.settings.get(K.CUBEPAY_TOKEN)
+    show_card = bool(await app.settings.get(K.CUBEPAY_SHOW_CARD))
+    text = texts.CUBEPAY.format(
+        status=await _gateway_status(app, K.CUBEPAY_ENABLED, bool(token)),
+        token=f"<code>{esc(mask(str(token), 4))}</code>" if token else texts.NOT_SET,
+        show_card=texts.ON if show_card else texts.OFF,
+    )
+    await render(event, app, _with_note(note, text), kb.cubepay(enabled, show_card), delete_user_message=delete_user_message)
+
+
+@router.callback_query(kb.PayAdminCB.filter(F.action == "cp"))
+async def cb_cubepay(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.clear()
+    await show_cubepay(call, app)
+
+
+@router.callback_query(kb.PayAdminCB.filter(F.action == "cp_tg"))
+async def cb_cubepay_toggle(call: CallbackQuery, app: App) -> None:
+    enabled = bool(await app.settings.get(K.CUBEPAY_ENABLED))
+    if not enabled and not await app.settings.get(K.CUBEPAY_TOKEN):
+        await _alert(call, texts.CUBEPAY_NEED_TOKEN)
+        return
+    await app.settings.set(K.CUBEPAY_ENABLED, not enabled)
+    await show_cubepay(call, app, texts.SAVED)
+
+
+@router.callback_query(kb.PayAdminCB.filter(F.action == "cp_card"))
+async def cb_cubepay_card(call: CallbackQuery, app: App) -> None:
+    await app.settings.set(K.CUBEPAY_SHOW_CARD, not bool(await app.settings.get(K.CUBEPAY_SHOW_CARD)))
+    await show_cubepay(call, app, texts.SAVED)
+
+
+@router.callback_query(kb.PayAdminCB.filter(F.action == "cp_token"))
+async def cb_cubepay_token(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.set_state(PaymentSettingsForm.cubepay_token)
+    await render(call, app, texts.ASK_CUBEPAY_TOKEN, kb.form_cancel("cp"))
+
+
+@router.message(PaymentSettingsForm.cubepay_token, F.text, NOT_COMMAND)
+async def msg_cubepay_token(message: Message, app: App, state: FSMContext) -> None:
+    value = (message.text or "").strip()
+    if not CUBEPAY_TOKEN_RE.fullmatch(value):
+        await render(message, app, _with_note(texts.BAD_CUBEPAY_TOKEN, texts.ASK_CUBEPAY_TOKEN), kb.form_cancel("cp"),
+                     delete_user_message=True)
+        return
+    await app.settings.set(K.CUBEPAY_TOKEN, value)
+    await state.clear()
+    await show_cubepay(message, app, texts.CUBEPAY_TOKEN_SAVED, delete_user_message=True)
 
 
 # =====================================================================================

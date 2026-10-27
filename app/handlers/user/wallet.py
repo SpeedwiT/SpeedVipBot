@@ -26,6 +26,7 @@ from app.services import kyc
 from app.services import wallet as wallet_service
 from app.services.payments import topup
 from app.services.payments.nowpayments import NowPaymentsError, usd_from_toman
+from app.services.payments.cubepay import CubePayError
 from app.services.payments.zarinpal import ZarinpalError
 from app.services.settings import K
 from app.states.wallet import TopupStates
@@ -110,7 +111,7 @@ async def show_methods(
     amount_line = texts.CHOSEN_AMOUNT_LINE.format(amount=money(amount)) if amount else ""
     if (
         amount
-        and PaymentMethod.CARD.value in methods
+        and (PaymentMethod.CARD.value in methods or PaymentMethod.CUBEPAY.value in methods)
         and await kyc.required(app, amount)
         and await kyc.approved(session, user.id) is None
     ):
@@ -297,7 +298,11 @@ async def start_topup(
         )
         await render(event, app, text, kb.coins(amount, usable))
         return
-    if method == PaymentMethod.CARD and await kyc.required(app, amount) and await kyc.approved(session, user.id) is None:
+    if (
+        method in (PaymentMethod.CARD, PaymentMethod.CUBEPAY)
+        and await kyc.required(app, amount)
+        and await kyc.approved(session, user.id) is None
+    ):
         # Large card-to-card top-ups only from a verified card (anti-phishing / stolen cards).
         from app.handlers.user.kyc import show_required
 
@@ -313,6 +318,19 @@ async def start_topup(
                 return
             await session.commit()
             await show_card_invoice(event, app, session, state, invoice)
+        elif method == PaymentMethod.CUBEPAY:
+            try:
+                invoice = await topup.start_cubepay(app, bot, session, user_id=user.id, amount=amount)
+            except topup.GatewayUnavailable:
+                await render(event, app, texts.METHOD_UNAVAILABLE, kb.retry_topup())
+                return
+            except CubePayError as exc:
+                reason = topup.cubepay_error_text(exc)
+                await render(event, app, texts.GATEWAY_START_FAILED.format(reason=reason), kb.retry_topup())
+                if exc.status in (401, 402, 403):  # the merchant account needs attention
+                    await topup.alert_admins_gateway_error(app, bot, "CubePay", str(exc.status), exc.message)
+                return
+            await show_cubepay_invoice(event, app, invoice)
         elif method == PaymentMethod.ZARINPAL:
             try:
                 invoice, pay_url = await topup.start_zarinpal(app, bot, session, user_id=user.id, amount=amount)
@@ -398,6 +416,23 @@ async def show_card_invoice(
     if verified is not None:
         text += kyc_texts.INVOICE_CARD_RULE.format(card=kyc.masked(verified.card_last4))
     await render(event, app, text, kb.card_invoice(invoice, card))
+
+
+async def show_cubepay_invoice(event: Event, app: App, invoice: Invoice, *, note: str = "", back_to_list: bool = False) -> None:
+    data = invoice.gateway_data or {}
+    exact = int(data.get("pay_amount_toman") or invoice.amount)
+    show_card = bool(await app.settings.get(K.CUBEPAY_SHOW_CARD)) and bool(data.get("card_number"))
+    if show_card:
+        card_block = texts.CUBEPAY_CARD_BLOCK.format(
+            card=card_format(str(data["card_number"])), holder=esc(data.get("card_holder") or "—"), exact=f"{exact:,}"
+        )
+    else:
+        card_block = texts.CUBEPAY_PAGE_BLOCK.format(exact=f"{exact:,}")
+    text = note + texts.CUBEPAY_INVOICE.format(
+        code=invoice.code, amount=money(invoice.amount), card_block=card_block,
+        deadline=jdatetime_str(invoice.expires_at, app.config.tz),
+    )
+    await render(event, app, text, kb.cubepay_invoice(invoice, show_card=show_card, back_to_list=back_to_list))
 
 
 async def show_zarinpal_invoice(
@@ -544,6 +579,9 @@ async def show_invoice(event: Event, app: App, session: AsyncSession, invoice: I
             await session.commit()
     if invoice.status == InvoiceStatus.PENDING and invoice.method == PaymentMethod.ZARINPAL:
         await show_zarinpal_invoice(event, app, invoice, data.get("pay_url"), back_to_list=True)
+        return
+    if invoice.status == InvoiceStatus.PENDING and invoice.method == PaymentMethod.CUBEPAY:
+        await show_cubepay_invoice(event, app, invoice, back_to_list=True)
         return
     if invoice.status == InvoiceStatus.PENDING and invoice.method == PaymentMethod.NOWPAYMENTS:
         await show_crypto_invoice(event, app, invoice, back_to_list=True)
@@ -698,6 +736,8 @@ async def _show_pending_after_return(event: Event, app: App, invoice: Invoice, m
     if invoice.status == InvoiceStatus.PENDING and invoice.method == PaymentMethod.ZARINPAL:
         note = texts.PAYMENT_NOT_DONE.format(code=invoice.code) if message == texts.PAYMENT_WAITING else message
         await render(event, app, note, kb.zarinpal_invoice(invoice, data.get("pay_url"), back_to_list=True))
+    elif invoice.status == InvoiceStatus.PENDING and invoice.method == PaymentMethod.CUBEPAY:
+        await show_cubepay_invoice(event, app, invoice, note=message + "\n\n", back_to_list=True)
     elif invoice.status == InvoiceStatus.PENDING and invoice.method == PaymentMethod.NOWPAYMENTS:
         await render(event, app, f"{message}\n\n{crypto_text(invoice)}", kb.crypto_invoice(invoice, back_to_list=True))
     else:

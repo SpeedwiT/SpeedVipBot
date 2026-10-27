@@ -114,9 +114,10 @@ class ReferralAdminCB(CallbackData, prefix="awr"):
 # Helpers
 # =====================================================================================
 
-GATEWAY_METHODS = (PaymentMethod.ZARINPAL.value, PaymentMethod.NOWPAYMENTS.value)
+GATEWAY_METHODS = (PaymentMethod.ZARINPAL.value, PaymentMethod.NOWPAYMENTS.value, PaymentMethod.CUBEPAY.value)
 METHOD_BUTTONS = {
     PaymentMethod.CARD.value: texts.BTN_METHOD_CARD,
+    PaymentMethod.CUBEPAY.value: texts.BTN_METHOD_CUBEPAY,
     PaymentMethod.ZARINPAL.value: texts.BTN_METHOD_ZARINPAL,
     PaymentMethod.NOWPAYMENTS.value: texts.BTN_METHOD_CRYPTO,
 }
@@ -203,6 +204,23 @@ def after_receipt() -> InlineKeyboardMarkup:
         .row(red(texts.BTN_BACK_TO_WALLET, MenuCB(action="wallet")))
         .markup()
     )
+
+
+def cubepay_invoice(invoice: Invoice, *, show_card: bool, back_to_list: bool = False) -> InlineKeyboardMarkup:
+    data = invoice.gateway_data or {}
+    kb = Kb()
+    if show_card and data.get("card_number"):
+        kb.row(
+            blue(texts.BTN_COPY_CARD, copy_text=str(data["card_number"])),
+            blue(texts.BTN_COPY_EXACT_AMOUNT, copy_text=str(data.get("pay_amount_toman") or invoice.amount)),
+        )
+    if data.get("pay_url"):
+        kb.row(green(texts.BTN_PAY_PAGE, url=str(data["pay_url"])))
+    kb.row(blue(texts.BTN_CHECK_PAYMENT, InvoiceCB(id=invoice.id, action="check")))
+    kb.row(red(texts.BTN_CLOSE_INVOICE, InvoiceCB(id=invoice.id, action="close")))
+    if back_to_list:
+        kb.row(red(texts.BTN_BACK_TO_INVOICES, WalletCB(action="invoices")))
+    return kb.markup()
 
 
 def zarinpal_invoice(invoice: Invoice, pay_url: str | None, *, back_to_list: bool = False) -> InlineKeyboardMarkup:
@@ -317,6 +335,7 @@ def payments_home() -> InlineKeyboardMarkup:
         Kb()
         .row(blue(texts.BTN_ADM_CARDS, PayAdminCB(action="cards")), blue(texts.BTN_ADM_CARD_METHOD, PayAdminCB(action="cardm")))
         .row(blue(texts.BTN_ADM_LIMITS, PayAdminCB(action="limits")), blue(texts.BTN_ADM_PRESETS, PayAdminCB(action="presets")))
+        .row(blue(texts.BTN_ADM_CUBEPAY, PayAdminCB(action="cp")))
         .row(blue(texts.BTN_ADM_ZARINPAL, PayAdminCB(action="zp")), blue(texts.BTN_ADM_NOWPAYMENTS, PayAdminCB(action="np")))
         .row(blue(texts.BTN_ADM_RECEIPTS, PayAdminCB(action="receipts")), blue(kyc_texts.BTN_ADM_KYC, AdminCB(section="kyc")))
         .row(blue(texts.BTN_ADM_ALL_INVOICES, AdminListCB(what="invoices")), blue(texts.BTN_ADM_LEDGER, AdminListCB(what="tx")))
@@ -424,6 +443,17 @@ def presets(items: Sequence[int]) -> InlineKeyboardMarkup:
     kb.row(green(texts.BTN_ADD_PRESET, PayAdminCB(action="preset_add")))
     kb.row(red(texts.BTN_ADM_BACK_PAYMENTS, AdminCB(section="payments")))
     return kb.markup()
+
+
+def cubepay(enabled: bool, show_card: bool) -> InlineKeyboardMarkup:
+    return (
+        Kb()
+        .row(toggle(enabled, texts.BTN_CP_ENABLE, texts.BTN_CP_DISABLE, PayAdminCB(action="cp_tg")))
+        .row(blue(texts.BTN_CP_TOKEN, PayAdminCB(action="cp_token")))
+        .row(blue(texts.BTN_CP_SHOW_CARD_ON if show_card else texts.BTN_CP_SHOW_CARD_OFF, PayAdminCB(action="cp_card")))
+        .row(red(texts.BTN_ADM_BACK_PAYMENTS, AdminCB(section="payments")))
+        .markup()
+    )
 
 
 def zarinpal(enabled: bool, sandbox: bool) -> InlineKeyboardMarkup:

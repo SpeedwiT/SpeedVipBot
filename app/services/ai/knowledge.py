@@ -308,6 +308,8 @@ async def generate(app: App) -> str:
     methods = []
     if s[K.CARD_ENABLED] and await _has_cards(app):
         methods.append("کارت به کارت (پس از ارسال تصویر رسید و تأیید مدیر)")
+    if s[K.CUBEPAY_ENABLED] and s[K.CUBEPAY_TOKEN]:
+        methods.append("کارت به کارت با تایید خودکار (واریز دقیق همان مبلغ فاکتور، بدون ارسال رسید؛ شارژ خودکار ظرف چند دقیقه)")
     if s[K.ZARINPAL_ENABLED] and s[K.ZARINPAL_MERCHANT]:
         methods.append("پرداخت آنلاین با درگاه زرین‌پال")
     if s[K.NOWPAYMENTS_ENABLED] and s[K.NOWPAYMENTS_API_KEY]:
