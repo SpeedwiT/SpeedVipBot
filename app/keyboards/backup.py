@@ -20,7 +20,8 @@ FILES_PAGE = 8
 class BackupCB(CallbackData, prefix="bk"):
     """action: now | auto | interval | int (arg=hours) | intc | keep | dest | dset | dpm | send |
     files (page) | file (arg=stamp) | dl | del | delok | rs (restore a server file) | up (upload) |
-    rsy (first confirm, arg=token) | rsf (final confirm, arg=token) | cancel."""
+    rsy (first confirm, arg=token) | rsf (final confirm, arg=token) | cancel |
+    cfg (settings backup) | cfgx (export, arg="s" with secrets) | cfgup (upload) | cfgok (apply, arg=token)."""
 
     action: str
     arg: str = ""
@@ -42,6 +43,7 @@ def section(auto_enabled: bool, can_restore: bool) -> InlineKeyboardMarkup:
     kb.row(blue(t.BTN_INTERVAL, BackupCB(action="interval")), blue(t.BTN_KEEP, BackupCB(action="keep")))
     kb.row(blue(t.BTN_DESTINATION, BackupCB(action="dest")))
     kb.row(blue(t.BTN_FILES, BackupCB(action="files")))
+    kb.row(green(t.BTN_CONFIG, BackupCB(action="cfg")))
     if can_restore:
         kb.row(red(t.BTN_RESTORE, BackupCB(action="up")))
     kb.back(AdminCB(section="home"))
@@ -126,5 +128,32 @@ def restore_final(token: str) -> InlineKeyboardMarkup:
         Kb()
         .row(red(t.BTN_RESTORE_FINAL, BackupCB(action="rsf", arg=token)))
         .cancel(BackupCB(action="cancel"))
+        .markup()
+    )
+
+
+def config(is_super: bool) -> InlineKeyboardMarkup:
+    kb = Kb()
+    kb.row(green(t.BTN_CONFIG_EXPORT, BackupCB(action="cfgx")))
+    if is_super:
+        kb.row(blue(t.BTN_CONFIG_EXPORT_SECRETS, BackupCB(action="cfgx", arg="s")))
+        kb.row(red(t.BTN_CONFIG_RESTORE, BackupCB(action="cfgup")))
+    kb.back(section_cb())
+    return kb.markup()
+
+
+def back_to_config() -> InlineKeyboardMarkup:
+    return Kb().row(red(t.BTN_BACK_TO_CONFIG, BackupCB(action="cfg"))).markup()
+
+
+def config_cancel() -> InlineKeyboardMarkup:
+    return Kb().cancel(BackupCB(action="cfg")).markup()
+
+
+def config_confirm(token: str) -> InlineKeyboardMarkup:
+    return (
+        Kb()
+        .row(green(t.BTN_CONFIG_APPLY, BackupCB(action="cfgok", arg=token)))
+        .cancel(BackupCB(action="cfg"))
         .markup()
     )
