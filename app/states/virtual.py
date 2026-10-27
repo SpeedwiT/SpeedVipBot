@@ -24,3 +24,4 @@ class VirtualAdmin(StatesGroup):
     edit = State()
     deliver = State()
     reject = State()
+    code = State()  # a virtual number's login code

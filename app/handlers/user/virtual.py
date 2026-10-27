@@ -3,10 +3,12 @@ Orders are delivered by an admin (`app.handlers.admin.virtual`); the user sees t
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from datetime import datetime
 
 from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -127,6 +129,8 @@ async def _show_product(
         usd_line=t.USD_LINE.format(usd=rates.format_usd(product.price_usd)) if product.price_usd is not None else "",
         description=t.DESCRIPTION_BLOCK.format(description=esc(product.description)) if product.description else "",
         discount=discount,
+        delivery=t.NUMBER_DELIVERY.format(app=vs.NUMBER_APPS[app_key]) if (app_key := vs.number_app(product))
+        else t.DELIVERY_DEFAULT,
     )
     if note:
         text = f"{note}\n\n{text}"
@@ -318,7 +322,8 @@ async def _pay(
 # ---------------------------------------------------------------------------- my order
 
 
-def order_text(app: App, service: Service) -> str:
+def order_text(app: App, service: Service, number_app: str | None = None) -> str:
+    """`number_app`: the order is a virtual number for this app (adds the login guide and the last code)."""
     order = service.virtual
     status = common.SERVICE_STATUS.get(service.status, service.status)
     delivery = ""
@@ -328,6 +333,13 @@ def order_text(app: App, service: Service) -> str:
         delivery = t.ORDER_REJECTED.format(reason=esc(order.reject_reason))
     elif service.status == ServiceStatus.PENDING.value:
         delivery = t.ORDER_WAITING
+    if number_app and order is not None and service.status == ServiceStatus.ACTIVE.value:
+        delivery += t.NUMBER_GUIDE.format(app=vs.NUMBER_APPS[number_app])
+        if order.login_codes:
+            last = order.login_codes[-1]
+            delivery += t.NUMBER_CODES_LINE.format(code=esc(last.get("code", "")), time=_when(app, last.get("at")))
+        if order.code_requested_at is not None:
+            delivery += t.NUMBER_CODE_WAITING
     return t.ORDER.format(
         title=esc(service.title),
         status=status,
@@ -347,4 +359,46 @@ async def cb_view(call: CallbackQuery, callback_data: ServiceCB, app: App, sessi
     if service is None or service.user_id != user.id or service.kind != vs.KIND.value:
         await call.answer(t.NOT_YOURS, show_alert=True)
         return
-    await render(call, app, order_text(app, service), kb.order_view())
+    await _show_order(call, app, session, service)
+
+
+async def _show_order(event: Event, app: App, session: AsyncSession, service: Service) -> None:
+    product = await session.get(Product, service.product_id) if service.product_id else None
+    number = vs.number_app(product)
+    get_code = number is not None and service.status == ServiceStatus.ACTIVE.value
+    await render(event, app, order_text(app, service, number), kb.order_view(service.id, get_code=get_code))
+
+
+def _when(app: App, value: object) -> str:
+    try:
+        return jdatetime_str(datetime.fromisoformat(str(value)), app.config.tz)
+    except (TypeError, ValueError):
+        return "—"
+
+
+@router.callback_query(kb.GsCB.filter(F.action == "code"))
+async def cb_request_code(
+    call: CallbackQuery, callback_data: kb.GsCB, app: App, session: AsyncSession, user: User, bot: Bot
+) -> None:
+    """The buyer of a delivered virtual number asks for its login code: the admins are notified."""
+    try:
+        service, order = await vs.request_code(session, callback_data.id, user.id)
+    except vs.VirtualError as exc:
+        message = {"cooldown": t.CODE_COOLDOWN, "not_found": t.NOT_YOURS}.get(exc.reason, t.CODE_NOT_READY)
+        await call.answer(message, show_alert=True)
+        return
+    product = await session.get(Product, service.product_id) if service.product_id else None
+    app_name = vs.NUMBER_APPS.get(vs.number_app(product) or "telegram", "")
+    service_id, title, number = service.id, service.title, (order.delivery_text or "").split("\n")[0]
+    await session.commit()
+    handle = f" @{esc(user.username)}" if user.username else ""
+    note = t.ADMIN_CODE_REQUEST.format(
+        app=app_name, id=service_id, title=esc(title), user=f"{esc(user.full_name or '—')}{handle} (<code>{user.id}</code>)",
+        number=esc(number), time=jdatetime_str(datetime.now(app.config.tz), app.config.tz),
+    )
+    await notify_admins(bot, app, note, kb.code_request(service_id))
+    with contextlib.suppress(TelegramBadRequest):
+        await call.answer(t.CODE_REQUESTED, show_alert=True)
+    service = await session.get(Service, service_id, populate_existing=True)
+    if service is not None:
+        await _show_order(call, app, session, service)

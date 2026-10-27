@@ -14,7 +14,7 @@ from app.utils.text import fit, money
 
 
 class GsCB(CallbackData, prefix="gs"):
-    """User: action = home | cat | prod | disc | buy | pay."""
+    """User: action = home | cat | prod | disc | buy | pay | code (id = service: request a login code)."""
 
     action: str
     id: int = 0
@@ -22,8 +22,8 @@ class GsCB(CallbackData, prefix="gs"):
 
 class AgsCB(CallbackData, prefix="ags"):
     """Admin: action = home | cats | cat | cat_add | cat_toggle | cat_del | cat_del_ok | prods | prod | prod_add |
-    prod_toggle | prod_del | prod_del_ok | edit (arg = field) | skip | clear | ok | pending | order | deliver |
-    reject."""
+    prod_toggle | prod_number | prod_del | prod_del_ok | edit (arg = field) | skip | clear | ok | pending | order |
+    deliver | reject | code (send a virtual number's login code)."""
 
     action: str
     id: int = 0
@@ -73,9 +73,10 @@ def order_registered(service_id: int) -> InlineKeyboardMarkup:
     )
 
 
-def order_view() -> InlineKeyboardMarkup:
+def order_view(service_id: int = 0, *, get_code: bool = False) -> InlineKeyboardMarkup:
     return (
         Kb()
+        .row(green(t.BTN_VS_GET_CODE, GsCB(action="code", id=service_id)) if get_code else None)
         .row(blue(t.BTN_VS_SUPPORT, MenuCB(action="support")))
         .back(MenuCB(action="services"))
         .markup()
@@ -143,6 +144,8 @@ def product_card(item: Product) -> InlineKeyboardMarkup:
         .row(edit(t.BTN_AVS_EDIT_DAYS, "days"), edit(t.BTN_AVS_EDIT_STOCK, "stock"))
         .row(edit(t.BTN_AVS_EDIT_PROMPT, "prompt"))
         .row(edit(t.BTN_AVS_EDIT_DESC, "desc"))
+        .row(blue(t.BTN_AVS_NUMBER_ON if (item.specs or {}).get("number_app") else t.BTN_AVS_NUMBER_OFF,
+                  AgsCB(action="prod_number", id=item.id)))
         .row(blue(t.BTN_AVS_DEACTIVATE if item.is_active else t.BTN_AVS_ACTIVATE, AgsCB(action="prod_toggle", id=item.id)),
              red(t.BTN_AVS_DELETE, AgsCB(action="prod_del", id=item.id)))
         .back(back)
@@ -178,8 +181,10 @@ def pending(items: list[tuple[str, int]], page: int, pages: int) -> InlineKeyboa
     return kb.back(AgsCB(action="home"), t.BTN_AVS_BACK_SECTION).markup()
 
 
-def order_card(service_id: int, user_id: int, status: str) -> InlineKeyboardMarkup:
+def order_card(service_id: int, user_id: int, status: str, *, number: bool = False) -> InlineKeyboardMarkup:
     kb = Kb()
+    if number and status in ("active", "expired"):
+        kb.row(green(t.BTN_AVS_SEND_CODE, AgsCB(action="code", id=service_id)))
     if status == "pending":
         kb.row(green(t.BTN_AVS_DELIVER, AgsCB(action="deliver", id=service_id)))
         kb.row(red(t.BTN_AVS_REJECT, AgsCB(action="reject", id=service_id)))
@@ -187,6 +192,15 @@ def order_card(service_id: int, user_id: int, status: str) -> InlineKeyboardMark
         kb.row(blue(t.BTN_AVS_EDIT_DELIVERY, AgsCB(action="deliver", id=service_id)))
     kb.row(blue(t.BTN_AVS_USER, AdminListCB(what="user", id=user_id)))
     return kb.back(AgsCB(action="pending")).markup()
+
+
+def code_request(service_id: int) -> InlineKeyboardMarkup:
+    return (
+        Kb()
+        .row(green(t.BTN_AVS_SEND_CODE, AgsCB(action="code", id=service_id)))
+        .row(blue(t.BTN_VS_VIEW_ORDER, AgsCB(action="order", id=service_id)))
+        .markup()
+    )
 
 
 def notify_order(service_id: int) -> InlineKeyboardMarkup:
