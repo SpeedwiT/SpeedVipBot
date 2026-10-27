@@ -99,3 +99,52 @@ async def test_only_super_admins(admin, app, session):
     panel_admin = admin.as_user(4321)
     await panel_admin.click_data(AdminCB(section="diag"))
     assert t.NOT_ALLOWED in panel_admin.alerts()
+
+
+async def test_worker_heartbeat_is_read_from_the_queue_db_and_worker_is_restarted(app, bot, tmp_path, monkeypatch):
+    import asyncio
+    import json
+    import time
+
+    from redis.asyncio import Redis
+
+    from app.worker import HEARTBEAT_KEY
+
+    queue_db = Redis.from_url(app.config.redis_url(app.config.redis_queue_db))
+    await queue_db.delete(HEARTBEAT_KEY)
+    try:
+        check = await diag.check_worker(app)
+        assert check.status == diag.FAIL and check.fix == "worker"
+
+        await queue_db.set(HEARTBEAT_KEY, int(time.time()) - 5)  # where the worker really writes it
+        assert (await diag.check_worker(app)).status == diag.OK
+
+        # no host agent: say how to get one
+        app.config = app.config.model_copy(update={"control_dir": str(tmp_path)})
+        await queue_db.delete(HEARTBEAT_KEY)
+        ok, message = await diag.apply_fix(app, bot, "worker")
+        assert not ok and message.startswith(t.FIX_NO_AGENT)
+
+        # with the agent: a restart request is written, and the new heartbeat is awaited
+        (tmp_path / "agent.json").write_text("{}")
+        monkeypatch.setattr(diag, "WORKER_POLL", 0.05)
+        monkeypatch.setattr(diag, "WORKER_WAIT", 3)
+
+        async def fake_agent() -> None:
+            while not (tmp_path / "request.json").exists():
+                await asyncio.sleep(0.02)
+            request = json.loads((tmp_path / "request.json").read_text())
+            assert request["action"] == "restart" and request["target"] == "worker"
+            await queue_db.set(HEARTBEAT_KEY, int(time.time()))
+
+        agent = asyncio.create_task(fake_agent())
+        ok, message = await diag.apply_fix(app, bot, "worker")
+        await agent
+        assert ok and message.startswith(t.FIXED_WORKER)
+
+        # a pending update is never overwritten
+        ok, message = await diag.apply_fix(app, bot, "restart")
+        assert not ok and message == t.FIX_AGENT_BUSY
+    finally:
+        await queue_db.delete(HEARTBEAT_KEY)
+        await queue_db.aclose()

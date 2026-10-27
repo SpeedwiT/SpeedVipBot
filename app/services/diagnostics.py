@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -200,16 +201,37 @@ async def check_telegram(app: App, bot: Any) -> Check:
     return Check("telegram", OK, t.CHECK_TELEGRAM, f"@{me.username}")
 
 
-async def check_worker(app: App) -> Check:
-    from app.texts import diagnostics as t
+async def worker_heartbeat(app: App) -> int | None:
+    """Unix time of the worker's last heartbeat. The worker writes it into the job-queue database
+    (REDIS_QUEUE_DB), not the bot's main one."""
     from app.worker import HEARTBEAT_KEY
 
-    beat = await app.redis.get(HEARTBEAT_KEY)
-    if not beat:
-        return Check("worker", FAIL, t.CHECK_WORKER, t.WORKER_DOWN)
-    age = int(time.time()) - int(beat)
+    getter = getattr(app.queue, "get", None)
+    if getter is not None:
+        beat = await getter(HEARTBEAT_KEY)
+    else:
+        from redis.asyncio import Redis
+
+        client = Redis.from_url(app.config.redis_url(app.config.redis_queue_db))
+        try:
+            beat = await client.get(HEARTBEAT_KEY)
+        finally:
+            await client.aclose()
+    try:
+        return int(beat) if beat else None
+    except (TypeError, ValueError):
+        return None
+
+
+async def check_worker(app: App) -> Check:
+    from app.texts import diagnostics as t
+
+    beat = await worker_heartbeat(app)
+    if beat is None:
+        return Check("worker", FAIL, t.CHECK_WORKER, t.WORKER_DOWN, fix="worker")
+    age = int(time.time()) - beat
     if age > 150:
-        return Check("worker", WARN, t.CHECK_WORKER, t.WORKER_STALE.format(age=age))
+        return Check("worker", WARN, t.CHECK_WORKER, t.WORKER_STALE.format(age=age), fix="worker")
     return Check("worker", OK, t.CHECK_WORKER, t.WORKER_OK.format(age=age))
 
 
@@ -373,6 +395,8 @@ async def run_checks(app: App, bot: Any) -> Report:
     from app.texts import diagnostics as t
 
     db = await _guard(check_database(app), "db", t.CHECK_DB)
+    if db.status == FAIL:
+        db.fix = "restart"
     checks = [db]
     if db.status == OK:
         checks += list(await asyncio.gather(
@@ -383,8 +407,11 @@ async def run_checks(app: App, bot: Any) -> Report:
             _guard(check_panels(app), "panels", t.CHECK_PANELS),
             _guard(check_emojis(app, bot), "emojis", t.CHECK_EMOJIS),
         ))
+    redis = await _guard(check_redis(app), "redis", t.CHECK_REDIS)
+    if redis.status == FAIL:
+        redis.fix = "restart"
+    checks.append(redis)
     checks += list(await asyncio.gather(
-        _guard(check_redis(app), "redis", t.CHECK_REDIS),
         _guard(check_telegram(app, bot), "telegram", t.CHECK_TELEGRAM),
         _guard(check_worker(app), "worker", t.CHECK_WORKER),
         _guard(check_errors(app), "errors", t.CHECK_ERRORS),
@@ -431,6 +458,10 @@ async def apply_fix(app: App, bot: Any, key: str) -> tuple[bool, str]:
             credited = await topup.check_pending_gateways(app, bot)
             expired = await topup.expire_stale_invoices(app, bot)
             return True, t.FIXED_INVOICES.format(credited=credited, expired=expired)
+        if key == "worker":
+            return await _fix_worker(app, bot)
+        if key == "restart":
+            return _ask_agent(app, "all")
         if key == "caches":
             app.settings.clear_cache()
             await app.emoji.reload()
@@ -449,10 +480,53 @@ async def apply_fix(app: App, bot: Any, key: str) -> tuple[bool, str]:
     return False, t.FIX_UNKNOWN
 
 
+WORKER_WAIT = 90  # seconds to wait for the restarted worker's first heartbeat
+WORKER_POLL = 3
+
+
+def _ask_agent(app: App, target: str) -> tuple[bool, str]:
+    """Have the host agent (installed by `vipbot`) restart containers."""
+    from app.services import updater
+    from app.texts import diagnostics as t
+
+    if not updater.agent_installed(app):
+        return False, t.FIX_NO_AGENT
+    if updater.request_pending(app):
+        return False, t.FIX_AGENT_BUSY
+    updater.send_restart(app, target)
+    return True, t.FIX_RESTART_SENT if target == "all" else t.FIX_WORKER_SENT
+
+
+async def _fix_worker(app: App, bot: Any) -> tuple[bool, str]:
+    """Restart the worker through the host agent and wait for it to come back. Meanwhile the
+    worker's most urgent job (confirming online payments, expiring old invoices) is run here."""
+    from app.services.payments import topup
+    from app.texts import diagnostics as t
+
+    credited = expired = 0
+    with contextlib.suppress(Exception):
+        credited = await topup.check_pending_gateways(app, bot)
+        expired = await topup.expire_stale_invoices(app, bot)
+    covered = t.FIXED_WORKER_INVOICES.format(credited=credited, expired=expired)
+    before = await worker_heartbeat(app)
+    sent, message = _ask_agent(app, "worker")
+    if not sent:
+        return False, f"{message}\n{covered}"
+    deadline = time.monotonic() + WORKER_WAIT
+    while time.monotonic() < deadline:
+        await asyncio.sleep(WORKER_POLL)
+        beat = await worker_heartbeat(app)
+        if beat is not None and beat != before and time.time() - beat < 60:
+            return True, f"{t.FIXED_WORKER}\n{covered}"
+    return False, f"{t.FIX_WORKER_SLOW}\n{covered}"
+
+
 async def fix_all(app: App, bot: Any, report: Report) -> list[str]:
     """Apply every available fix of a report (migrations first: other fixes may need the new schema)."""
-    order = ["migrate", "settings", "payments", "emojis", "unblock", "invoices"]
+    order = ["restart", "migrate", "settings", "payments", "emojis", "unblock", "invoices", "worker"]
     keys = sorted({c.fix for c in report.fixable if c.fix}, key=lambda k: order.index(k) if k in order else 99)
+    if "restart" in keys and "worker" in keys:
+        keys.remove("worker")  # restarting everything restarts the worker too
     results = []
     for key in keys:
         _, message = await apply_fix(app, bot, key)
