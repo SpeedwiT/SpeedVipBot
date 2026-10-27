@@ -34,6 +34,7 @@ router.message.filter(IsPrivate())
 router.callback_query.filter(IsPrivate())
 
 NOT_COMMAND = ~F.text.startswith("/")
+CANCEL_WORD = "لغو"  # the cancel button's text may get a color marker or lose its emoji
 Event = Message | CallbackQuery
 
 
@@ -146,6 +147,23 @@ async def kyc_phone(message: Message, app: App, state: FSMContext) -> None:
     await state.set_state(KycForm.card)
     await message.answer(texts.PHONE_SAVED, reply_markup=ReplyKeyboardRemove())
     await render(message, app, texts.ASK_CARD, kb.cancel())
+
+
+async def remove_phone_keyboard(message: Message) -> None:
+    """Take the reply keyboard of the phone step off the screen (a reply keyboard stays until removed)."""
+    with contextlib.suppress(TelegramBadRequest):
+        notice = await message.answer(texts.PHONE_CANCELLED, reply_markup=ReplyKeyboardRemove())
+        with contextlib.suppress(TelegramBadRequest):
+            await message.bot.delete_message(notice.chat.id, notice.message_id)  # type: ignore[union-attr]
+
+
+@router.message(KycForm.phone, F.text.contains(CANCEL_WORD))
+async def kyc_phone_cancel(message: Message, app: App, session: AsyncSession, state: FSMContext, user: User) -> None:
+    await state.clear()
+    with contextlib.suppress(TelegramBadRequest):
+        await message.answer(texts.PHONE_CANCELLED, reply_markup=ReplyKeyboardRemove())
+    text, can_start, restart = await status_text(app, session, user.id)
+    await render(message, app, text, kb.user_home(can_start, restart))
 
 
 @router.message(KycForm.phone, NOT_COMMAND)

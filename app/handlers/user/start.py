@@ -115,6 +115,17 @@ async def _attach_referrer(bot: Bot, session: AsyncSession, user: User, payload:
     )
 
 
+async def leave_form(message: Message, state: FSMContext) -> None:
+    """Clear the form; a form that showed a reply keyboard (the phone step of card verification) also removes it."""
+    from app.handlers.user.kyc import remove_phone_keyboard
+    from app.states.wallet import KycForm
+
+    current = await state.get_state()
+    await state.clear()
+    if current == KycForm.phone.state:
+        await remove_phone_keyboard(message)
+
+
 @router.message(CommandStart())
 async def cmd_start(
     message: Message,
@@ -126,7 +137,7 @@ async def cmd_start(
     is_admin: bool,
     is_new_user: bool = False,
 ) -> None:
-    await state.clear()
+    await leave_form(message, state)
     payload = (command.args or "").strip()
     if is_new_user and payload.startswith("ref_") and await app.settings.get(K.REFERRAL_ENABLED):
         await _attach_referrer(message.bot, session, user, payload)
@@ -135,7 +146,7 @@ async def cmd_start(
 
 @router.message(Command("menu"))
 async def cmd_menu(message: Message, state: FSMContext, app: App, session: AsyncSession, is_admin: bool) -> None:
-    await state.clear()
+    await leave_form(message, state)
     await show_main_menu(message, app, session, is_admin)
 
 
