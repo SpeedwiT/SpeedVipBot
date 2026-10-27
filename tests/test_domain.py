@@ -52,7 +52,9 @@ async def test_home_prices_and_empty_lists(tg, session):
     assert styles[common.BTN_BACK] == "danger"
     await tg.click(texts.BTN_PRICES)
     text = tg.screen().text
-    assert "400,000 تومان" in text and "95,000 تومان" in text and ".net" not in text
+    assert "<pre>" in text and ".net" not in text
+    assert "TLD   REGISTER    RENEW\n.ir     90,000   95,000\n.com   400,000  450,000" in text  # aligned columns
+    assert "REGISTER" in text  # renew differs from register: a renew column with a header
     assert text.index(".ir") < text.index(".com")  # cheaper first
     await tg.click(common.BTN_BACK)
     await tg.click(texts.BTN_MY_DOMAINS)
@@ -543,3 +545,13 @@ async def test_cannot_renew_pending_order(tg, session):
     await tg.click_data(ServiceCB(kind="domain", id=service.id, action="renew"))
     await tg.click_data(ServiceCB(kind="domain", id=service.id, action="ns"))
     assert texts.RENEW_NOT_ALLOWED in tg.alerts() and texts.NS_NOT_ALLOWED in tg.alerts()
+
+
+def test_price_table_without_renew_column_when_prices_match():
+    from types import SimpleNamespace
+
+    from app.handlers.user.domain import price_table
+
+    tlds = [SimpleNamespace(tld="tr", register_price=850_000, renew_price=850_000),
+            SimpleNamespace(tld="website", register_price=1_350_000, renew_price=1_350_000)]
+    assert price_table(tlds, split=False) == ".tr         850,000\n.website  1,350,000"
