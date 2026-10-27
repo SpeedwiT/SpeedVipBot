@@ -124,3 +124,18 @@ async def test_large_amount_needs_a_verified_card(tg, app, session, fake_cubepay
     await _cube_invoice(tg, app, amount=2_000_000)
     assert "احراز هویت کارت لازم است" in tg.screen().text
     assert fake_cubepay.created == []
+
+
+async def test_setup_guide_in_the_gateway_section(admin, app):
+    await admin.send("/start")
+    await admin.click_data(PayAdminCB(action="cp"))
+    await admin.click(texts.BTN_CP_GUIDE)
+    assert "🔗 پنل من" in admin.screen().text and "مدیریت کارت‌ها" in admin.screen().text
+    assert admin.screen().find(texts.BTN_CP_OPEN_BOT).url == "https://t.me/cubepy_bot"
+    await admin.click(texts.BTN_CP_GUIDE_NEXT)
+    assert "راه‌اندازی آسان بانک" in admin.screen().text
+    assert admin.screen().find(texts.BTN_CP_DOWNLOAD_APK).url.endswith("CubePay.apk")
+    await admin.click(texts.BTN_CP_GUIDE_TROUBLE)
+    assert "کیف پول کارمزد" in admin.screen().text
+    await admin.click(texts.BTN_CP_BACK)
+    assert "CubePay" in admin.screen().text and texts.BTN_CP_TOKEN in admin.screen().labels()

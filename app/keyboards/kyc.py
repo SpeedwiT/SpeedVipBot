@@ -94,5 +94,12 @@ def admin_list(items: list[CardVerification]) -> InlineKeyboardMarkup:
     return kb.back(AdminKycCB(action="home"), texts.BTN_ADM_KYC_BACK).markup()
 
 
+def user_cards(user_id: int, items: list[CardVerification]) -> InlineKeyboardMarkup:
+    from app.keyboards.common import AdminListCB
+
+    kb = Kb().rows([blue(texts.BTN_ADM_KYC_PHOTO.format(id=i.id), AdminKycCB(action="photo", id=i.id)) for i in items[:10]], width=2)
+    return kb.back(AdminListCB(what="user", id=user_id), texts.BTN_ADM_KYC_USER_BACK).markup()
+
+
 def admin_cancel() -> InlineKeyboardMarkup:
     return Kb().cancel(AdminKycCB(action="home"), common.BTN_CANCEL).markup()
