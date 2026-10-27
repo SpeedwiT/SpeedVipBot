@@ -80,3 +80,7 @@ class AdminShell(StatesGroup):
     class AddAdmin(StatesGroup):
         user = State()
         confirm = State()
+
+
+class DiagForm(StatesGroup):
+    user = State()

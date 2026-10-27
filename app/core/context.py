@@ -42,6 +42,7 @@ class App:
     emoji: EmojiService
     redis: Redis
     queue: JobQueue | None = None  # arq pool; None in tests or when Redis queue is unavailable
+    fsm_storage: Any = None  # the dispatcher's FSM storage (troubleshooting reads/resets a user's form state)
     _http: aiohttp.ClientSession | None = field(default=None, repr=False)
     _admins: frozenset[int] = field(default=frozenset(), repr=False)
     _admins_at: float = field(default=0.0, repr=False)

@@ -18,6 +18,7 @@ from app.core.vipbot import VipBot
 from app.handlers import get_routers
 from app.middlewares.base import DbSessionMiddleware, ForceJoinMiddleware, ThrottlingMiddleware, UserMiddleware
 from app.middlewares.botlicense import BotLicenseMiddleware
+from app.middlewares.trace import TraceMiddleware
 
 
 def create_bot(app: App, session: BaseSession | None = None) -> VipBot:
@@ -39,12 +40,14 @@ def create_bot(app: App, session: BaseSession | None = None) -> VipBot:
 
 def create_dispatcher(app: App, storage: BaseStorage, *, throttle: bool = True) -> Dispatcher:
     dp = Dispatcher(storage=storage, app=app)
+    app.fsm_storage = storage
     for observer in (dp.message, dp.callback_query):
         if throttle:
             observer.outer_middleware(ThrottlingMiddleware())
         observer.outer_middleware(DbSessionMiddleware())
         observer.outer_middleware(UserMiddleware())
         observer.outer_middleware(BotLicenseMiddleware())
+        observer.middleware(TraceMiddleware())
         observer.middleware(ForceJoinMiddleware())
     dp.include_routers(*get_routers())
     dp.errors.register(on_error)
@@ -54,7 +57,7 @@ def create_dispatcher(app: App, storage: BaseStorage, *, throttle: bool = True) 
 logger = logging.getLogger(__name__)
 
 
-async def on_error(event: ErrorEvent) -> bool:
+async def on_error(event: ErrorEvent, **data: object) -> bool:
     """A handler failed: log it with the update (for `vipbot logs bot`) and tell the user instead of
     leaving the button spinning."""
     from app.texts import common
@@ -69,7 +72,36 @@ async def on_error(event: ErrorEvent) -> bool:
             await call.answer(common.ERROR, show_alert=True)
         elif message is not None:
             await message.answer(common.ERROR)
+    await _journal(event, data.get("app"), data.get("bot"), where, user_id)
     return True
+
+
+async def _journal(event: ErrorEvent, app: object, bot: object, where: str, user_id: int | None) -> None:
+    """Record the error for «عیب‌یابی هوشمند» and alert the super admins (once per error and hour)."""
+    from app.keyboards.common import AdminCB
+    from app.services import diagnostics
+    from app.services.notify import safe_send
+    from app.texts import diagnostics as t
+    from app.ui.buttons import Kb, green
+    from app.utils.text import esc
+
+    if app is None:
+        return
+    try:
+        entry, alert = await diagnostics.record_error(app, event.exception, where=where, user_id=user_id)  # type: ignore[arg-type]
+        if not alert or bot is None:
+            return
+        text = t.ADMIN_ALERT.format(
+            where=esc(entry["where"]), user=t.ERROR_USER.format(user=user_id) if user_id else "",
+            type=esc(entry["type"]), message=esc(entry["message"][:200]),
+            hint=t.ERROR_HINT.format(hint=esc(entry["hint"])) if entry["hint"] else "",
+        )
+        markup = Kb().row(green(t.BTN_DIAG, AdminCB(section="diag"))).markup()
+        for admin_id in app.config.admin_ids:  # type: ignore[attr-defined]
+            if admin_id != user_id:
+                await safe_send(bot, admin_id, text, markup)  # type: ignore[arg-type]
+    except Exception:
+        logger.warning("Could not journal the error", exc_info=True)
 
 
 async def set_commands(bot: VipBot, app: App) -> None:

@@ -18,6 +18,7 @@ def get_routers() -> list[Router]:
     from app.handlers.admin import force_join as admin_force_join
     from app.handlers.admin import home as admin_home
     from app.handlers.admin import panels as admin_panels
+    from app.handlers.admin import diagnostics as admin_diagnostics
     from app.handlers.admin import kyc as admin_kyc
     from app.handlers.admin import payments as admin_payments
     from app.handlers.admin import rates as admin_rates
@@ -63,6 +64,7 @@ def get_routers() -> list[Router]:
         admin_virtual.router,
         admin_vendor.router,
         admin_updater.router,
+        admin_diagnostics.router,
         botshop.router,
         kyc.router,
         wallet.router,
