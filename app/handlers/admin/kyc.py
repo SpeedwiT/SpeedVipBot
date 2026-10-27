@@ -27,6 +27,7 @@ from app.services.settings import K
 from app.states.wallet import AdminKycForm
 from app.texts import kyc as texts
 from app.ui.screen import render
+from app.utils.jalali import jdatetime_str
 from app.utils.text import card_format, esc, money, parse_int
 
 logger = logging.getLogger(__name__)
@@ -93,6 +94,47 @@ async def _mark_message(call: CallbackQuery, extra: str) -> None:
             await message.edit_caption(caption=(message.html_text or "") + extra, reply_markup=None)
         else:
             await message.edit_text((message.html_text or "") + extra, reply_markup=None)
+
+
+@router.callback_query(kb.AdminKycCB.filter(F.action == "user"))
+async def cb_user_cards(call: CallbackQuery, callback_data: kb.AdminKycCB, app: App, session: AsyncSession) -> None:
+    """Every card the user registered (any status) plus the cards they paid with through Zarinpal."""
+    user_id = callback_data.id
+    items = await kyc.user_cards(session, user_id)
+    lines = []
+    for item in items:
+        number = kyc.card_number(app, item)
+        extra = ""
+        if item.reviewed_by:
+            extra += texts.USER_CARD_REVIEWER.format(admin=item.reviewed_by)
+        if item.status == kyc.REJECTED and item.reject_reason:
+            extra += texts.USER_CARD_REASON.format(reason=esc(item.reject_reason))
+        lines.append(texts.USER_CARD_LINE.format(
+            icon=texts.STATUS_ICONS.get(item.status, "•"),
+            card=card_format(number) if number else kyc.masked(item.card_last4),
+            phone=esc(item.phone),
+            time=jdatetime_str(item.created_at, app.config.tz),
+            extra=extra,
+        ))
+    paid_with = await kyc.gateway_cards(session, user_id)
+    gateway = texts.USER_CARDS_GATEWAY.format(items="".join(f"• <code>{esc(p)}</code>\n" for p in paid_with)) if paid_with else ""
+    text = texts.USER_CARDS.format(user_id=user_id, items="".join(lines) or texts.USER_CARDS_EMPTY, gateway=gateway)
+    await render(call, app, text, kb.user_cards(user_id, items))
+
+
+@router.callback_query(kb.AdminKycCB.filter(F.action == "photo"))
+async def cb_card_photo(call: CallbackQuery, callback_data: kb.AdminKycCB, app: App, session: AsyncSession, bot: Bot) -> None:
+    from app.db.models import CardVerification
+
+    item = await session.get(CardVerification, callback_data.id)
+    if item is None:
+        await call.answer(texts.ADMIN_ALREADY, show_alert=True)
+        return
+    user = await session.get(User, item.user_id)
+    with contextlib.suppress(TelegramBadRequest):
+        await call.answer()
+    markup = kb.review(item.id) if item.status == kyc.PENDING else None
+    await safe_send(bot, call.from_user.id, admin_caption(app, item, user), markup, photo=item.photo_file_id)
 
 
 @router.callback_query(kb.AdminKycCB.filter(F.action == "ok"))

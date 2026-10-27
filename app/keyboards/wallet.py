@@ -451,9 +451,31 @@ def cubepay(enabled: bool, show_card: bool) -> InlineKeyboardMarkup:
         .row(toggle(enabled, texts.BTN_CP_ENABLE, texts.BTN_CP_DISABLE, PayAdminCB(action="cp_tg")))
         .row(blue(texts.BTN_CP_TOKEN, PayAdminCB(action="cp_token")))
         .row(blue(texts.BTN_CP_SHOW_CARD_ON if show_card else texts.BTN_CP_SHOW_CARD_OFF, PayAdminCB(action="cp_card")))
+        .row(green(texts.BTN_CP_GUIDE, PayAdminCB(action="cp_guide", id=1)))
         .row(red(texts.BTN_ADM_BACK_PAYMENTS, AdminCB(section="payments")))
         .markup()
     )
+
+
+CUBEPAY_BOT_URL = "https://t.me/cubepy_bot"
+CUBEPAY_APK_URL = "https://github.com/cubepy/cubepay-doc/releases/download/android-latest/CubePay.apk"
+CUBEPAY_DOCS_URL = "https://github.com/cubepy/cubepay-doc"
+
+
+def cubepay_guide(page: int) -> InlineKeyboardMarkup:
+    kb = Kb()
+    if page == 1:
+        kb.row(blue(texts.BTN_CP_OPEN_BOT, url=CUBEPAY_BOT_URL))
+        kb.row(green(texts.BTN_CP_GUIDE_NEXT, PayAdminCB(action="cp_guide", id=2)))
+    elif page == 2:
+        kb.row(blue(texts.BTN_CP_DOWNLOAD_APK, url=CUBEPAY_APK_URL), blue(texts.BTN_CP_DOCS, url=CUBEPAY_DOCS_URL))
+        kb.row(
+            blue(texts.BTN_CP_GUIDE_PREV, PayAdminCB(action="cp_guide", id=1)),
+            blue(texts.BTN_CP_GUIDE_TROUBLE, PayAdminCB(action="cp_guide", id=3)),
+        )
+    else:
+        kb.row(blue(texts.BTN_CP_GUIDE_PREV, PayAdminCB(action="cp_guide", id=2)))
+    return kb.row(red(texts.BTN_CP_BACK, PayAdminCB(action="cp"))).markup()
 
 
 def zarinpal(enabled: bool, sandbox: bool) -> InlineKeyboardMarkup:

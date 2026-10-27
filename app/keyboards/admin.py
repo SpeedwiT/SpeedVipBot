@@ -210,7 +210,9 @@ def users_filters(current: str) -> list[InlineKeyboardButton]:
     return [blue(selected(label, key == current), AdminListCB(what="users", f=key)) for key, label in USER_FILTERS]
 
 
-def user_card(user_id: int, *, banned: bool, f: str = "", page: int = 0) -> InlineKeyboardMarkup:
+def user_card(user_id: int, *, banned: bool, f: str = "", page: int = 0, cards: int = 0) -> InlineKeyboardMarkup:
+    from app.keyboards.kyc import AdminKycCB
+
     kb = Kb()
     kb.row(green(t.BTN_BALANCE_ADD, UserCB(action="add", id=user_id)), red(t.BTN_BALANCE_SUB, UserCB(action="sub", id=user_id)))
     kb.row(
@@ -222,6 +224,7 @@ def user_card(user_id: int, *, banned: bool, f: str = "", page: int = 0) -> Inli
         green(t.BTN_UNBAN, UserCB(action="unban", id=user_id)) if banned else red(t.BTN_BAN, UserCB(action="ban", id=user_id)),
         blue(t.BTN_RESET_TEST, UserCB(action="reset_test", id=user_id)),
     )
+    kb.row(blue(t.BTN_USER_CARDS.format(count=cards), AdminKycCB(action="user", id=user_id)))
     kb.row(blue(t.BTN_USER_REFRESH, AdminListCB(what="user", id=user_id, f=f, page=page)))
     kb.back(AdminListCB(what="users", f=f, page=page), t.BTN_USERS_BACK)
     return kb.markup()

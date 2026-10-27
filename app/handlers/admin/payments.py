@@ -717,6 +717,13 @@ async def cb_cubepay_card(call: CallbackQuery, app: App) -> None:
     await show_cubepay(call, app, texts.SAVED)
 
 
+@router.callback_query(kb.PayAdminCB.filter(F.action == "cp_guide"))
+async def cb_cubepay_guide(call: CallbackQuery, callback_data: kb.PayAdminCB, app: App) -> None:
+    pages = {1: texts.CUBEPAY_GUIDE_1, 2: texts.CUBEPAY_GUIDE_2, 3: texts.CUBEPAY_GUIDE_3}
+    page = callback_data.id if callback_data.id in pages else 1
+    await render(call, app, pages[page], kb.cubepay_guide(page))
+
+
 @router.callback_query(kb.PayAdminCB.filter(F.action == "cp_token"))
 async def cb_cubepay_token(call: CallbackQuery, app: App, state: FSMContext) -> None:
     await state.set_state(PaymentSettingsForm.cubepay_token)

@@ -28,7 +28,7 @@ from app.handlers.admin.home import claim_once, display_name, find_user, local_d
 from app.keyboards import admin as kb
 from app.keyboards.admin import UserCB
 from app.keyboards.common import AdminCB, AdminListCB
-from app.services import wallet
+from app.services import kyc, wallet
 from app.services.notify import safe_send
 from app.states.admin import AdminShell
 from app.texts import admin as t
@@ -253,8 +253,10 @@ async def show_card(
         services=services or t.USER_NO_SERVICES,
         test=t.TEST_USED if target.test_used else t.TEST_NOT_USED_YET,
         tickets=tickets,
+        bank_card=await kyc.card_summary(app, session, uid),
     )
-    await render(event, app, text, kb.user_card(uid, banned=target.is_banned, f=f, page=page))
+    cards = len(await kyc.user_cards(session, uid))
+    await render(event, app, text, kb.user_card(uid, banned=target.is_banned, f=f, page=page, cards=cards))
 
 
 async def _target(call: CallbackQuery, session: AsyncSession, user_id: int) -> User | None:

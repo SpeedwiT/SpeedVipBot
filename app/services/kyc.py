@@ -81,6 +81,50 @@ async def pending(session: AsyncSession, user_id: int) -> CardVerification | Non
     return await latest(session, user_id, PENDING)
 
 
+async def user_cards(session: AsyncSession, user_id: int) -> list[CardVerification]:
+    """Every card the user ever submitted (approved, pending and rejected), newest first."""
+    query = select(CardVerification).where(CardVerification.user_id == user_id).order_by(CardVerification.id.desc())
+    return list((await session.execute(query)).scalars())
+
+
+async def gateway_cards(session: AsyncSession, user_id: int) -> list[str]:
+    """Masked card numbers the user paid with through Zarinpal (as the bank reported them), newest first."""
+    from app.db.enums import InvoiceStatus, PaymentMethod
+    from app.db.models import Invoice
+
+    query = (
+        select(Invoice.gateway_data)
+        .where(
+            Invoice.user_id == user_id,
+            Invoice.method == PaymentMethod.ZARINPAL.value,
+            Invoice.status == InvoiceStatus.PAID.value,
+        )
+        .order_by(Invoice.id.desc())
+        .limit(200)
+    )
+    seen: list[str] = []
+    for data in (await session.execute(query)).scalars():
+        pan = str((data or {}).get("card_pan") or "").strip()
+        if pan and pan not in seen:
+            seen.append(pan)
+    return seen
+
+
+async def card_summary(app: App, session: AsyncSession, user_id: int) -> str:
+    """One line for the admin's user screen."""
+    from app.texts import kyc as texts
+    from app.utils.text import card_format
+
+    done = await approved(session, user_id)
+    if done is not None:
+        number = card_number(app, done)
+        return texts.SUMMARY_APPROVED.format(card=card_format(number) if number else masked(done.card_last4))
+    last = await latest(session, user_id)
+    if last is None:
+        return texts.SUMMARY_NONE
+    return texts.SUMMARY_PENDING if last.status == PENDING else texts.SUMMARY_REJECTED
+
+
 async def pending_count(session: AsyncSession) -> int:
     query = select(func.count()).select_from(CardVerification).where(CardVerification.status == PENDING)
     return int((await session.execute(query)).scalar_one())

@@ -163,5 +163,21 @@ ADMIN_ASK_THRESHOLD = (
 )
 ADMIN_THRESHOLD_INVALID = "❗️ یک عدد بین 0 تا 1,000,000,000 تومان ارسال کنید."
 ADMIN_THRESHOLD_SAVED = "✅ سقف ذخیره شد."
+SUMMARY_APPROVED = "✅ <code>{card}</code> (احراز‌شده)"
+SUMMARY_PENDING = "⏳ در انتظار بررسی"
+SUMMARY_REJECTED = "❌ رد شده"
+SUMMARY_NONE = "ثبت نشده"
+USER_CARDS = "💳 <b>کارت‌های بانکی کاربر</b> <code>{user_id}</code>\n\n{items}{gateway}"
+USER_CARDS_EMPTY = "کاربر هنوز کارتی برای احراز هویت ثبت نکرده است.\n"
+USER_CARD_LINE = (
+    "{icon} <code>{card}</code>\n"
+    "    📱 {phone} · 🕘 {time}{extra}\n"
+)
+USER_CARD_REASON = "\n    📝 {reason}"
+USER_CARD_REVIEWER = " · 👮 {admin}"
+USER_CARDS_GATEWAY = "\n🏦 <b>کارت‌های پرداخت در زرین‌پال</b> (طبق گزارش بانک):\n{items}"
+STATUS_ICONS = {"approved": "✅", "pending": "⏳", "rejected": "❌"}
+BTN_ADM_KYC_PHOTO = "عکس کارت #{id} 📸"
+BTN_ADM_KYC_USER_BACK = "بازگشت به کاربر ⏮"
 RECEIPT_VERIFIED_CARD = "\n🪪 کارت احراز‌شده‌ی کاربر: <code>{card}</code> — کارت مبدا واریز باید همین باشد"
 RECEIPT_NOT_VERIFIED = "\n⚠️ کاربر کارت احراز‌شده ندارد"

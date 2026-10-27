@@ -176,3 +176,32 @@ async def test_large_amount_offers_crypto_or_cancel(tg, app, session, fake_nowpa
     # "top up the missing amount" after a big purchase: the methods screen warns right away
     await tg.click_data(TopupCB(amount=2_000_000))
     assert "فقط با کارت احراز‌شده" in tg.screen().text and "ارز دیجیتال" in tg.screen().text
+
+
+async def test_admin_sees_every_card_of_a_user(tg, admin, app, session):
+    from app.db.enums import InvoiceStatus, PaymentMethod
+    from app.keyboards.common import AdminListCB
+    from tests.test_payments_helpers import make_invoice
+
+    await make_card(session)
+    await app.settings.set(K.TOPUP_PRESETS, [2_000_000])
+    await open_card_topup(tg, "2,000,000 تومان")
+    await verify(tg)
+    await admin.click(t.BTN_ADM_KYC_REJECT)
+    await admin.send("کارت خوانا نیست")
+    await open_card_topup(tg, "2,000,000 تومان")
+    await verify(tg)  # second card submission, approved
+    await admin.click(t.BTN_ADM_KYC_APPROVE)
+    await make_invoice(session, tg.user_id, method=PaymentMethod.ZARINPAL, status=InvoiceStatus.PAID,
+                       gateway_data={"card_pan": "502229******5995"})
+
+    await admin.send("/start")
+    await admin.click_data(AdminListCB(what="user", id=tg.user_id))
+    profile = admin.screen()
+    assert f"🪪 کارت بانکی: ✅ <code>{card_format(CARD)}</code>" in profile.text
+    await admin.click("کارت‌های بانکی 💳 (2)")
+    cards = admin.screen().text
+    assert cards.count(card_format(CARD)) == 2 and "✅" in cards and "❌" in cards and "کارت خوانا نیست" in cards
+    assert "09121234567" in cards and "502229******5995" in cards  # Zarinpal card as reported by the bank
+    await admin.click(t.BTN_ADM_KYC_PHOTO.format(id=1))
+    assert admin.screen().kind == "photo" and card_format(CARD) in admin.screen().text

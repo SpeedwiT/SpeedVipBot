@@ -176,8 +176,10 @@ USER_CARD = (
     "🛍 <b>سرویس‌ها</b> (کل: {services_total})\n"
     "{services}\n\n"
     "🔑 اکانت تست: {test}\n"
-    "🎫 تیکت‌های باز: <b>{tickets}</b>"
+    "🎫 تیکت‌های باز: <b>{tickets}</b>\n"
+    "🪪 کارت بانکی: {bank_card}"
 )
+BTN_USER_CARDS = "کارت‌های بانکی 💳 ({count})"
 USER_ROLE_SUPER = "👑 مدیر اصلی"
 USER_ROLE_ADMIN = "🛡 ادمین"
 USER_ROLE_USER = "👤 کاربر عادی"
