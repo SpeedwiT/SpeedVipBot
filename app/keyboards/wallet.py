@@ -18,7 +18,6 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from app.db.enums import InvoiceKind, InvoiceStatus, PaymentMethod
 from app.db.models import DiscountCode, Invoice, PaymentCard, WalletTransaction
 from app.keyboards.common import AdminCB, AdminListCB, MenuCB
-from app.keyboards.kyc import KycCB
 from app.texts import common
 from app.texts import kyc as kyc_texts
 from app.texts import wallet as texts
@@ -157,7 +156,7 @@ def wallet_home() -> InlineKeyboardMarkup:
     return (
         Kb()
         .row(green(texts.BTN_TOPUP, WalletCB(action="topup")))
-        .row(blue(texts.BTN_INVOICES, WalletCB(action="invoices")), blue(kyc_texts.BTN_KYC, KycCB(action="home")))
+        .row(blue(texts.BTN_INVOICES, WalletCB(action="invoices")))
         .row(red(common.BTN_BACK, MenuCB(action="home")))
         .markup()
     )

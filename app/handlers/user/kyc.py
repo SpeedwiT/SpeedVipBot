@@ -67,14 +67,47 @@ async def kyc_home(call: CallbackQuery, app: App, session: AsyncSession, state: 
     await render(call, app, text, kb.user_home(can_start, restart))
 
 
+async def crypto_possible(app: App, amount: int) -> bool:
+    """The same amount can be paid with crypto instead (NowPayments on and the amount within its limits)."""
+    from app.db.enums import PaymentMethod
+    from app.services.payments import topup
+
+    if not await topup.nowpayments_ready(app):
+        return False
+    low, high = await topup.limits(app, PaymentMethod.NOWPAYMENTS.value)
+    return low <= amount <= high
+
+
 async def show_required(event: Event, app: App, session: AsyncSession, user: User, amount: int) -> None:
-    """Shown instead of a card invoice above the threshold when the user has no verified card."""
+    """Shown instead of a card invoice above the threshold when the user has no verified card: verify the
+    card, pay the same amount with crypto, or cancel."""
     limit = await kyc.threshold(app) or 0
+    crypto = await crypto_possible(app, amount)
+    crypto_line = texts.REQUIRED_CRYPTO_LINE if crypto else ""
     if await kyc.pending(session, user.id) is not None:
-        await render(event, app, texts.REQUIRED_PENDING.format(amount=money(amount), threshold=money(limit)),
-                     kb.required(False))
+        text = texts.REQUIRED_PENDING.format(amount=money(amount), threshold=money(limit), crypto_line=crypto_line)
+        await render(event, app, text, kb.required(False, amount, crypto))
         return
-    await render(event, app, texts.REQUIRED.format(amount=money(amount), threshold=money(limit)), kb.required(True))
+    text = texts.REQUIRED.format(amount=money(amount), threshold=money(limit), crypto_line=crypto_line)
+    await render(event, app, text, kb.required(True, amount, crypto))
+
+
+async def account_line(app: App, session: AsyncSession, user_id: int) -> str:
+    """The «احراز هویت» line of the user's account screen ('' when verification is switched off and never used)."""
+    limit = await kyc.threshold(app)
+    last = await kyc.latest(session, user_id)
+    done = await kyc.approved(session, user_id)
+    if done is not None and (last is None or last.status != kyc.PENDING):
+        status = texts.ACCOUNT_APPROVED.format(card=kyc.masked(done.card_last4))
+    elif last is not None and last.status == kyc.PENDING:
+        status = texts.ACCOUNT_PENDING.format(card=kyc.masked(last.card_last4))
+    elif last is not None and last.status == kyc.REJECTED:
+        status = texts.ACCOUNT_REJECTED.format(reason=esc(last.reject_reason or texts.NO_REASON))
+    elif limit is None:
+        return ""
+    else:
+        status = texts.ACCOUNT_NONE.format(threshold=money(limit))
+    return texts.ACCOUNT_LINE.format(status=status)
 
 
 @router.callback_query(kb.KycCB.filter(F.action == "start"))

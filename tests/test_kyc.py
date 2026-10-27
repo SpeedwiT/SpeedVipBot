@@ -13,7 +13,11 @@ from app.texts import common
 from app.texts import kyc as t
 from app.texts import wallet as wt
 from app.utils.text import card_format
-from tests.test_payments_helpers import luhn_valid, make_card
+from tests.test_payments_helpers import (  # noqa: F401  (fake_nowpayments is a fixture)
+    fake_nowpayments,
+    luhn_valid,
+    make_card,
+)
 
 CARD = luhn_valid("603799123456789")
 ADMIN_ID = 1000
@@ -106,9 +110,10 @@ async def test_rejected_request_tells_the_user_why(tg, admin, app, session, mock
     note = [m.text for m in mock_session.chat_messages(tg.user_id) if "تایید نشد" in (m.text or "")]
     assert note and "عکس کارت واضح نیست" in note[-1]
     await tg.send("/start")
-    await tg.click(common.BTN_WALLET)
-    await tg.click(t.BTN_KYC)
-    assert "تایید نشد" in tg.screen().text and t.BTN_KYC_START in tg.screen().labels()
+    await tg.click(common.BTN_ACCOUNT)
+    assert "🪪 احراز هویت: ❌ تایید نشده — عکس کارت واضح نیست" in tg.screen().text
+    await open_card_topup(tg, "2,000,000 تومان")  # verification is offered again on the next large top-up
+    assert t.BTN_KYC_START in tg.screen().labels()
     await admin.click_data(f"aky:ok:{(await kyc.latest(session, tg.user_id)).id}")
     assert t.ADMIN_ALREADY in admin.alerts()
 
@@ -130,3 +135,44 @@ async def test_admin_settings_switch_and_threshold(tg, admin, app, session):
     assert await app.settings.get(K.KYC_ENABLED) is False
     await open_card_topup(tg, "2,000,000 تومان")
     assert "فاکتور شارژ" in tg.screen().text  # verification switched off
+
+
+async def test_no_wallet_button_and_account_shows_the_status(tg, admin, app, session):
+    await make_card(session)
+    await app.settings.set(K.TOPUP_PRESETS, [2_000_000])
+    await tg.send("/start")
+    await tg.click(common.BTN_WALLET)
+    assert t.BTN_KYC not in tg.screen().labels()  # no menu button: it is offered when needed
+    await tg.send("/start")
+    await tg.click(common.BTN_ACCOUNT)
+    assert "🪪 احراز هویت: ⚪️ انجام نشده" in tg.screen().text
+    await open_card_topup(tg, "2,000,000 تومان")
+    await verify(tg)
+    await tg.send("/start")
+    await tg.click(common.BTN_ACCOUNT)
+    assert "⏳ در حال بررسی" in tg.screen().text
+    await admin.click(t.BTN_ADM_KYC_APPROVE)
+    await tg.send("/start")
+    await tg.click(common.BTN_ACCOUNT)
+    assert f"✅ تایید شده (کارت ****-****-****-{CARD[-4:]})" in tg.screen().text
+
+
+async def test_large_amount_offers_crypto_or_cancel(tg, app, session, fake_nowpayments):
+    from app.keyboards.common import TopupCB
+
+    await make_card(session)
+    await app.settings.set(K.CARD_ENABLED, True)  # the NowPayments fixture turns card payments off
+    await app.settings.set(K.TOPUP_PRESETS, [2_000_000])
+    await open_card_topup(tg, "2,000,000 تومان")
+    labels = tg.screen().labels()
+    assert t.BTN_KYC_START in labels and t.BTN_KYC_CRYPTO in labels and t.BTN_KYC_CANCEL in labels
+    assert "بدون نیاز به احراز هویت" in tg.screen().text
+    await tg.click(t.BTN_KYC_CRYPTO)  # straight to the coins for the same amount
+    assert "2,000,000 تومان" in tg.screen().text and "ارز" in tg.screen().text
+    await open_card_topup(tg, "2,000,000 تومان")
+    await tg.click(t.BTN_KYC_CANCEL)
+    assert wt.BTN_TOPUP in tg.screen().labels()  # back in the wallet
+
+    # "top up the missing amount" after a big purchase: the methods screen warns right away
+    await tg.click_data(TopupCB(amount=2_000_000))
+    assert "فقط با کارت احراز‌شده" in tg.screen().text and "ارز دیجیتال" in tg.screen().text
