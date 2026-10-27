@@ -61,8 +61,8 @@ async def test_catalogue_location_plans_and_details(tg, session):
 
     await tg.click("آلمان")
     plans = tg.screen()
-    assert "▫️ <b>Starter</b> — 2 vCPU · 4GB RAM · 80GB NVMe · Hetzner (پرایوت) — 1,300,000 تومان / ماهانه" in plans.text
-    assert "ناموجود" in plans.text
+    assert "3 پلن · از 650,000 تومان" in plans.text and "Starter" not in plans.text  # details only on the buttons
+    assert any("ناموجود" in label for label in plans.labels())
     assert all(len(label) <= 32 for label in plans.labels())
     sold_out = plans.find("ناموجود")
     await tg.click_data(sold_out.callback_data, message=plans)

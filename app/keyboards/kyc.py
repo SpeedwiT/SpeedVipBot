@@ -1,0 +1,95 @@
+"""Keyboards of the card verification (KYC)."""
+
+from __future__ import annotations
+
+from aiogram.filters.callback_data import CallbackData
+from aiogram.types import InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
+
+from app.db.models import CardVerification
+from app.keyboards.common import AdminCB, MenuCB
+from app.texts import common
+from app.texts import kyc as texts
+from app.ui.buttons import Kb, blue, green, red
+
+
+class KycCB(CallbackData, prefix="ky"):
+    """User: home | start | submit | cancel."""
+
+    action: str
+
+
+class AdminKycCB(CallbackData, prefix="aky"):
+    """Admin: home | list | view | ok | no | toggle | limit. `id` = verification id."""
+
+    action: str
+    id: int = 0
+
+
+def user_home(can_start: bool, restart: bool = False) -> InlineKeyboardMarkup:
+    kb = Kb()
+    if can_start:
+        kb.row(green(texts.BTN_KYC_RESTART if restart else texts.BTN_KYC_START, KycCB(action="start")))
+    return kb.back(MenuCB(action="wallet")).markup()
+
+
+def required(can_start: bool) -> InlineKeyboardMarkup:
+    from app.keyboards.wallet import WalletCB
+
+    kb = Kb()
+    if can_start:
+        kb.row(green(texts.BTN_KYC_START, KycCB(action="start")))
+    kb.row(blue(texts.BTN_KYC_OTHER_METHOD, WalletCB(action="topup")))
+    return kb.back(MenuCB(action="wallet")).markup()
+
+
+def phone_request() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        keyboard=[[KeyboardButton(text=texts.BTN_KYC_SEND_PHONE, request_contact=True)]],
+        resize_keyboard=True,
+        one_time_keyboard=True,
+    )
+
+
+def cancel() -> InlineKeyboardMarkup:
+    return Kb().cancel(KycCB(action="cancel")).markup()
+
+
+def confirm() -> InlineKeyboardMarkup:
+    return Kb().row(green(texts.BTN_KYC_SUBMIT, KycCB(action="submit"))).cancel(KycCB(action="cancel")).markup()
+
+
+def review(verification_id: int) -> InlineKeyboardMarkup:
+    return (
+        Kb()
+        .row(
+            green(texts.BTN_ADM_KYC_APPROVE, AdminKycCB(action="ok", id=verification_id)),
+            red(texts.BTN_ADM_KYC_REJECT, AdminKycCB(action="no", id=verification_id)),
+        )
+        .markup()
+    )
+
+
+def admin_home(enabled: bool, pending: int) -> InlineKeyboardMarkup:
+    return (
+        Kb()
+        .row(blue(texts.BTN_ADM_KYC_PENDING.format(count=pending), AdminKycCB(action="list")))
+        .row(blue(texts.BTN_ADM_KYC_THRESHOLD, AdminKycCB(action="limit")))
+        .row(
+            red(texts.BTN_ADM_KYC_OFF, AdminKycCB(action="toggle"))
+            if enabled
+            else green(texts.BTN_ADM_KYC_ON, AdminKycCB(action="toggle"))
+        )
+        .back(AdminCB(section="payments"))
+        .markup()
+    )
+
+
+def admin_list(items: list[CardVerification]) -> InlineKeyboardMarkup:
+    kb = Kb().rows(
+        [blue(f"#{i.id} · {i.user_id} · {i.card_last4}", AdminKycCB(action="view", id=i.id)) for i in items], width=2
+    )
+    return kb.back(AdminKycCB(action="home"), texts.BTN_ADM_KYC_BACK).markup()
+
+
+def admin_cancel() -> InlineKeyboardMarkup:
+    return Kb().cancel(AdminKycCB(action="home"), common.BTN_CANCEL).markup()

@@ -170,10 +170,10 @@ SHOP_EMPTY = (
 LOCATION_PLANS = (
     "{flag} <b>{title}</b>\n"
     "{description}\n"
-    "📦 <b>پلن‌های این لوکیشن</b>\n\n"
-    "{lines}\n\n"
-    "👇 برای مشاهده‌ی جزئیات و خرید، پلن مورد نظر را انتخاب کنید."
+    "📦 {count} پلن{price}\n\n"
+    "👇 پلن مورد نظر را انتخاب کنید؛ مشخصات کامل و دیتاسنتر بعد از انتخاب نمایش داده می‌شود."
 )
+LOCATION_PLANS_FROM = " · از {price}"
 LOCATION_EMPTY = "{flag} <b>{title}</b>\n\n😔 در حال حاضر پلنی برای این لوکیشن موجود نیست."
 PLAN_LINE = "▫️ <b>{title}</b> — {specs}{dc} — {price} / {period}"
 PLAN_LINE_SOLD_OUT = "🚫 <s>{title}</s> — {specs} — <i>ناموجود</i>"

@@ -18,6 +18,7 @@ def get_routers() -> list[Router]:
     from app.handlers.admin import force_join as admin_force_join
     from app.handlers.admin import home as admin_home
     from app.handlers.admin import panels as admin_panels
+    from app.handlers.admin import kyc as admin_kyc
     from app.handlers.admin import payments as admin_payments
     from app.handlers.admin import rates as admin_rates
     from app.handlers.admin import referral as admin_referral
@@ -32,7 +33,7 @@ def get_routers() -> list[Router]:
     from app.handlers.admin import virtual as admin_virtual
     from app.handlers.admin import vpn as admin_vpn
     from app.handlers.admin import vps as admin_vps
-    from app.handlers.user import ai, botshop, domain, referral, reseller, start, support, tutorials, virtual, vpn, vps, wallet
+    from app.handlers.user import ai, botshop, domain, kyc, referral, reseller, start, support, tutorials, virtual, vpn, vps, wallet
 
     return [
         botlicense.router,
@@ -45,6 +46,7 @@ def get_routers() -> list[Router]:
         admin_force_join.router,
         admin_admins.router,
         admin_payments.router,
+        admin_kyc.router,
         admin_rates.router,
         admin_discounts.router,
         admin_referral.router,
@@ -62,6 +64,7 @@ def get_routers() -> list[Router]:
         admin_vendor.router,
         admin_updater.router,
         botshop.router,
+        kyc.router,
         wallet.router,
         referral.router,
         vpn.router,

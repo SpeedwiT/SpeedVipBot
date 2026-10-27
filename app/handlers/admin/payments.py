@@ -466,41 +466,54 @@ async def msg_ttl(message: Message, app: App, session: AsyncSession, state: FSMC
 # =====================================================================================
 
 
-async def _ask_min(event: Event, app: App, error: str = "") -> None:
-    low, high = await topup.limits(app)
-    await render(event, app, _with_note(error, texts.ASK_MIN.format(min=money(low), max=money(high))), kb.form_cancel("payments"))
+CRYPTO = PaymentMethod.NOWPAYMENTS.value  # scope of the crypto (NowPayments) top-up limits
 
 
-@router.callback_query(kb.PayAdminCB.filter(F.action == "limits"))
-async def cb_limits(call: CallbackQuery, app: App, state: FSMContext) -> None:
+def _scope_title(scope: str | None) -> str:
+    return texts.LIMITS_CRYPTO_TITLE if scope == CRYPTO else ""
+
+
+async def _ask_min(event: Event, app: App, error: str = "", scope: str | None = None) -> None:
+    low, high = await topup.limits(app, scope)
+    text = _scope_title(scope) + texts.ASK_MIN.format(min=money(low), max=money(high))
+    await render(event, app, _with_note(error, text), kb.form_cancel("np" if scope == CRYPTO else "payments"))
+
+
+@router.callback_query(kb.PayAdminCB.filter(F.action.in_({"limits", "np_limits"})))
+async def cb_limits(call: CallbackQuery, callback_data: kb.PayAdminCB, app: App, state: FSMContext) -> None:
     await state.clear()
+    scope = CRYPTO if callback_data.action == "np_limits" else None
     await state.set_state(PaymentSettingsForm.limit_min)
-    await _ask_min(call, app)
+    await state.update_data(scope=scope)
+    await _ask_min(call, app, scope=scope)
 
 
 @router.message(PaymentSettingsForm.limit_min, F.text, NOT_COMMAND)
 async def msg_limit_min(message: Message, app: App, state: FSMContext) -> None:
+    scope = (await state.get_data()).get("scope")
     value = parse_int(message.text)
     if value is None:
-        await _ask_min(message, app, common.INVALID_NUMBER)
+        await _ask_min(message, app, common.INVALID_NUMBER, scope)
         return
     if not LIMIT_FLOOR <= value < LIMIT_CEILING:
-        await _ask_min(message, app, texts.LIMIT_TOO_SMALL.format(min=money(LIMIT_FLOOR)))
+        await _ask_min(message, app, texts.LIMIT_TOO_SMALL.format(min=money(LIMIT_FLOOR)), scope)
         return
     await state.update_data(min=value)
     await state.set_state(PaymentSettingsForm.limit_max)
-    _, high = await topup.limits(app)
-    await render(message, app, texts.ASK_MAX.format(min=money(value), max=money(high)), kb.form_cancel("payments"))
+    _, high = await topup.limits(app, scope)
+    await render(message, app, _scope_title(scope) + texts.ASK_MAX.format(min=money(value), max=money(high)),
+                 kb.form_cancel("np" if scope == CRYPTO else "payments"))
 
 
 @router.message(PaymentSettingsForm.limit_max, F.text, NOT_COMMAND)
 async def msg_limit_max(message: Message, app: App, state: FSMContext) -> None:
-    low = (await state.get_data()).get("min")
+    data = await state.get_data()
+    low, scope = data.get("min"), data.get("scope")
     if low is None:
         await state.clear()
         await render(message, app, texts.FORM_EXPIRED, kb.back_to_payments())
         return
-    _, high = await topup.limits(app)
+    _, high = await topup.limits(app, scope)
     value = parse_int(message.text)
     error = ""
     if value is None:
@@ -508,11 +521,13 @@ async def msg_limit_max(message: Message, app: App, state: FSMContext) -> None:
     elif value <= low or value > LIMIT_CEILING:
         error = texts.MAX_NOT_ABOVE_MIN.format(min=money(low))
     if error:
-        await render(message, app, _with_note(error, texts.ASK_MAX.format(min=money(low), max=money(high))), kb.form_cancel("payments"))
+        text = _scope_title(scope) + texts.ASK_MAX.format(min=money(low), max=money(high))
+        await render(message, app, _with_note(error, text), kb.form_cancel("np" if scope == CRYPTO else "payments"))
         return
     await state.update_data(max=value)
     await state.set_state(PaymentSettingsForm.limit_confirm)
-    await render(message, app, texts.LIMITS_CONFIRM.format(min=money(low), max=money(value)), kb.limits_confirm())
+    await render(message, app, _scope_title(scope) + texts.LIMITS_CONFIRM.format(min=money(low), max=money(value)),
+                 kb.limits_confirm())
 
 
 @router.callback_query(PaymentSettingsForm.limit_confirm, kb.FormCB.filter(F.action == "limits_save"))
@@ -521,6 +536,11 @@ async def cb_limits_save(call: CallbackQuery, app: App, session: AsyncSession, s
     await state.clear()
     if data.get("min") is None or data.get("max") is None:
         await render(call, app, texts.FORM_EXPIRED, kb.back_to_payments())
+        return
+    if data.get("scope") == CRYPTO:
+        await app.settings.set(K.CRYPTO_MIN, int(data["min"]))
+        await app.settings.set(K.CRYPTO_MAX, int(data["max"]))
+        await show_nowpayments(call, app, texts.LIMITS_CRYPTO_SAVED)
         return
     await app.settings.set(K.TOPUP_MIN, int(data["min"]))
     await app.settings.set(K.TOPUP_MAX, int(data["max"]))
@@ -667,6 +687,7 @@ async def show_nowpayments(event: Event, app: App, note: str = "", *, delete_use
         key=f"<code>{esc(mask(str(key), 4))}</code>" if key else texts.NOT_SET,
         rate=money(int(await app.settings.get(K.USD_RATE) or 0)),
         coins=esc("، ".join(kb.coin_name(c) for c in coin_list)) if coin_list else texts.NOT_SET,
+        min=money((await topup.limits(app, CRYPTO))[0]), max=money((await topup.limits(app, CRYPTO))[1]),
     )
     await render(event, app, _with_note(note, text), kb.nowpayments(enabled), delete_user_message=delete_user_message)
 

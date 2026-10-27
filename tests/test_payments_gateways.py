@@ -274,15 +274,58 @@ async def test_nowpayments_amount_too_small(tg, app, session, fake_nowpayments):
 
 
 async def test_nowpayments_minimum_checked_before_invoice(tg, app, session, fake_nowpayments):
-    fake_nowpayments.min_usd = 19.6  # USDT TRC20 needs about $20 because of network fees
-    await _crypto_invoice(tg, app)
+    fake_nowpayments.min_usd = 19.6  # every coin needs about $20 because of network fees
+    await app.settings.set(K.TOPUP_PRESETS, [150_000])
+    await tg.send("/start")
+    await tg.click(common.BTN_WALLET)
+    await tg.click(texts.BTN_TOPUP)
+    await tg.click(texts.BTN_METHOD_CRYPTO)
+    await tg.click("150,000 تومان")
     text = tg.screen().text
-    assert "حداقل مبلغ قابل پرداخت با این ارز" in text and "2,000,000 تومان" in text  # 19.6$ x 100,000 (+2%)
+    assert "برای هیچ‌کدام از ارزها کافی نیست" in text and "2,000,000 تومان" in text  # 19.6$ x 100,000 (+2%)
     assert fake_nowpayments.created == [] and await invoices(session) == []
+    # the paying coin is asked as currency_from (asking usd -> coin gave a far too high minimum)
+    assert fake_nowpayments.min_queries[0]["currency_from"] in ("usdttrc20", "trx", "ton")
     # minimum unavailable: the payment is still tried
     fake_nowpayments.min_usd = None
+    await app.redis.flushdb()
     await _crypto_invoice(tg, app)
     assert len(fake_nowpayments.created) == 1
+
+
+async def test_coins_above_the_amount_are_listed_with_their_minimum(tg, app, session, fake_nowpayments):
+    fake_nowpayments.min_by_coin = {"ton": 30}  # only TON is too expensive for 150,000 Toman
+    await app.settings.set(K.TOPUP_PRESETS, [150_000])
+    await tg.send("/start")
+    await tg.click(common.BTN_WALLET)
+    await tg.click(texts.BTN_TOPUP)
+    await tg.click(texts.BTN_METHOD_CRYPTO)
+    await tg.click("150,000 تومان")
+    screen = tg.screen()
+    assert "برای این مبلغ قابل استفاده نیست" in screen.text and "3,060,000 تومان" in screen.text
+    from app.keyboards.wallet import coin_name
+
+    labels = screen.labels()
+    assert f"{coin_name('usdttrc20')} 🪙" in labels and f"{coin_name('ton')} 🪙" not in labels
+
+
+async def test_crypto_has_its_own_limits(tg, app, admin, session, fake_nowpayments):
+    from app.keyboards.wallet import PayAdminCB
+
+    assert await topup.limits(app, PaymentMethod.NOWPAYMENTS.value) == (100_000, 100_000_000)
+    await admin.send("/start")
+    await admin.click_data(PayAdminCB(action="np_limits"))
+    assert "ارز دیجیتال" in admin.screen().text
+    await admin.send("120000")
+    await admin.send("5000000")
+    await admin.click(texts.BTN_SAVE)
+    assert await topup.limits(app, PaymentMethod.NOWPAYMENTS.value) == (120_000, 5_000_000)
+    assert await topup.limits(app) == (50_000, 10_000_000)  # card / Zarinpal limits unchanged
+    await tg.send("/start")
+    await tg.click(common.BTN_WALLET)
+    await tg.click(texts.BTN_TOPUP)
+    await tg.click(texts.BTN_METHOD_CRYPTO)
+    assert "120,000 تومان" in tg.screen().text and "5,000,000 تومان" in tg.screen().text
 
 
 async def test_nowpayments_unknown_error_shows_code_and_alerts_admins(tg, app, session, fake_nowpayments, mock_session):

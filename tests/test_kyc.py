@@ -1,0 +1,132 @@
+"""Card verification (KYC) for large card-to-card top-ups."""
+
+from __future__ import annotations
+
+from aiogram.types import Contact, ReplyKeyboardMarkup
+from sqlalchemy import select
+
+from app.db.models import CardVerification
+from app.keyboards.common import AdminCB
+from app.services import kyc
+from app.services.settings import K
+from app.texts import common
+from app.texts import kyc as t
+from app.texts import wallet as wt
+from app.utils.text import card_format
+from tests.test_payments_helpers import luhn_valid, make_card
+
+CARD = luhn_valid("603799123456789")
+ADMIN_ID = 1000
+
+
+async def open_card_topup(tg, amount_label: str) -> None:
+    await tg.send("/start")
+    await tg.click(common.BTN_WALLET)
+    await tg.click(wt.BTN_TOPUP)
+    await tg.click(wt.BTN_METHOD_CARD)
+    await tg.click(amount_label)
+
+
+async def verify(tg) -> None:
+    """User side of the form, up to the request being sent."""
+    await tg.click(t.BTN_KYC_START)
+    await tg.send_message_object(contact=Contact(phone_number="+989121234567", first_name="Ali", user_id=tg.user_id))
+    await tg.send(CARD)
+    await tg.send_photo("card-photo")
+    await tg.click(t.BTN_KYC_SUBMIT)
+
+
+def test_card_and_phone_normalization():
+    assert kyc.normalize_card(f"{CARD[:4]} {CARD[4:8]}-{CARD[8:]}") == CARD
+    assert kyc.normalize_card("6037991234567891" if CARD != "6037991234567891" else "6037991234567892") is None
+    assert kyc.normalize_card("1234") is None
+    assert kyc.normalize_phone("+98 912 123 4567") == "09121234567"
+    assert kyc.normalize_phone("9121234567") == "09121234567"
+    assert kyc.normalize_phone("+447700900123") == "+447700900123"
+
+
+async def test_large_card_topup_needs_a_verified_card(tg, admin, app, session, mock_session):
+    await make_card(session)
+    await app.settings.set(K.TOPUP_PRESETS, [500_000, 2_000_000])
+
+    # small amounts: no verification
+    await open_card_topup(tg, "500,000 تومان")
+    assert "فاکتور شارژ" in tg.screen().text
+
+    # above 1,000,000: verification first
+    await open_card_topup(tg, "2,000,000 تومان")
+    assert "احراز هویت کارت لازم است" in tg.screen().text and "1,000,000 تومان" in tg.screen().text
+    await tg.click(t.BTN_KYC_START)
+    assert isinstance(tg.screen().markup, ReplyKeyboardMarkup)
+    assert tg.screen().markup.keyboard[0][0].request_contact is True
+    await tg.send_message_object(contact=Contact(phone_number="+989120000000", first_name="X", user_id=999))
+    assert "خودتان" in tg.screen().text  # someone else's number is refused
+    await tg.send_message_object(contact=Contact(phone_number="+989121234567", first_name="Ali", user_id=tg.user_id))
+    await tg.send("1234")
+    assert t.CARD_INVALID in tg.screen().text
+    await tg.send(CARD)
+    assert "تاریخ انقضا" in tg.screen().text and "CVV2" in tg.screen().text
+    await tg.send("no photo")
+    assert t.PHOTO_NEEDED in tg.screen().text
+    await tg.send_photo("card-photo")
+    assert "09121234567" in tg.screen().text and card_format(CARD) in tg.screen().text
+    await tg.click(t.BTN_KYC_SUBMIT)
+    assert "ارسال شد" in tg.screen().text
+
+    request = admin.screen()
+    assert request.kind == "photo" and card_format(CARD) in request.text and "09121234567" in request.text
+    item = (await session.execute(select(CardVerification))).scalar_one()
+    assert item.card_last4 == CARD[-4:] and CARD not in item.card_number_enc  # stored encrypted
+
+    await open_card_topup(tg, "2,000,000 تومان")
+    assert "در حال بررسی" in tg.screen().text
+
+    await admin.click(t.BTN_ADM_KYC_APPROVE)
+    assert "تایید شد" in admin.screen().text
+    assert any("احراز هویت کارت شما تایید شد" in (m.text or "") for m in mock_session.chat_messages(tg.user_id))
+
+    # now the large top-up works, only from the verified card
+    await open_card_topup(tg, "2,000,000 تومان")
+    invoice = tg.screen().text
+    assert "فاکتور شارژ" in invoice and f"****-****-****-{CARD[-4:]}" in invoice and "فقط از کارت" in invoice
+    await tg.send_photo("receipt-photo")
+    receipt = admin.screen()
+    assert card_format(CARD) in receipt.text and "کارت مبدا واریز باید همین باشد" in receipt.text
+
+
+async def test_rejected_request_tells_the_user_why(tg, admin, app, session, mock_session):
+    await make_card(session)
+    await app.settings.set(K.TOPUP_PRESETS, [2_000_000])
+    await open_card_topup(tg, "2,000,000 تومان")
+    await verify(tg)
+    await admin.click(t.BTN_ADM_KYC_REJECT)
+    assert "دلیل رد" in admin.screen().text
+    await admin.send("عکس کارت واضح نیست")
+    assert "رد شد" in admin.screen().text
+    note = [m.text for m in mock_session.chat_messages(tg.user_id) if "تایید نشد" in (m.text or "")]
+    assert note and "عکس کارت واضح نیست" in note[-1]
+    await tg.send("/start")
+    await tg.click(common.BTN_WALLET)
+    await tg.click(t.BTN_KYC)
+    assert "تایید نشد" in tg.screen().text and t.BTN_KYC_START in tg.screen().labels()
+    await admin.click_data(f"aky:ok:{(await kyc.latest(session, tg.user_id)).id}")
+    assert t.ADMIN_ALREADY in admin.alerts()
+
+
+async def test_admin_settings_switch_and_threshold(tg, admin, app, session):
+    await make_card(session)
+    await app.settings.set(K.TOPUP_PRESETS, [2_000_000])
+    await admin.send("/start")
+    await admin.click_data(AdminCB(section="kyc"))
+    assert "1,000,000 تومان" in admin.screen().text
+    await admin.click(t.BTN_ADM_KYC_THRESHOLD)
+    await admin.send("3000000")
+    assert await app.settings.get(K.KYC_THRESHOLD) == 3_000_000
+    await open_card_topup(tg, "2,000,000 تومان")
+    assert "فاکتور شارژ" in tg.screen().text  # below the new threshold
+    await app.settings.set(K.KYC_THRESHOLD, 1_000_000)
+    await admin.click_data(AdminCB(section="kyc"))
+    await admin.click(t.BTN_ADM_KYC_OFF)
+    assert await app.settings.get(K.KYC_ENABLED) is False
+    await open_card_topup(tg, "2,000,000 تومان")
+    assert "فاکتور شارژ" in tg.screen().text  # verification switched off

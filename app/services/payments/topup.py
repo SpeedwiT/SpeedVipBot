@@ -13,8 +13,8 @@ transaction or row lock is held while waiting on the network. Money moves only v
 from __future__ import annotations
 
 import asyncio
-
 import contextlib
+import json
 import logging
 import random
 from dataclasses import dataclass, field
@@ -102,15 +102,17 @@ def admin_display(user: TgUser) -> str:
 # =====================================================================================
 
 
-async def limits(app: App) -> tuple[int, int]:
-    low = int(await app.settings.get(K.TOPUP_MIN) or 0)
-    high = int(await app.settings.get(K.TOPUP_MAX) or 0)
+async def limits(app: App, method: str | None = None) -> tuple[int, int]:
+    """(min, max) Toman of a top-up; crypto payments have their own limits (K.CRYPTO_MIN / CRYPTO_MAX)."""
+    crypto = method == PaymentMethod.NOWPAYMENTS.value
+    low = int(await app.settings.get(K.CRYPTO_MIN if crypto else K.TOPUP_MIN) or 0)
+    high = int(await app.settings.get(K.CRYPTO_MAX if crypto else K.TOPUP_MAX) or 0)
     low = max(low, 1)
     return low, max(high, low)
 
 
-async def preset_amounts(app: App) -> list[int]:
-    low, high = await limits(app)
+async def preset_amounts(app: App, method: str | None = None) -> list[int]:
+    low, high = await limits(app, method)
     raw = await app.settings.get(K.TOPUP_PRESETS) or []
     values = {int(p) for p in raw if isinstance(p, (int, float)) and not isinstance(p, bool)}
     return sorted(p for p in values if low <= p <= high)
@@ -300,7 +302,21 @@ async def receipt_caption(app: App, session: AsyncSession, invoice: Invoice, ext
         card=card_format(card.card_number) if card else "—",
         holder=esc(card.holder_name) if card else "—",
         time=jdatetime_str(at, app.config.tz),
-    ) + extra
+    ) + await _verified_card_line(app, session, invoice) + extra
+
+
+async def _verified_card_line(app: App, session: AsyncSession, invoice: Invoice) -> str:
+    """Receipt review: the user's verified card (the transfer must come from it) when verification is on."""
+    from app.services import kyc
+    from app.texts import kyc as kyc_texts
+
+    if invoice.method != PaymentMethod.CARD or await kyc.threshold(app) is None:
+        return ""
+    verified = await kyc.approved(session, invoice.user_id)
+    if verified is None:
+        return kyc_texts.RECEIPT_NOT_VERIFIED if await kyc.required(app, invoice.amount) else ""
+    number = kyc.card_number(app, verified)
+    return kyc_texts.RECEIPT_VERIFIED_CARD.format(card=card_format(number) if number else kyc.masked(verified.card_last4))
 
 
 async def notify_receipt(app: App, bot: Bot, session: AsyncSession, invoice: Invoice) -> int:
@@ -452,6 +468,33 @@ async def coin_estimates(app: App, usd: Decimal, coin_list: list[str]) -> dict[s
     except asyncio.TimeoutError:
         return {}
     return {coin: value for coin, value in zip(coin_list, values) if value}
+
+
+async def coin_minimums(app: App, coin_list: list[str]) -> dict[str, int]:
+    """{coin: smallest Toman amount NowPayments accepts with it} (coins without a known minimum left out)."""
+    if not await nowpayments_ready(app):
+        return {}
+    rate = int(await app.settings.get(K.USD_RATE) or 0)
+    if rate <= 0:
+        return {}
+    cache_key = "vipbot:np:min:" + ",".join(sorted(coin_list))
+    try:
+        cached = await app.redis.get(cache_key)
+        if cached:
+            return {c: int(v) for c, v in json.loads(cached).items()}
+    except Exception:
+        logger.debug("coin minimum cache unavailable", exc_info=True)
+    client = NowPaymentsClient(app.http, str(await app.settings.get(K.NOWPAYMENTS_API_KEY)).strip())
+    try:
+        values = await asyncio.wait_for(asyncio.gather(*(client.min_amount_usd(c) for c in coin_list)), timeout=15)
+    except asyncio.TimeoutError:
+        return {}
+    result = {coin: min_toman(value, rate) for coin, value in zip(coin_list, values) if value}
+    try:
+        await app.redis.set(cache_key, json.dumps(result), ex=600)
+    except Exception:
+        logger.debug("coin minimum cache unavailable", exc_info=True)
+    return result
 
 
 async def start_nowpayments(app: App, session: AsyncSession, *, user_id: int, amount: int, coin: str) -> Invoice:

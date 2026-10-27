@@ -49,3 +49,17 @@ class DiscountForm(StatesGroup):
 
 class ReferralForm(StatesGroup):
     percent = State()
+
+
+class KycForm(StatesGroup):
+    """User: card verification (phone -> card number -> card photo -> confirm)."""
+
+    phone = State()
+    card = State()
+    photo = State()
+    confirm = State()
+
+
+class AdminKycForm(StatesGroup):
+    reason = State()
+    threshold = State()

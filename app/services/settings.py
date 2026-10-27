@@ -45,6 +45,10 @@ class K:
     # ---- wallet / payments ----
     TOPUP_MIN = "topup_min"
     TOPUP_MAX = "topup_max"
+    KYC_ENABLED = "kyc_enabled"  # card verification for large card-to-card top-ups
+    KYC_THRESHOLD = "kyc_threshold"  # Toman; card top-ups above this need a verified card
+    CRYPTO_MIN = "crypto_min"  # top-up limits of crypto (NowPayments) payments, Toman
+    CRYPTO_MAX = "crypto_max"
     TOPUP_PRESETS = "topup_presets"
     CARD_ENABLED = "card_enabled"
     ZARINPAL_ENABLED = "zarinpal_enabled"
@@ -137,6 +141,10 @@ DEFAULTS: dict[str, Any] = {
     K.TUTORIAL_CHANNEL: None,
     K.TOPUP_MIN: 50_000,
     K.TOPUP_MAX: 10_000_000,
+    K.KYC_ENABLED: True,
+    K.KYC_THRESHOLD: 1_000_000,
+    K.CRYPTO_MIN: 100_000,
+    K.CRYPTO_MAX: 100_000_000,
     K.TOPUP_PRESETS: [50_000, 100_000, 200_000, 500_000],
     K.CARD_ENABLED: True,
     K.ZARINPAL_ENABLED: False,

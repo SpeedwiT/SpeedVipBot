@@ -33,7 +33,7 @@ from app.texts import common
 from app.texts import vps as T
 from app.ui.screen import render
 from app.utils.jalali import jdate, jdatetime_str, remaining_days
-from app.utils.text import esc, fit, money
+from app.utils.text import esc, fit, money, num
 
 router = Router(name="user.vps")
 router.message.filter(IsPrivate())
@@ -158,8 +158,10 @@ async def _show_location(
         await render(event, app, _with_notice(notice, T.LOCATION_EMPTY.format(flag=flag, title=title)), kb.location_plans([]))
         return
     description = f"<i>{esc(category.description)}</i>\n" if category.description else ""
+    prices = [p.price for p in plans if svc.in_stock(p)]
     text = T.LOCATION_PLANS.format(
-        flag=flag, title=title, description=description, lines="\n".join(svc.plan_line(p) for p in plans)
+        flag=flag, title=title, description=description, count=num(len(plans)),
+        price=T.LOCATION_PLANS_FROM.format(price=money(min(prices))) if prices else "",
     )
     await render(event, app, _with_notice(notice, text), kb.location_plans(plans))
 

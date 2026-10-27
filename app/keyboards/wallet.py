@@ -18,7 +18,9 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from app.db.enums import InvoiceKind, InvoiceStatus, PaymentMethod
 from app.db.models import DiscountCode, Invoice, PaymentCard, WalletTransaction
 from app.keyboards.common import AdminCB, AdminListCB, MenuCB
+from app.keyboards.kyc import KycCB
 from app.texts import common
+from app.texts import kyc as kyc_texts
 from app.texts import wallet as texts
 from app.ui.buttons import Kb, blue, green, red
 from app.utils.jalali import to_jalali
@@ -155,7 +157,7 @@ def wallet_home() -> InlineKeyboardMarkup:
     return (
         Kb()
         .row(green(texts.BTN_TOPUP, WalletCB(action="topup")))
-        .row(blue(texts.BTN_INVOICES, WalletCB(action="invoices")))
+        .row(blue(texts.BTN_INVOICES, WalletCB(action="invoices")), blue(kyc_texts.BTN_KYC, KycCB(action="home")))
         .row(red(common.BTN_BACK, MenuCB(action="home")))
         .markup()
     )
@@ -317,7 +319,7 @@ def payments_home() -> InlineKeyboardMarkup:
         .row(blue(texts.BTN_ADM_CARDS, PayAdminCB(action="cards")), blue(texts.BTN_ADM_CARD_METHOD, PayAdminCB(action="cardm")))
         .row(blue(texts.BTN_ADM_LIMITS, PayAdminCB(action="limits")), blue(texts.BTN_ADM_PRESETS, PayAdminCB(action="presets")))
         .row(blue(texts.BTN_ADM_ZARINPAL, PayAdminCB(action="zp")), blue(texts.BTN_ADM_NOWPAYMENTS, PayAdminCB(action="np")))
-        .row(blue(texts.BTN_ADM_RECEIPTS, PayAdminCB(action="receipts")))
+        .row(blue(texts.BTN_ADM_RECEIPTS, PayAdminCB(action="receipts")), blue(kyc_texts.BTN_ADM_KYC, AdminCB(section="kyc")))
         .row(blue(texts.BTN_ADM_ALL_INVOICES, AdminListCB(what="invoices")), blue(texts.BTN_ADM_LEDGER, AdminListCB(what="tx")))
         .row(blue(texts.BTN_ADM_SEARCH, PayAdminCB(action="search")))
         .row(red(common.BTN_BACK, AdminCB(section="home")))
@@ -441,7 +443,7 @@ def nowpayments(enabled: bool) -> InlineKeyboardMarkup:
         Kb()
         .row(toggle(enabled, texts.BTN_NP_ENABLE, texts.BTN_NP_DISABLE, PayAdminCB(action="np_tg")))
         .row(blue(texts.BTN_NP_KEY, PayAdminCB(action="np_key")), blue(texts.BTN_NP_RATE, PayAdminCB(action="np_rate")))
-        .row(blue(texts.BTN_NP_COINS, PayAdminCB(action="coins")))
+        .row(blue(texts.BTN_NP_COINS, PayAdminCB(action="coins")), blue(texts.BTN_NP_LIMITS, PayAdminCB(action="np_limits")))
         .row(red(texts.BTN_ADM_BACK_PAYMENTS, AdminCB(section="payments")))
         .markup()
     )

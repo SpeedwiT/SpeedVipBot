@@ -90,3 +90,24 @@ class DiscountUsage(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     invoice_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CardVerification(TimestampMixin, Base):
+    """A user's bank-card verification (KYC) for large card-to-card top-ups.
+
+    The user sends their own phone number (Telegram contact), the card number and a photo of the card with
+    the expiry date and CVV2 covered; an admin checks and approves or rejects it. Card-to-card top-ups above
+    K.KYC_THRESHOLD need an approved verification and must be paid from that card."""
+
+    __tablename__ = "card_verifications"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    phone: Mapped[str] = mapped_column(String(20))
+    card_number_enc: Mapped[str] = mapped_column(Text)  # Fernet-encrypted 16 digits
+    card_last4: Mapped[str] = mapped_column(String(4))
+    photo_file_id: Mapped[str] = mapped_column(String(256))
+    status: Mapped[str] = mapped_column(String(16), index=True)  # pending | approved | rejected
+    reject_reason: Mapped[str | None] = mapped_column(Text)
+    reviewed_by: Mapped[int | None]
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

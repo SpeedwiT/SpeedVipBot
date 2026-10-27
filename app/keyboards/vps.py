@@ -133,10 +133,12 @@ def shop_empty() -> InlineKeyboardMarkup:
 
 
 def location_plans(plans: list[Product]) -> InlineKeyboardMarkup:
-    kb = Kb()
-    for product in plans:
-        action = "plan" if svc.in_stock(product) else "soldout"
-        kb.row(blue(svc.plan_button_label(product), VpsCB(action=action, id=product.id)))
+    kb = Kb().grid(
+        [
+            blue(svc.plan_button_label(product), VpsCB(action="plan" if svc.in_stock(product) else "soldout", id=product.id))
+            for product in plans
+        ]
+    )
     return kb.back(MenuCB(action="vps")).markup()
 
 
