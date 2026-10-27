@@ -11,14 +11,14 @@ import contextlib
 import logging
 import re
 import secrets
-from datetime import timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message, MessageOriginChannel, MessageOriginChat
+from aiogram.types import BufferedInputFile, CallbackQuery, Message, MessageOriginChannel, MessageOriginChat
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.context import App
@@ -28,6 +28,7 @@ from app.keyboards import backup as kb
 from app.keyboards.backup import BackupCB
 from app.keyboards.common import AdminCB
 from app.services import backup as svc
+from app.services import config_backup
 from app.services.settings import K
 from app.states.backup import BackupStates
 from app.texts import backup as t
@@ -599,3 +600,128 @@ async def cb_restore_final(
         return
     progress = await render(call, app, t.RESTORING, kb.progress())
     await jobs.do_restore_now(app, bot, admin_id, path, progress.message_id)
+
+
+# ================================================================ settings backup (JSON, configuration only)
+
+CONFIG_KEY = "vipbot:backup:config:{token}"
+CONFIG_TTL = 15 * 60
+
+
+async def show_config(event: Message | CallbackQuery, app: App, user_id: int) -> None:
+    from sqlalchemy import func, select
+
+    from app.db.models import Admin, EmojiReplacement, ForceJoinChannel, PaymentCard, Setting, Tutorial
+
+    async with app.session_factory() as session:
+        async def count(model: Any) -> int:
+            return int((await session.execute(select(func.count()).select_from(model))).scalar_one())
+
+        counts = {
+            "emojis": await count(EmojiReplacement), "cards": await count(PaymentCard),
+            "channels": await count(ForceJoinChannel), "tutorials": await count(Tutorial), "admins": await count(Admin),
+        }
+        keys = list((await session.execute(select(Setting.key))).scalars())
+    counts["settings"] = sum(1 for key in keys if key in config_backup.DEFAULTS and key not in config_backup.NOT_EXPORTED)
+    await render(event, app, t.CONFIG_SECTION.format(**counts), kb.config(app.config.is_super_admin(user_id)))
+
+
+@router.callback_query(BackupCB.filter(F.action == "cfg"))
+async def cb_config(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.clear()
+    await show_config(call, app, call.from_user.id)
+
+
+@router.callback_query(BackupCB.filter(F.action == "cfgx"))
+async def cb_config_export(call: CallbackQuery, callback_data: BackupCB, app: App, bot: Bot) -> None:
+    with_secrets = callback_data.arg == "s"
+    if with_secrets and await _refuse_restore(call, app):
+        return
+    raw = await config_backup.export(app, bot.id, with_secrets=with_secrets)
+    _, summary = config_backup.parse(raw, bot.id)
+    now = datetime.now(timezone.utc)
+    counts = summary.counts
+    caption = t.CONFIG_CAPTION.format(
+        date=jdatetime_str(now, app.config.tz), settings=counts["settings"], emojis=counts["emojis"],
+        cards=counts["cards"], channels=counts["force_join"], tutorials=counts["tutorials"], admins=counts["admins"],
+        secrets=t.CONFIG_WITH_SECRETS if with_secrets else t.CONFIG_NO_SECRETS,
+    )
+    name = f"speedvipbot-settings-{now.strftime('%Y%m%d-%H%M%S')}.json"
+    with contextlib.suppress(TelegramBadRequest):
+        await call.answer()
+    await bot.send_document(call.from_user.id, BufferedInputFile(raw, filename=name), caption=caption)
+    message = await bot.send_message(call.from_user.id, t.BTN_CONFIG, reply_markup=kb.back_to_config())
+    await remember_screen(app, call.from_user.id, message.message_id)
+
+
+@router.callback_query(BackupCB.filter(F.action == "cfgup"))
+async def cb_config_upload(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    if await _refuse_restore(call, app):
+        return
+    await state.set_state(BackupStates.config_upload)
+    await render(call, app, t.CONFIG_ASK_FILE, kb.config_cancel())
+
+
+@router.message(BackupStates.config_upload, F.document)
+async def msg_config_file(message: Message, state: FSMContext, app: App, bot: Bot) -> None:
+    if await _refuse_restore(message, app):
+        await state.clear()
+        return
+    document = message.document
+    if document.file_size and document.file_size > config_backup.MAX_SIZE:
+        await render(message, app, t.CONFIG_ERRORS["size"], kb.config_cancel())
+        return
+    try:
+        buffer = await bot.download(document, timeout=120)
+        raw = buffer.read() if buffer else b""
+    except Exception as exc:
+        logger.warning("Settings backup download failed: %s", exc)
+        await render(message, app, t.CONFIG_DOWNLOAD_FAILED, kb.config_cancel())
+        return
+    try:
+        _, summary = config_backup.parse(raw, bot.id)
+    except config_backup.ConfigBackupError as exc:
+        await render(message, app, t.CONFIG_ERRORS.get(exc.reason, t.CONFIG_ERRORS["format"]), kb.config_cancel())
+        return
+    token = secrets.token_hex(6)
+    await app.redis.set(CONFIG_KEY.format(token=token), raw, ex=CONFIG_TTL)
+    await state.clear()
+    created = summary.created_at
+    with contextlib.suppress(ValueError):
+        created = jdatetime_str(datetime.fromisoformat(summary.created_at), app.config.tz)
+    counts = summary.counts
+    text = t.CONFIG_PREVIEW.format(
+        date=esc(created or "—"), source=t.CONFIG_SOURCE_SAME if summary.same_bot else t.CONFIG_SOURCE_OTHER,
+        settings=counts["settings"], emojis=counts["emojis"], cards=counts["cards"], channels=counts["force_join"],
+        tutorials=counts["tutorials"], admins=counts["admins"],
+        secrets=t.CONFIG_PREVIEW_SECRETS if summary.secrets else t.CONFIG_PREVIEW_NO_SECRETS,
+    )
+    await render(message, app, text, kb.config_confirm(token))
+
+
+@router.message(BackupStates.config_upload)
+async def msg_config_not_document(message: Message, app: App) -> None:
+    await render(message, app, t.CONFIG_SEND_DOCUMENT, kb.config_cancel())
+
+
+@router.callback_query(BackupCB.filter(F.action == "cfgok"))
+async def cb_config_apply(call: CallbackQuery, callback_data: BackupCB, app: App, bot: Bot) -> None:
+    if await _refuse_restore(call, app):
+        return
+    key = CONFIG_KEY.format(token=callback_data.arg)
+    raw = await app.redis.get(key)
+    if not raw:
+        await render(call, app, t.CONFIG_EXPIRED, kb.back_to_config())
+        return
+    await app.redis.delete(key)
+    try:
+        data, _ = config_backup.parse(raw if isinstance(raw, bytes) else str(raw).encode(), bot.id)
+        applied = await config_backup.restore(app, data, bot.id)
+    except Exception as exc:
+        logger.exception("Settings restore failed")
+        await render(call, app, t.CONFIG_FAILED.format(error=esc(str(exc)[:300])), kb.back_to_config())
+        return
+    await render(call, app, t.CONFIG_DONE.format(
+        settings=applied["settings"], emojis=applied["emojis"], cards=applied["cards"], channels=applied["force_join"],
+        tutorials=applied["tutorials"], admins=applied["admins"],
+    ), kb.back_to_config())

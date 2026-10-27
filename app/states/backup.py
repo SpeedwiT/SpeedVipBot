@@ -11,3 +11,4 @@ class BackupStates(StatesGroup):
     channel = State()  # backup destination: forwarded post / @username / numeric id
     upload = State()  # waiting for a backup file to restore
     confirm = State()  # restore summary shown; waiting for the two confirmations
+    config_upload = State()  # waiting for a settings backup (.json) to restore
