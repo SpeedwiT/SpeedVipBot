@@ -235,3 +235,40 @@ async def test_unhandled_errors_are_answered(tg, app, monkeypatch, mock_session)
     await tg.click(common.BTN_WALLET)
     answers = [r for r in mock_session.requests if isinstance(r, AnswerCallbackQuery) and r.show_alert]
     assert answers and answers[-1].text == common.ERROR
+
+
+async def test_phone_step_has_colored_buttons_and_cancel_removes_keyboard(tg, app, session, mock_session):
+    from aiogram.methods import SendMessage
+    from aiogram.types import ReplyKeyboardMarkup, ReplyKeyboardRemove
+
+    from app.states.wallet import KycForm
+
+    async def state() -> str | None:
+        from aiogram.fsm.storage.base import StorageKey
+
+        key = StorageKey(bot_id=tg.bot.id, chat_id=tg.user_id, user_id=tg.user_id)
+        return await tg.dp.storage.get_state(key)
+
+    def removals() -> int:
+        return sum(1 for r in mock_session.requests if isinstance(r, SendMessage) and isinstance(r.reply_markup, ReplyKeyboardRemove))
+
+    await make_card(session)
+    await app.settings.set(K.TOPUP_PRESETS, [2_000_000])
+    await open_card_topup(tg, "2,000,000 تومان")
+    await tg.click(t.BTN_KYC_START)
+    ask = [r for r in mock_session.requests if isinstance(r, SendMessage) and isinstance(r.reply_markup, ReplyKeyboardMarkup)][-1]
+    (send_phone,), (cancel,) = ask.reply_markup.keyboard
+    assert send_phone.request_contact and send_phone.style == "success"
+    assert cancel.text == t.BTN_KYC_CANCEL and cancel.style == "danger"
+    assert "/start" not in ask.text
+
+    await tg.send(t.BTN_KYC_CANCEL)
+    assert removals() == 1 and await state() is None
+    assert "احراز هویت" in tg.screen().text
+
+    # leaving with /start also takes the phone keyboard away
+    await open_card_topup(tg, "2,000,000 تومان")
+    await tg.click(t.BTN_KYC_START)
+    assert await state() == KycForm.phone.state
+    await tg.send("/start")
+    assert removals() == 2 and common.BTN_WALLET in tg.screen().labels()

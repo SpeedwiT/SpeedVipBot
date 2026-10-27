@@ -9,7 +9,7 @@ from app.db.models import CardVerification
 from app.keyboards.common import AdminCB, MenuCB
 from app.texts import common
 from app.texts import kyc as texts
-from app.ui.buttons import Kb, blue, green, red
+from app.ui.buttons import Kb, Style, blue, green, red
 
 
 class KycCB(CallbackData, prefix="ky"):
@@ -47,7 +47,10 @@ def required(can_start: bool, amount: int, crypto: bool) -> InlineKeyboardMarkup
 
 def phone_request() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(text=texts.BTN_KYC_SEND_PHONE, request_contact=True)]],
+        keyboard=[
+            [KeyboardButton(text=texts.BTN_KYC_SEND_PHONE, request_contact=True, style=Style.GREEN.value)],
+            [KeyboardButton(text=texts.BTN_KYC_CANCEL, style=Style.RED.value)],
+        ],
         resize_keyboard=True,
         one_time_keyboard=True,
     )
