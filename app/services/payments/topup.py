@@ -361,7 +361,10 @@ async def review_receipt(
     invoice = await lock_invoice(session, invoice_id)
     if invoice is None or invoice.kind != InvoiceKind.TOPUP:
         return None, False
-    if invoice.status != InvoiceStatus.REVIEW:
+    # waiting for a receipt review, OR an online (gateway) invoice still pending that the admin confirms by
+    # hand (e.g. CubePay when the bank SMS never arrived but the money did)
+    pending_gateway = invoice.status == InvoiceStatus.PENDING.value and invoice.method in GATEWAY_METHODS
+    if invoice.status != InvoiceStatus.REVIEW.value and not pending_gateway:
         return invoice, False
     if approve:
         await wallet.mark_invoice_paid(session, invoice, reviewed_by=admin_id)
