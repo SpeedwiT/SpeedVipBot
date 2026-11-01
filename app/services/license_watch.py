@@ -44,6 +44,26 @@ async def tick(app: App, bot: Bot, *, check_ip: bool) -> None:
                 await notify_ip_change(app, bot, ip)
         return
     await bl.online_check(app)
+    await write_known_servers(app)
+
+
+async def write_known_servers(app: App) -> None:
+    """Write the license server addresses the bot currently knows to control/servers.json, so the host
+    updater (`vipbot`) can reach a moved server even when .env still has the old address."""
+    import json
+    from pathlib import Path
+
+    try:
+        urls = await bl.server_urls(app)
+        if not urls:
+            return
+        directory = Path(app.config.control_dir)
+        directory.mkdir(parents=True, exist_ok=True)
+        tmp = directory / ".servers.json.tmp"
+        tmp.write_text(json.dumps({"servers": urls}))
+        tmp.replace(directory / "servers.json")
+    except Exception:
+        logger.debug("Could not write known license servers", exc_info=True)
 
 
 async def run(app: App, bot: Bot) -> None:

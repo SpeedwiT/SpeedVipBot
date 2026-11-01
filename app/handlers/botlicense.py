@@ -163,6 +163,9 @@ async def msg_server(message: Message, app: App, state: FSMContext, bot: Bot, is
         return
     await bl.add_servers(app, [url], first=True)
     await state.clear()
+    from app.services import license_watch
+
+    await license_watch.write_known_servers(app)  # let the host updater reach the new address too
     answer = await bl.online_check(app)
     status = await bl.status(app, fresh=True)
     if answer is not None and status.active:
