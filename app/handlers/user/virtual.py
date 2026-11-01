@@ -71,24 +71,79 @@ async def cb_home(call: CallbackQuery, app: App, session: AsyncSession, state: F
     await show_home(call, app, session)
 
 
+async def _show_category(
+    event: Event, app: App, session: AsyncSession, state: FSMContext, category: Category, *,
+    sort: str = "c", page: int = 0, query: str = "",
+) -> None:
+    products = await vs.shop_products(session, category.id)
+    if query:
+        needle = query.casefold()
+        products = [p for p in products if needle in (p.title or "").casefold()]
+    products.sort(key=lambda p: (p.price, p.id), reverse=(sort == "e"))
+    icon = esc(category.icon or "✨")
+    total = len(products)
+    pages = max(1, (total + kb.PAGE - 1) // kb.PAGE)
+    page = max(0, min(page, pages - 1))
+    window = products[page * kb.PAGE:(page + 1) * kb.PAGE]
+    if not window:
+        text = t.VS_SEARCH_EMPTY if query else t.CATEGORY_EMPTY.format(icon=icon, title=esc(category.title))
+        await render(event, app, text, kb.category([], category.id, searching=bool(query)))
+        return
+    description = f"{esc(category.description)}\n\n" if category.description else ""
+    header = t.VS_SEARCH_RESULT.format(query=esc(query)) if query else t.CATEGORY.format(
+        icon=icon, title=esc(category.title), description=description)
+    await render(event, app, header,
+                kb.category(window, category.id, sort=sort, page=page, pages=pages, searching=bool(query)))
+
+
+async def _category_or_home(call: CallbackQuery, app: App, session: AsyncSession, category_id: int) -> Category | None:
+    category = await session.get(Category, category_id)
+    if category is None or category.kind != vs.KIND.value or not category.is_active:
+        await call.answer(t.UNAVAILABLE, show_alert=True)
+        await show_home(call, app, session)
+        return None
+    return category
+
+
 @router.callback_query(kb.GsCB.filter(F.action == "cat"))
 async def cb_category(
     call: CallbackQuery, callback_data: kb.GsCB, app: App, session: AsyncSession, state: FSMContext
 ) -> None:
     await state.set_state(None)
-    category = await session.get(Category, callback_data.id)
+    category = await _category_or_home(call, app, session, callback_data.id)
+    if category is None:
+        return
+    data = await state.get_data()
+    query = data.get("vs_query", "") if data.get("vs_query_cat") == category.id else ""
+    sort = callback_data.arg if callback_data.arg in ("c", "e") else "c"
+    await _show_category(call, app, session, state, category, sort=sort, page=callback_data.page, query=query)
+
+
+@router.callback_query(kb.GsCB.filter(F.action == "search"))
+async def cb_search(call: CallbackQuery, callback_data: kb.GsCB, app: App, session: AsyncSession,
+                    state: FSMContext) -> None:
+    category = await _category_or_home(call, app, session, callback_data.id)
+    if category is None:
+        return
+    await state.set_state(VirtualBuy.search)
+    await state.update_data(vs_search_cat=category.id)
+    await render(call, app, t.VS_ASK_SEARCH, kb.cancel_to(kb.GsCB(action="cat", id=category.id)))
+
+
+@router.message(VirtualBuy.search)
+async def msg_search(message: Message, app: App, session: AsyncSession, state: FSMContext) -> None:
+    data = await state.get_data()
+    category = await session.get(Category, int(data.get("vs_search_cat") or 0))
+    query = (message.text or "").strip()[:40]
+    await state.set_state(None)
     if category is None or category.kind != vs.KIND.value or not category.is_active:
-        await call.answer(t.UNAVAILABLE, show_alert=True)
-        await show_home(call, app, session)
+        await show_home(message, app, session)
         return
-    products = await vs.shop_products(session, category.id)
-    icon = esc(category.icon or "✨")
-    if not products:
-        await render(call, app, t.CATEGORY_EMPTY.format(icon=icon, title=esc(category.title)), kb.category([]))
+    if not query:
+        await _show_category(message, app, session, state, category)
         return
-    description = f"{esc(category.description)}\n\n" if category.description else ""
-    text = t.CATEGORY.format(icon=icon, title=esc(category.title), description=description)
-    await render(call, app, text, kb.category(products))
+    await state.update_data(vs_query=query, vs_query_cat=category.id)
+    await _show_category(message, app, session, state, category, query=query)
 
 
 def _code_for(data: dict, product_id: int) -> str | None:
