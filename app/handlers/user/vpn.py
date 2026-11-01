@@ -375,7 +375,8 @@ async def msg_username(
     if not valid_username(username):
         await _ask_username(message, app, order, error=texts.USERNAME_INVALID.format(value=esc(fit(raw, 40))))
         return
-    if await vpn.username_taken(session, order.panel_id, username):
+    if await vpn.username_taken(session, order.panel_id, username) or \
+            await vpn.username_on_panel(app, session, order.panel_id, username):
         await _ask_username(message, app, order, error=texts.USERNAME_TAKEN.format(value=esc(username)))
         return
     await _username_chosen(message, app, session, state, user, bot, order, username)
