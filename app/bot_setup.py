@@ -16,7 +16,7 @@ from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefaul
 from app.core.context import App
 from app.core.vipbot import VipBot
 from app.handlers import get_routers
-from app.middlewares.base import DbSessionMiddleware, ForceJoinMiddleware, ThrottlingMiddleware, UserMiddleware
+from app.middlewares.base import DbSessionMiddleware, ForceJoinMiddleware, MenuGuardMiddleware, ThrottlingMiddleware, UserMiddleware
 from app.middlewares.botlicense import BotLicenseMiddleware
 from app.middlewares.trace import TraceMiddleware
 
@@ -48,6 +48,7 @@ def create_dispatcher(app: App, storage: BaseStorage, *, throttle: bool = True) 
         observer.outer_middleware(UserMiddleware())
         observer.outer_middleware(BotLicenseMiddleware())
         observer.middleware(TraceMiddleware())
+        observer.middleware(MenuGuardMiddleware())
         observer.middleware(ForceJoinMiddleware())
     dp.include_routers(*get_routers())
     dp.errors.register(on_error)

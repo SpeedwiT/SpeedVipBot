@@ -7,6 +7,7 @@ Handlers receive: `app: App`, `session: AsyncSession`, `user: User` (private cha
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -215,3 +216,32 @@ class ForceJoinMiddleware(BaseMiddleware):
 
 def unwrap_update(update: Update) -> TelegramObject | None:
     return update.event
+
+
+class MenuGuardMiddleware(BaseMiddleware):
+    """Blocks main-menu sections the owner turned off (app.services.menu_items). Inner middleware: runs
+    after UserMiddleware set `is_admin`. Admins pass through; a user who taps a hidden button from an old
+    message is answered and sent back to the main menu."""
+
+    async def __call__(self, handler: Handler, event: TelegramObject, data: dict[str, Any]) -> Any:
+        from aiogram.types import CallbackQuery
+
+        from app.keyboards.common import MenuCB
+        from app.services import menu_items
+
+        if isinstance(event, CallbackQuery) and not data.get("is_admin") and event.data:
+            try:
+                parsed = MenuCB.unpack(event.data)
+            except (TypeError, ValueError):
+                parsed = None
+            if parsed is not None and not await menu_items.action_enabled(data["app"], parsed.action):
+                from app.handlers.user.start import show_main_menu
+                from app.texts import common
+
+                with contextlib.suppress(Exception):
+                    await event.answer(common.MENU_ITEM_OFF, show_alert=True)
+                session = data.get("session")
+                if session is not None:
+                    await show_main_menu(event, data["app"], session, False)
+                return None
+        return await handler(event, data)
