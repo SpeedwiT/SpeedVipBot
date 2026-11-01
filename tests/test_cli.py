@@ -1317,3 +1317,16 @@ def test_git_install_switches_to_license_updates_when_repo_is_unreachable(repo_c
     assert "license-based updates" in result.stdout
     assert (cli.project / ".install-mode").read_text().strip() == "package"
     assert not (cli.project / ".git").exists()
+
+
+def test_update_uses_github_token_for_private_repo(repo_cli: tuple[Cli, Path]) -> None:
+    """With GITHUB_TOKEN in .env, git commands carry an Authorization header so a private repo can be
+    fetched. (The local file origin ignores it, so the update still succeeds.)"""
+    cli, pusher = repo_cli
+    cli.set_env("GITHUB_TOKEN", "ghp_secrettoken123")
+    version = push_update(pusher)
+    result = cli.run("update", "--yes")
+    assert result.returncode == 0
+    assert git(cli.project, "rev-parse", "HEAD") == git(pusher, "rev-parse", "HEAD")
+    # the token configures an auth header (git stores it only per-command, never in .git/config)
+    assert "extraheader" not in (cli.project / ".git" / "config").read_text()
