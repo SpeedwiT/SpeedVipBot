@@ -469,7 +469,8 @@ package_post() {
         HTTP_BODY=$(head -c 4000 "$out")
       fi
     else
-      http_request "${server}$path" --max-time 30 -H 'Content-Type: application/json' --data "{\"code\":\"$code\"}"
+      # http_request signature is URL CONFIG_EXTRA [curl args...]; the "" is the (empty) config block.
+      http_request "${server}$path" "" --max-time 30 -H 'Content-Type: application/json' --data "{\"code\":\"$code\"}"
     fi
     [[ $HTTP_CODE == 200 ]] && return 0
   done < <(license_servers)

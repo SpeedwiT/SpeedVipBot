@@ -217,12 +217,17 @@ state = os.environ["FAKE_STATE"]
 config = sys.stdin.read() if "-K" in argv and argv[argv.index("-K") + 1] == "-" else ""
 url = None
 headers = []
+config_bad = []
 for line in config.splitlines():
+    if not line.strip() or line.lstrip().startswith("#"):
+        continue
     m = re.match(r'\s*(url|header)\s*=\s*"(.*)"\s*$', line)
     if m and m.group(1) == "url":
         url = m.group(2)
     elif m:
         headers.append(m.group(2))
+    else:
+        config_bad.append(line.strip())  # a malformed -K line (real curl would error)
 if url is None:
     url = next((a for a in argv if a.startswith("http")), "")
 forms = {}
@@ -231,7 +236,7 @@ for i, a in enumerate(argv):
         key, _, value = argv[i + 1].partition("=")
         forms[key] = value
 with open(os.path.join(state, "curl.log"), "a") as fh:
-    fh.write(json.dumps({"argv": argv, "url": url, "headers": headers, "forms": forms}) + "\n")
+    fh.write(json.dumps({"argv": argv, "url": url, "headers": headers, "forms": forms, "config_bad": config_bad}) + "\n")
 if os.environ.get("FAKE_CURL_OFFLINE") or "dead" in url:
     sys.stderr.write("curl: (7) Failed to connect\n")
     if "-w" in argv:
@@ -1347,3 +1352,18 @@ def test_package_update_follows_a_moved_server(cli: Cli) -> None:
     # it reached the learned address after the dead one
     versions = [c for c in cli.curl() if c["url"].endswith("/api/v1/version")]
     assert any("new-server" in c["url"] for c in versions)
+
+
+def test_package_version_request_is_well_formed(cli: Cli) -> None:
+    """Regression: the license-server POST must be a valid curl call (the bug passed '--max-time' as the
+    -K config block, so every package-mode update failed with HTTP 000)."""
+    (cli.project / ".install-mode").write_text("package\n")
+    (cli.project / "BUILD").write_text("samebuild01\n")
+    cli.set_env("LICENSE_SERVER", "http://lic.test:8787")
+    cli.set_env("LICENSE_CODE", "SVL-abc")
+    result = cli.run("update", "--yes", env={"FAKE_PKG_BUILD": "samebuild01"})
+    assert result.returncode == 0 and "Already up to date" in result.stdout
+    version = [c for c in cli.curl() if c["url"].endswith("/api/v1/version")]
+    assert version, "no request reached /api/v1/version"
+    assert not version[0]["config_bad"], f"malformed curl config: {version[0]['config_bad']}"
+    assert any("--data" in a for a in version[0]["argv"])
