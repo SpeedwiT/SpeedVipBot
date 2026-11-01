@@ -131,3 +131,27 @@ async def test_creator_can_restore_settings_on_a_customer_bot(admin, app, sessio
     await operator.click_data(AdminCB(section="backup"))
     await operator.click(t.BTN_CONFIG)
     assert t.BTN_CONFIG_RESTORE in operator.screen().labels()
+
+
+async def test_export_only_selected_sections(admin, app, session):
+    from app.keyboards.backup import BackupCB
+
+    await app.settings.set(K.TOPUP_MIN, 70_000)
+    await app.emoji.upsert("💳", "5001")
+    await admin.send("/start")
+    await admin.click_data(AdminCB(section="backup"))
+    await admin.click(t.BTN_CONFIG)
+    # all sections selected by default
+    assert any("ایموجی" in l and "✅" in l for l in admin.screen().labels())
+    # untick settings and emojis
+    await admin.click_data(BackupCB(action="cfgt", arg="settings"))
+    await admin.click_data(BackupCB(action="cfgt", arg="emojis"))
+    assert any("ایموجی" in l and "⬜️" in l for l in admin.screen().labels())
+    await admin.click(t.BTN_CONFIG_EXPORT)
+    request, raw = await _exported(mock_session_of(admin))
+    data = json.loads(raw)
+    assert data["settings"] == {} and data["emojis"] == []  # unticked sections are left out
+
+
+def mock_session_of(client):
+    return client.session

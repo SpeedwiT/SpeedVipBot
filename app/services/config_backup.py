@@ -59,7 +59,10 @@ class Summary:
     created_at: str = ""
 
 
-async def export(app: App, bot_id: int, *, with_secrets: bool) -> bytes:
+async def export(app: App, bot_id: int, *, with_secrets: bool, sections: set[str] | None = None) -> bytes:
+    """`sections` limits which parts are included (None = all). "settings" maps to the settings block;
+    "force_join" to the channels block; the rest match their key."""
+    want = set(SECTIONS) if sections is None else set(sections)
     async with app.session_factory() as session:
         stored = {row.key for row in (await session.execute(select(Setting))).scalars()}
         emojis = list((await session.execute(select(EmojiReplacement).order_by(EmojiReplacement.id))).scalars())
@@ -68,10 +71,11 @@ async def export(app: App, bot_id: int, *, with_secrets: bool) -> bytes:
         tutorials = list((await session.execute(select(Tutorial).order_by(Tutorial.sort_order, Tutorial.id))).scalars())
         admins = list((await session.execute(select(Admin))).scalars())
     settings: dict[str, Any] = {}
-    for key in sorted(stored):
-        if key not in DEFAULTS or key in NOT_EXPORTED or (key in SECRET_KEYS and not with_secrets):
-            continue
-        settings[key] = await app.settings.get(key)
+    if "settings" in want:
+        for key in sorted(stored):
+            if key not in DEFAULTS or key in NOT_EXPORTED or (key in SECRET_KEYS and not with_secrets):
+                continue
+            settings[key] = await app.settings.get(key)
     data = {
         "format": FORMAT,
         "version": VERSION,
@@ -79,22 +83,22 @@ async def export(app: App, bot_id: int, *, with_secrets: bool) -> bytes:
         "bot_id": bot_id,
         "secrets": with_secrets,
         "settings": settings,
-        "emojis": [{"emoji": e.emoji, "custom_emoji_id": e.custom_emoji_id} for e in emojis],
+        "emojis": [{"emoji": e.emoji, "custom_emoji_id": e.custom_emoji_id} for e in emojis] if "emojis" in want else [],
         "cards": [
             {"card_number": c.card_number, "holder_name": c.holder_name, "bank_name": c.bank_name,
              "is_active": c.is_active, "sort_order": c.sort_order}
             for c in cards
-        ],
+        ] if "cards" in want else [],
         "force_join": [
             {"chat_id": c.chat_id, "title": c.title, "invite_link": c.invite_link, "is_active": c.is_active}
             for c in channels
-        ],
+        ] if "force_join" in want else [],
         "tutorials": [
             {"title": t.title, "text": t.text, "media_type": t.media_type, "file_id": t.file_id,
              "sort_order": t.sort_order, "is_active": t.is_active}
             for t in tutorials
-        ],
-        "admins": [{"user_id": a.user_id} for a in admins],
+        ] if "tutorials" in want else [],
+        "admins": [{"user_id": a.user_id} for a in admins] if "admins" in want else [],
     }
     return json.dumps(data, ensure_ascii=False, indent=1, default=str).encode()
 

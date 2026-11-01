@@ -616,7 +616,7 @@ CONFIG_KEY = "vipbot:backup:config:{token}"
 CONFIG_TTL = 15 * 60
 
 
-async def show_config(event: Message | CallbackQuery, app: App, user_id: int) -> None:
+async def show_config(event: Message | CallbackQuery, app: App, user_id: int, selected: set[str]) -> None:
     from sqlalchemy import func, select
 
     from app.db.models import Admin, EmojiReplacement, ForceJoinChannel, PaymentCard, Setting, Tutorial
@@ -631,21 +631,48 @@ async def show_config(event: Message | CallbackQuery, app: App, user_id: int) ->
         }
         keys = list((await session.execute(select(Setting.key))).scalars())
     counts["settings"] = sum(1 for key in keys if key in config_backup.DEFAULTS and key not in config_backup.NOT_EXPORTED)
-    await render(event, app, t.CONFIG_SECTION.format(**counts), kb.config(await can_restore(app, user_id)))
+    text = t.CONFIG_SECTION.format(**counts) + t.CONFIG_PICK_HINT
+    await render(event, app, text, kb.config(await can_restore(app, user_id), selected))
+
+
+async def _config_selection(state: FSMContext) -> set[str]:
+    data = await state.get_data()
+    stored = data.get("cfg_sel")
+    return set(stored) if stored is not None else set(kb.CONFIG_SECTIONS)
 
 
 @router.callback_query(BackupCB.filter(F.action == "cfg"))
 async def cb_config(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await _drop_upload(app, state)
+    data = await state.get_data()
+    selected = set(data.get("cfg_sel", kb.CONFIG_SECTIONS))
     await state.clear()
-    await show_config(call, app, call.from_user.id)
+    await state.update_data(cfg_sel=sorted(selected))
+    await show_config(call, app, call.from_user.id, selected)
+
+
+@router.callback_query(BackupCB.filter(F.action == "cfgt"))
+async def cb_config_toggle(call: CallbackQuery, callback_data: BackupCB, state: FSMContext, app: App) -> None:
+    selected = await _config_selection(state)
+    key = callback_data.arg
+    if key in selected:
+        selected.discard(key)
+    elif key in kb.CONFIG_SECTIONS:
+        selected.add(key)
+    await state.update_data(cfg_sel=sorted(selected))
+    await show_config(call, app, call.from_user.id, selected)
 
 
 @router.callback_query(BackupCB.filter(F.action == "cfgx"))
-async def cb_config_export(call: CallbackQuery, callback_data: BackupCB, app: App, bot: Bot) -> None:
+async def cb_config_export(call: CallbackQuery, callback_data: BackupCB, app: App, bot: Bot, state: FSMContext) -> None:
     with_secrets = callback_data.arg == "s"
     if with_secrets and await _refuse_restore(call, app):
         return
-    raw = await config_backup.export(app, bot.id, with_secrets=with_secrets)
+    sections = await _config_selection(state)
+    if not sections:
+        await call.answer()
+        return
+    raw = await config_backup.export(app, bot.id, with_secrets=with_secrets, sections=sections)
     _, summary = config_backup.parse(raw, bot.id)
     now = datetime.now(timezone.utc)
     counts = summary.counts
