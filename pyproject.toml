@@ -1,6 +1,6 @@
 [project]
 name = "speedvipbot"
-version = "1.0.0"
+version = "1.2.0"
 description = "SpeedVipBot: Telegram store bot for VPN configs, VPS, domains and reseller panels"
 requires-python = ">=3.12"
 
