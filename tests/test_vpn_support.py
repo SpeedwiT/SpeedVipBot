@@ -35,6 +35,7 @@ class FakePanelState:
     users: dict[str, VpnUserInfo] = field(default_factory=dict)
     down: bool = False  # every call raises PanelError
     create_then_fail: bool = False  # create the user, then raise (simulates a timeout after success)
+    ghost: set[str] = field(default_factory=set)  # exists for create (UserExists) but invisible to get_user (race)
     calls: list[tuple[str, Any]] = field(default_factory=list)
 
     def add(self, username: str, **fields: Any) -> VpnUserInfo:
@@ -68,6 +69,9 @@ class FakeClient(PanelClient):
     async def create_user(self, spec: VpnUserSpec) -> VpnUserInfo:
         self.state.calls.append(("create", spec))
         self._check()
+        if spec.username in self.state.ghost:
+            self.state.ghost.discard(spec.username)  # the suffixed retry then succeeds
+            raise UserExists(spec.username)
         if spec.username in self.state.users:
             raise UserExists(spec.username)
         info = self.state.add(
@@ -81,7 +85,7 @@ class FakeClient(PanelClient):
     async def get_user(self, username: str, panel_ref: str | None = None) -> VpnUserInfo:
         self.state.calls.append(("get", username))
         self._check()
-        if username not in self.state.users:
+        if username in self.state.ghost or username not in self.state.users:
             raise UserNotFound(username)
         info = self.state.users[username]
         return replace(info, links=list(info.links))

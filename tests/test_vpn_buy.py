@@ -280,9 +280,25 @@ async def test_out_of_stock_between_steps(tg, session, app, panel_state):
     assert (await fresh(session, User, tg.user_id)).balance == 200_000
 
 
-async def test_username_taken_on_panel_gets_suffix(tg, session, app, panel_state):
+async def test_username_taken_on_panel_is_rejected_at_entry(tg, session, app, panel_state):
     await setup_shop(session, app)
-    panel_state.add("ali12")  # created on the panel outside the bot
+    panel_state.add("ali12")  # already on the panel (created outside the bot)
+    await tg.send("/start")
+    await tg.click(common.BTN_BUY_VPN)
+    await tg.click("ویژه تانل")
+    await tg.click("20 گیگ")
+    await tg.click(texts.BTN_BUY)
+    await tg.send("ali12")
+    assert "قبلاً ثبت شده" in tg.screen().text  # rejected because it exists on the panel
+    await tg.send("ali99")  # a free name is accepted
+    assert "تایید و پرداخت" in tg.screen().text and "<code>ali99</code>" in tg.screen().text
+
+
+async def test_username_suffixed_on_panel_race(tg, session, app, panel_state):
+    """If a name is free at the name step but taken on the panel by the time we provision (a race), the
+    bot still delivers under a suffixed name instead of failing."""
+    await setup_shop(session, app)
+    panel_state.ghost.add("ali12")  # invisible to the entry check, but create will reject it once
     await _to_confirm(tg)
     await tg.click(texts.BTN_PAY)
     screen = tg.screen()

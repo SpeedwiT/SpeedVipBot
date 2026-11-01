@@ -288,6 +288,25 @@ async def free_random_username(session: AsyncSession, panel_id: int | None) -> s
     return random_username(12)
 
 
+async def username_on_panel(app: App, session: AsyncSession, panel_id: int | None, username: str) -> bool:
+    """True if the name already exists on the panel the order will use. Best-effort: if the panel cannot
+    be reached or resolved, returns False (the name step must not be blocked by a panel hiccup; provisioning
+    still falls back to a suffixed name if needed)."""
+    if panel_id is None:
+        return False
+    panel = await session.get(Panel, panel_id)
+    if panel is None:
+        return False
+    try:
+        await _call(get_client(panel, app).get_user(username))
+    except UserNotFound:
+        return False
+    except Exception:
+        logger.debug("Could not check the name on panel %s", panel_id, exc_info=True)
+        return False
+    return True
+
+
 async def suffixed_username(session: AsyncSession, panel_id: int | None, base: str) -> str:
     alphabet = string.ascii_lowercase + string.digits
     for _ in range(10):
