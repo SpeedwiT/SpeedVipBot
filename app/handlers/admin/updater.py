@@ -73,6 +73,10 @@ async def show_section(event: CallbackQuery, app: App, note: str = "") -> None:
     kb = Kb().row(green(t.BTN_UP_CHECK, UpCB(action="check")))
     if status is not None and status.update_available:
         kb.row(green(t.BTN_UP_INSTALL, UpCB(action="install")))
+    if updater.install_mode(app) == "package" and not bl.is_vendor(app):
+        from app.keyboards.botlicense import BlCB
+
+        kb.row(blue(t.BTN_UP_SERVER, BlCB(action="server")))  # fix the license-server address if it moved
     kb.row(blue(t.BTN_UP_REFRESH, UpCB(action="home")))
     kb.back(AdminCB(section="home"))
     await render(event, app, f"{note}\n\n{text}" if note else text, kb.markup())

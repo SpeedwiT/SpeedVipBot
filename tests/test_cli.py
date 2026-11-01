@@ -232,7 +232,7 @@ for i, a in enumerate(argv):
         forms[key] = value
 with open(os.path.join(state, "curl.log"), "a") as fh:
     fh.write(json.dumps({"argv": argv, "url": url, "headers": headers, "forms": forms}) + "\n")
-if os.environ.get("FAKE_CURL_OFFLINE"):
+if os.environ.get("FAKE_CURL_OFFLINE") or "dead" in url:
     sys.stderr.write("curl: (7) Failed to connect\n")
     if "-w" in argv:
         sys.stdout.write("\n000")
@@ -1330,3 +1330,20 @@ def test_update_uses_github_token_for_private_repo(repo_cli: tuple[Cli, Path]) -
     assert git(cli.project, "rev-parse", "HEAD") == git(pusher, "rev-parse", "HEAD")
     # the token configures an auth header (git stores it only per-command, never in .git/config)
     assert "extraheader" not in (cli.project / ".git" / "config").read_text()
+
+
+def test_package_update_follows_a_moved_server(cli: Cli) -> None:
+    """When .env's LICENSE_SERVER is unreachable, the updater tries the addresses the bot learned
+    (control/servers.json), so updates keep working after the seller moves the license server."""
+    (cli.project / ".install-mode").write_text("package\n")
+    (cli.project / "BUILD").write_text("samebuild01\n")
+    cli.set_env("LICENSE_SERVER", "http://old-dead-ip:8787")
+    cli.set_env("LICENSE_CODE", "SVL-abc")
+    control = cli.project / "control"
+    control.mkdir(exist_ok=True)
+    (control / "servers.json").write_text('{"servers": ["http://new-server:8787"]}')
+    result = cli.run("update", "--yes", env={"FAKE_PKG_BUILD": "samebuild01"})
+    assert result.returncode == 0 and "Already up to date" in result.stdout
+    # it reached the learned address after the dead one
+    versions = [c for c in cli.curl() if c["url"].endswith("/api/v1/version")]
+    assert any("new-server" in c["url"] for c in versions)

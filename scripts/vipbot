@@ -434,26 +434,46 @@ replace_code() {
 
 PKG_LATEST=""
 
-# package_post PATH [OUTFILE] - POST {"code": LICENSE_CODE} to the seller's license server.
+# license_servers - the license server addresses to try, newest first: LICENSE_SERVER from .env, then the
+# ones the bot learned (it writes control/servers.json when the seller moves the server).
+license_servers() {
+  local server
+  server=$(env_get LICENSE_SERVER 2>/dev/null) || server=""
+  [[ -n $server ]] && printf '%s\n' "${server%/}"
+  if [[ -r $DIR/control/servers.json ]]; then
+    grep -oE 'https?://[^"]+' "$DIR/control/servers.json" 2>/dev/null | sed 's:/*$::'
+  fi
+}
+
+# package_post PATH [OUTFILE] - POST {"code": LICENSE_CODE} to the seller's license server. Tries every
+# known address and stops at the first that answers, so updates keep working after the server moves.
 package_post() {
-  local path=$1 out=${2:-} server code
-  server=$(env_get LICENSE_SERVER)
+  local path=$1 out=${2:-} code server seen=" "
   code=$(env_get LICENSE_CODE)
-  if [[ -z $server || -z $code ]]; then
+  if [[ -z $(license_servers) || -z $code ]]; then
     HTTP_CODE=000
     HTTP_BODY='{"message":"LICENSE_SERVER or LICENSE_CODE is missing in .env"}'
     return 0
   fi
-  if [[ -n $out ]]; then
-    HTTP_CODE=$(curl -sS --connect-timeout 15 --max-time 600 -o "$out" -w '%{http_code}' \
-      -H 'Content-Type: application/json' --data "{\"code\":\"$code\"}" "${server%/}$path" 2>/dev/null) || HTTP_CODE=000
-    HTTP_BODY=""
-    if [[ $HTTP_CODE != 200 && -f $out ]]; then
-      HTTP_BODY=$(head -c 4000 "$out")
+  HTTP_CODE=000
+  HTTP_BODY=""
+  while IFS= read -r server; do
+    [[ -n $server ]] || continue
+    case $seen in *" $server "*) continue ;; esac
+    seen+="$server "
+    if [[ -n $out ]]; then
+      HTTP_CODE=$(curl -sS --connect-timeout 15 --max-time 600 -o "$out" -w '%{http_code}' \
+        -H 'Content-Type: application/json' --data "{\"code\":\"$code\"}" "${server}$path" 2>/dev/null) || HTTP_CODE=000
+      HTTP_BODY=""
+      if [[ $HTTP_CODE != 200 && -f $out ]]; then
+        HTTP_BODY=$(head -c 4000 "$out")
+      fi
+    else
+      http_request "${server}$path" --max-time 30 -H 'Content-Type: application/json' --data "{\"code\":\"$code\"}"
     fi
-  else
-    http_request "${server%/}$path" --max-time 30 -H 'Content-Type: application/json' --data "{\"code\":\"$code\"}"
-  fi
+    [[ $HTTP_CODE == 200 ]] && return 0
+  done < <(license_servers)
+  return 0
 }
 
 # package_check - sets PKG_LATEST (build on the license server); 1 with a message when it fails.

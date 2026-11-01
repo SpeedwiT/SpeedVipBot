@@ -6,6 +6,7 @@ BTN_UP_OPEN = "بخش آپدیت ⬆️"
 BTN_UP_CHECK = "بررسی آپدیت جدید 🔍"
 BTN_UP_INSTALL = "نصب آپدیت ⬆️"
 BTN_UP_CONFIRM = "بله، آپدیت شود ✅"
+BTN_UP_SERVER = "آدرس سرور لایسنس 🌐"
 BTN_UP_REFRESH = "تازه‌سازی 🔄"
 
 SECTION = (
