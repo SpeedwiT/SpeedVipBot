@@ -523,7 +523,7 @@ def test_help_version_and_unknown_command(cli: Cli) -> None:
 
     result = cli.run("version")
     assert result.returncode == 0
-    assert "SpeedVipBot v1.0.0" in result.stdout
+    assert "SpeedVipBot v1.2.0" in result.stdout
 
     result = cli.run("frobnicate")
     assert result.returncode == 2
@@ -534,7 +534,7 @@ def test_main_menu_invalid_input_is_reported_and_menu_shown_again(cli: Cli) -> N
     result = cli.run(input="9\nabc\n\n0\n")
     assert result.returncode == 0, result.stdout
     out = result.stdout
-    assert out.count("SpeedVipBot control panel (v1.0.0)") == 4
+    assert out.count("SpeedVipBot control panel (v1.2.0)") == 4
     assert out.count("Invalid option") == 3
     for item in ("1) System Status", "2) Backup & Restore", "3) Update Bot", "4) Live Logs", "5) Settings",
                  "6) Restart Bot", "7) Uninstall", "0) Exit"):
@@ -746,7 +746,7 @@ def test_status_reports_every_section(cli: Cli) -> None:
     assert "speedvipbot-bot-1" in out
     assert "Worker:" in out and "alive (last heartbeat" in out
     assert "Database:" in out and "8473 kB" in out
-    assert "v1.0.0" in out
+    assert "v1.2.0" in out
     assert "Backups:" in out and "speedvipbot-backup-20261020-100000.tar.gz" in out
     assert "Unexpected error" not in out
     # the Redis password from .env (quoted, with `$` and a space) is passed to redis-cli verbatim
@@ -1102,10 +1102,10 @@ def test_update_installs_new_commits_and_restarts_the_cli(repo_cli: tuple[Cli, P
     result = cli.run(input="3\n1\n0\n", env={"VIPBOT_BIN_DIR": str(bindir)})
     out = result.stdout
     assert result.returncode == 0, out
-    assert "Installed version: v1.0.0" in out
+    assert "Installed version: v1.2.0" in out
     assert "1 new commit(s) on origin/main" in out and "Release 1.0.1" in out
     assert git(cli.project, "rev-parse", "HEAD") == new_head
-    assert "SpeedVipBot updated: v1.0.0" in out and "-> v1.0.1" in out
+    assert "SpeedVipBot updated: v1.2.0" in out and "-> v1.0.1" in out
     calls = cli.compose()
     backup = ["exec", "-T", "-u", "vipbot", "bot", *TOOL, "create", "--source", "cli"]
     order = [backup, ["build", "--pull"], ["up", "-d", "--remove-orphans"]]
@@ -1137,7 +1137,7 @@ def test_update_when_already_up_to_date(repo_cli: tuple[Cli, Path]) -> None:
     assert not cli.compose()
     result = cli.run(input="3\n1\n0\n")
     assert ["build", "--pull"] in cli.compose()
-    assert "Rebuilt and restarted v1.0.0." in result.stdout
+    assert "Rebuilt and restarted v1.2.0." in result.stdout
     assert cli.run("update", "--yes").returncode == 0
 
 
@@ -1191,7 +1191,7 @@ def test_update_failure_rolls_back(repo_cli: tuple[Cli, Path]) -> None:
     assert "The Docker build failed" in out
     assert "Rolling back to commit" in out
     assert git(cli.project, "rev-parse", "HEAD") == old_head
-    assert "Rolled back to v1.0.0" in out
+    assert "Rolled back to v1.2.0" in out
     assert "Restarting vipbot" not in out
     assert cli.restored() == []  # no migrations ran: no database restore offered
 
