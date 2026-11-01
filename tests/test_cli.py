@@ -253,6 +253,8 @@ if m:
         code, body = 401, {"ok": False, "error_code": 401, "description": "Unauthorized"}
     elif method == "getMe":
         code, body = 200, {"ok": True, "result": {"id": 1, "is_bot": True, "username": "FakeVipBot"}}
+elif url.endswith("/api/v1/version"):
+    code, body = 200, {"ok": True, "build": os.environ.get("FAKE_PKG_BUILD", "newbuild0001")}
 elif url.endswith("/api/v1/key"):
     if os.environ.get("FAKE_OR_BAD"):
         code, body = 401, {"error": {"message": "No auth credentials found", "code": 401}}
@@ -405,6 +407,10 @@ class Cli:
 
     def env(self) -> dict[str, str]:
         return env_lines(self.env_file.read_text())
+
+    def set_env(self, key: str, value: str) -> None:
+        with self.env_file.open("a") as fh:
+            fh.write(f"{key}={value}\n")
 
     def restored(self) -> list[str]:
         path = self.state / "restored.txt"
@@ -1288,3 +1294,26 @@ def test_agent_ignores_missing_or_bad_requests(cli: Cli) -> None:
     (cli.project / "control" / "request.json").write_text('{"id": "../../x", "action": "update"}')
     assert cli.run("agent").returncode == 0
     assert not (cli.project / "control" / "status.json").exists()
+
+
+def test_package_mode_update_up_to_date(cli: Cli) -> None:
+    """A licensed customer (package install) checks the license server and is already current."""
+    (cli.project / ".install-mode").write_text("package\n")
+    (cli.project / "BUILD").write_text("samebuild01\n")
+    cli.set_env("LICENSE_SERVER", "http://lic.test:8787")
+    cli.set_env("LICENSE_CODE", "SVL-abc")
+    result = cli.run("update", "--yes", env={"FAKE_PKG_BUILD": "samebuild01"})
+    assert result.returncode == 0 and "Already up to date" in result.stdout
+
+
+def test_git_install_switches_to_license_updates_when_repo_is_unreachable(repo_cli: tuple[Cli, Path]) -> None:
+    """A bot first installed from the (now private) GitHub can no longer fetch; with a license server and
+    code in .env it switches itself to license-based updates."""
+    cli, _ = repo_cli
+    git(cli.project, "remote", "set-url", "origin", "http://127.0.0.1:1/nope.git")  # unreachable
+    cli.set_env("LICENSE_SERVER", "http://lic.test:8787")
+    cli.set_env("LICENSE_CODE", "SVL-abc")
+    result = cli.run("update", "--yes", env={"FAKE_PKG_BUILD": "newbuild0001", "FAKE_DOWNLOAD_FILE": ""})
+    assert "license-based updates" in result.stdout
+    assert (cli.project / ".install-mode").read_text().strip() == "package"
+    assert not (cli.project / ".git").exists()
