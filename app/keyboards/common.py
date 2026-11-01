@@ -38,6 +38,18 @@ class AdminCB(CallbackData, prefix="a"):
     section: str
 
 
+class MenuToggleCB(CallbackData, prefix="mt"):
+    """Admin: turn a main-menu button on/off. key = app.services.menu_items key."""
+
+    key: str
+
+
+class RestartCB(CallbackData, prefix="rst"):
+    """Admin: confirm a full restart. do = all."""
+
+    do: str = "all"
+
+
 class ServiceCB(CallbackData, prefix="sv"):
     """A user's service. Each feature handles its own `kind` (vpn/vps/domain/reseller/virtual).
     action: view | renew | (feature-specific actions)."""

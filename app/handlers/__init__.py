@@ -17,6 +17,8 @@ def get_routers() -> list[Router]:
     from app.handlers.admin import emoji as admin_emoji
     from app.handlers.admin import force_join as admin_force_join
     from app.handlers.admin import home as admin_home
+    from app.handlers.admin import menu_toggle as admin_menu_toggle
+    from app.handlers.admin import restart as admin_restart
     from app.handlers.admin import panels as admin_panels
     from app.handlers.admin import diagnostics as admin_diagnostics
     from app.handlers.admin import kyc as admin_kyc
@@ -65,6 +67,8 @@ def get_routers() -> list[Router]:
         admin_vendor.router,
         admin_updater.router,
         admin_diagnostics.router,
+        admin_menu_toggle.router,
+        admin_restart.router,
         botshop.router,
         kyc.router,
         wallet.router,

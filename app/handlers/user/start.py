@@ -20,6 +20,7 @@ from app.filters import IsPrivate
 from app.keyboards.common import AdminCB, ForceJoinCB, MenuCB, ServiceCB
 from app.middlewares.base import force_join_keyboard, missing_channels
 from app.services import botlicense
+from app.services import menu_items
 from app.services import virtual as virtual_shop
 from app.services.notify import safe_send
 from app.services.settings import K
@@ -52,29 +53,39 @@ async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> I
         )
     ).scalars().all()
     virtual_enabled = bool(await virtual_shop.shop_categories(session))
+    off = await menu_items.disabled(app)
+
+    def on(key: str, *, extra: bool = True) -> bool:
+        return extra and key not in off
 
     kb = Kb()
     for category in featured:
         kb.row(green(f"خرید {category.title} {category.icon or '⭐️'}", MenuCB(action="cat", arg=category.id)))
     kb.row(
-        green(common.BTN_BUY_VPN, MenuCB(action="buy")),
-        green(common.BTN_TEST, MenuCB(action="test")) if test_enabled else None,
+        green(common.BTN_BUY_VPN, MenuCB(action="buy")) if on("vpn") else None,
+        green(common.BTN_TEST, MenuCB(action="test")) if on("test", extra=test_enabled) else None,
     )
     kb.row(
-        green(common.BTN_BUY_VPS, MenuCB(action="vps")),
-        green(common.BTN_BUY_DOMAIN, MenuCB(action="domain")) if domain_enabled else None,
+        green(common.BTN_BUY_VPS, MenuCB(action="vps")) if on("vps") else None,
+        green(common.BTN_BUY_DOMAIN, MenuCB(action="domain")) if on("domain", extra=domain_enabled) else None,
     )
     kb.row(
-        green(common.BTN_BUY_RESELLER, MenuCB(action="reseller")),
-        green(virtual_texts.BTN_VIRTUAL, MenuCB(action="virtual")) if virtual_enabled else None,
+        green(common.BTN_BUY_RESELLER, MenuCB(action="reseller")) if on("reseller") else None,
+        green(virtual_texts.BTN_VIRTUAL, MenuCB(action="virtual")) if on("virtual", extra=virtual_enabled) else None,
     )
-    kb.row(red(common.BTN_MY_SERVICES, MenuCB(action="services")))
-    kb.row(blue(common.BTN_RENEW, MenuCB(action="renew")), blue(common.BTN_WALLET, MenuCB(action="wallet")))
+    kb.row(red(common.BTN_MY_SERVICES, MenuCB(action="services")) if on("services") else None)
     kb.row(
-        blue(common.BTN_REFERRAL, MenuCB(action="referral")) if referral_enabled else None,
-        blue(common.BTN_ACCOUNT, MenuCB(action="account")),
+        blue(common.BTN_RENEW, MenuCB(action="renew")) if on("renew") else None,
+        blue(common.BTN_WALLET, MenuCB(action="wallet")) if on("wallet") else None,
     )
-    kb.row(green(common.BTN_TUTORIALS, MenuCB(action="tutorials")), green(common.BTN_SUPPORT, MenuCB(action="support")))
+    kb.row(
+        blue(common.BTN_REFERRAL, MenuCB(action="referral")) if on("referral", extra=referral_enabled) else None,
+        blue(common.BTN_ACCOUNT, MenuCB(action="account")) if on("account") else None,
+    )
+    kb.row(
+        green(common.BTN_TUTORIALS, MenuCB(action="tutorials")) if on("tutorials") else None,
+        green(common.BTN_SUPPORT, MenuCB(action="support")) if on("support") else None,
+    )
     if botlicense.is_vendor(app) and await session.scalar(
         select(BotLicensePlan.id).where(BotLicensePlan.is_active.is_(True)).limit(1)
     ):

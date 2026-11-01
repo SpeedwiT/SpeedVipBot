@@ -29,6 +29,7 @@ BTN_YES = "بله ✅"
 BTN_NO = "خیر ❌"
 
 # ---- screens ----
+MENU_ITEM_OFF = "⛔️ این بخش موقتاً غیرفعال است."
 MAIN_MENU_FOOTER = "\n\n<i>{shop} • v{version}</i>"
 ACCOUNT = (
     "👤 <b>حساب کاربری</b>\n\n"
