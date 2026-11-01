@@ -909,6 +909,30 @@ async def cb_receipts(call: CallbackQuery, callback_data: kb.PayAdminCB, app: Ap
     await show_receipts(call, app, session, callback_data.id)
 
 
+async def show_gateway_pending(event: Event, app: App, session: AsyncSession, page: int = 0) -> None:
+    page = max(0, page)
+    cond = (
+        Invoice.kind == InvoiceKind.TOPUP.value,
+        Invoice.status == InvoiceStatus.PENDING.value,
+        Invoice.method.in_(topup.GATEWAY_METHODS),
+    )
+    total = (await session.execute(select(func.count()).select_from(Invoice).where(*cond))).scalar_one()
+    if not total:
+        await render(event, app, texts.GATEWAY_PENDING_EMPTY, kb.back_to_payments())
+        return
+    base = select(Invoice, User.full_name).join(User, User.id == Invoice.user_id).where(*cond)
+    rows = (await session.execute(base.order_by(Invoice.id.desc()).offset(page * RECEIPTS_PAGE).limit(RECEIPTS_PAGE + 1))).all()
+    items = [(invoice, name or str(invoice.user_id)) for invoice, name in rows[:RECEIPTS_PAGE]]
+    await render(event, app, texts.GATEWAY_PENDING.format(count=total),
+                kb.gateway_pending_list(items, page, len(rows) > RECEIPTS_PAGE))
+
+
+@router.callback_query(kb.PayAdminCB.filter(F.action == "gpend"))
+async def cb_gateway_pending(call: CallbackQuery, callback_data: kb.PayAdminCB, app: App, session: AsyncSession, state: FSMContext) -> None:
+    await state.clear()
+    await show_gateway_pending(call, app, session, callback_data.id)
+
+
 async def admin_invoice_text(app: App, session: AsyncSession, invoice: Invoice) -> str:
     tz = app.config.tz
     user = await session.get(User, invoice.user_id)
@@ -1083,7 +1107,8 @@ async def cb_reject(call: CallbackQuery, callback_data: kb.ReceiptCB, app: App, 
     if invoice is None or invoice.kind != InvoiceKind.TOPUP:
         await _alert(call, texts.INVOICE_NOT_FOUND)
         return
-    if invoice.status != InvoiceStatus.REVIEW:
+    gateway_pending = invoice.status == InvoiceStatus.PENDING and invoice.method in topup.GATEWAY_METHODS
+    if invoice.status != InvoiceStatus.REVIEW and not gateway_pending:
         await _already_handled(call, app, session, bot, invoice, callback_data.src)
         return
     message = call.message

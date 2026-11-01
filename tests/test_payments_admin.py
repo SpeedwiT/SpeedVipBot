@@ -439,3 +439,34 @@ async def test_nowpayments_key_is_checked_before_saving(admin, app, session, mon
         assert await app.settings.get(K.NOWPAYMENTS_API_KEY) == "NP-KEY-0123456789ABCDEF"
     finally:
         await server.close()
+
+
+async def test_manual_confirm_stuck_online_invoice(admin, session):
+    """An online (CubePay) invoice stays pending when the bank SMS never arrives; the admin confirms it by
+    hand from «پرداخت‌های آنلاین معلق» and the amount lands in the user's wallet."""
+    await make_user(session, 6100, full_name="Kaveh")
+    invoice = await make_invoice(session, 6100, amount=250_000, method=PaymentMethod.CUBEPAY,
+                                 status=InvoiceStatus.PENDING)
+    await _payments(admin)
+    await admin.click(texts.BTN_ADM_GATEWAY_PENDING)
+    assert "پرداخت‌های آنلاین معلق" in admin.screen(ADMIN).text and "Kaveh" in " ".join(admin.screen(ADMIN).labels())
+    await admin.click("Kaveh")
+    assert invoice.code in admin.screen(ADMIN).text and texts.BTN_APPROVE in admin.screen(ADMIN).labels()
+    await admin.click(texts.BTN_APPROVE)
+    assert await balance(session, 6100) == 250_000
+    assert (await reload(session, Invoice, invoice.id)).status == InvoiceStatus.PAID
+    await admin.click(texts.BTN_ADM_BACK_PAYMENTS)
+    assert texts.GATEWAY_PENDING_EMPTY in admin.screen(ADMIN).text
+
+
+async def test_manual_reject_stuck_online_invoice(admin, session):
+    await make_user(session, 6101, full_name="Nima")
+    invoice = await make_invoice(session, 6101, amount=250_000, method=PaymentMethod.CUBEPAY,
+                                 status=InvoiceStatus.PENDING)
+    await _payments(admin)
+    await admin.click(texts.BTN_ADM_GATEWAY_PENDING)
+    await admin.click("Nima")
+    await admin.click(texts.BTN_REJECT)
+    await admin.send("واریزی تایید نشد")
+    assert await balance(session, 6101) == 0
+    assert (await reload(session, Invoice, invoice.id)).status == InvoiceStatus.REJECTED

@@ -337,7 +337,8 @@ def payments_home() -> InlineKeyboardMarkup:
         .row(blue(texts.BTN_ADM_LIMITS, PayAdminCB(action="limits")), blue(texts.BTN_ADM_PRESETS, PayAdminCB(action="presets")))
         .row(blue(texts.BTN_ADM_CUBEPAY, PayAdminCB(action="cp")))
         .row(blue(texts.BTN_ADM_ZARINPAL, PayAdminCB(action="zp")), blue(texts.BTN_ADM_NOWPAYMENTS, PayAdminCB(action="np")))
-        .row(blue(texts.BTN_ADM_RECEIPTS, PayAdminCB(action="receipts")), blue(kyc_texts.BTN_ADM_KYC, AdminCB(section="kyc")))
+        .row(blue(texts.BTN_ADM_RECEIPTS, PayAdminCB(action="receipts")), blue(texts.BTN_ADM_GATEWAY_PENDING, PayAdminCB(action="gpend")))
+        .row(blue(kyc_texts.BTN_ADM_KYC, AdminCB(section="kyc")))
         .row(blue(texts.BTN_ADM_ALL_INVOICES, AdminListCB(what="invoices")), blue(texts.BTN_ADM_LEDGER, AdminListCB(what="tx")))
         .row(blue(texts.BTN_ADM_SEARCH, PayAdminCB(action="search")))
         .row(red(common.BTN_BACK, AdminCB(section="home")))
@@ -525,6 +526,18 @@ def receipts_list(items: Sequence[tuple[Invoice, str]], page: int, has_more: boo
     return kb.markup()
 
 
+def gateway_pending_list(items: Sequence[tuple[Invoice, str]], page: int, has_more: bool) -> InlineKeyboardMarkup:
+    kb = Kb()
+    for invoice, name in items:
+        kb.row(blue(receipt_label(invoice, name), ReceiptCB(id=invoice.id, action="view", src="g")))
+    kb.row(
+        blue(common.BTN_PREV, PayAdminCB(action="gpend", id=page - 1)) if page > 0 else None,
+        blue(common.BTN_NEXT, PayAdminCB(action="gpend", id=page + 1)) if has_more else None,
+    )
+    kb.row(red(texts.BTN_ADM_BACK_PAYMENTS, AdminCB(section="payments")))
+    return kb.markup()
+
+
 def review_buttons(invoice_id: int, src: str) -> list[InlineKeyboardButton]:
     return [
         green(texts.BTN_APPROVE, ReceiptCB(id=invoice_id, action="approve", src=src)),
@@ -550,7 +563,11 @@ def admin_invoice(
 ) -> InlineKeyboardMarkup:
     """Full invoice card. src: r = receipts list, s = search result, l… = data browser (BrowseCtx)."""
     kb = Kb()
-    if invoice.status == InvoiceStatus.REVIEW:
+    manual = invoice.kind == InvoiceKind.TOPUP and (
+        invoice.status == InvoiceStatus.REVIEW.value
+        or (invoice.status == InvoiceStatus.PENDING.value and invoice.method in GATEWAY_METHODS)
+    )
+    if manual:
         kb.row(*review_buttons(invoice.id, src))
     if photo_button:
         kb.row(blue(texts.BTN_ADM_RECEIPT_PHOTO, ReceiptCB(id=invoice.id, action="photo", src=src)))
@@ -566,6 +583,8 @@ def admin_invoice(
     elif src == "s":
         kb.row(blue(texts.BTN_ADM_SEARCH_AGAIN, PayAdminCB(action="search")))
         kb.row(red(texts.BTN_ADM_BACK_PAYMENTS, AdminCB(section="payments")))
+    elif src == "g":
+        kb.row(red(texts.BTN_ADM_BACK_PAYMENTS, PayAdminCB(action="gpend")))
     else:
         kb.row(red(texts.BTN_ADM_BACK_RECEIPTS, PayAdminCB(action="receipts")))
     return kb.markup()
