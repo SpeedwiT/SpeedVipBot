@@ -45,6 +45,7 @@ def section(auto_enabled: bool, can_restore: bool) -> InlineKeyboardMarkup:
     kb.row(blue(t.BTN_DESTINATION, BackupCB(action="dest")))
     kb.row(blue(t.BTN_FILES, BackupCB(action="files")))
     kb.row(green(t.BTN_CONFIG, BackupCB(action="cfg")))
+    kb.row(blue(t.BTN_MIGRATE, BackupCB(action="migrate")))
     if can_restore:
         kb.row(red(t.BTN_RESTORE, BackupCB(action="up")))
     kb.back(AdminCB(section="home"))
