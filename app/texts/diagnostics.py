@@ -9,6 +9,10 @@ BTN_ERRORS = "خطاهای اخیر 🧾"
 BTN_ERRORS_CLEAR = "پاک کردن خطاها 🗑"
 BTN_USER = "عیب‌یابی یک کاربر 👤"
 BTN_CACHES = "پاک کردن حافظه‌های موقت ♻️"
+BTN_AUTOHEAL_ON = "رفع خودکار مشکلات: روشن ✅"
+BTN_AUTOHEAL_OFF = "رفع خودکار مشکلات: خاموش ⛔️"
+AUTOHEAL_ON = "✅ رفع خودکار مشکلات روشن شد؛ ربات هر چند دقیقه بخش‌ها را بررسی و مشکلات را خودکار برطرف می‌کند."
+AUTOHEAL_OFF = "⛔️ رفع خودکار مشکلات خاموش شد."
 BTN_BACK = "بازگشت به عیب‌یابی ⏮"
 BTN_FIX = "رفع: {title}"
 BTN_USER_RESET = "ریست وضعیت کاربر ♻️"
@@ -160,3 +164,17 @@ TRACE_ERROR = "\n    ❌ <code>{error}</code>"
 TRACE_FALLBACK = "⚠️ هیچ بخشی جواب نداد (برگشت به منوی اصلی)"
 KIND_CALLBACK = "🔘 دکمه"
 KIND_MESSAGE = "✉️ پیام"
+
+
+# ---- automatic self-healing (background) ----
+HEAL_REPORT = (
+    "🩺 <b>عیب‌یابی خودکار</b>\n\n"
+    "{found}\n\n"
+    "{fixed}{manual}"
+)
+HEAL_FOUND = "⚠️ ربات {count} مشکل پیدا کرد و به‌صورت خودکار بررسی کرد:"
+HEAL_FIXED_HEAD = "✅ <b>به‌صورت خودکار برطرف شد:</b>\n{items}"
+HEAL_FIXED_ITEM = "• <b>{title}</b> — {message}"
+HEAL_MANUAL_HEAD = "\n\n❗️ <b>نیاز به بررسی شما:</b>\n{items}"
+HEAL_MANUAL_ITEM = "• <b>{title}</b>: {detail}"
+BTN_DIAG_OPEN = "باز کردن عیب‌یابی 🩺"

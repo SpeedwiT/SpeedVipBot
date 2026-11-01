@@ -540,3 +540,30 @@ async def test_location_buttons_sit_side_by_side(tg, session):
     rows = tg.screen().markup.inline_keyboard
     assert [len(r) for r in rows[:2]] == [3, 2]  # 5 locations -> 3 + 2, then "my servers" and back
     assert grid_width(["a" * 15, "b"]) == 2 and grid_width(["x" * 25]) == 1
+
+
+async def test_browse_plans_by_datacenter_type_cheapest_first(tg, session):
+    from app.texts import vps as T
+
+    location, _ = await make_plan(session, title="P-Small", price=800_000,
+                                  specs={"cpu": 1, "ram": 2, "disk": 20, "datacenter_type": "پرایوت"})
+    await make_plan(session, location=location, title="P-Big", price=2_000_000,
+                    specs={"cpu": 4, "ram": 8, "disk": 80, "datacenter_type": "پرایوت"})
+    await make_plan(session, location=location, title="S-Mid", price=500_000,
+                    specs={"cpu": 2, "ram": 2, "disk": 40, "datacenter_type": "اشتراکی"})
+
+    await _open_shop(tg)
+    await tg.click("آلمان")
+    screen = tg.screen()
+    assert T.BTN_DC_ALL in screen.labels()  # a filter row appears with 2+ datacenter types
+    assert any("پرایوت" in label for label in screen.labels())
+    # cheapest first: 500,000 button before 2,000,000 button
+    plan_labels = [label for label in screen.labels() if "⚡" in label]
+    prices = [int("".join(ch for ch in label.split("—")[-1] if ch.isdigit())) for label in plan_labels]
+    assert prices == sorted(prices)
+
+    # filter to the shared datacenter: only its plan remains
+    chip = screen.find("اشتراکی")
+    await tg.click_data(chip.callback_data, message=screen)
+    filtered = [label for label in tg.screen().labels() if "⚡" in label]
+    assert len(filtered) == 1 and "500,000" in filtered[0]

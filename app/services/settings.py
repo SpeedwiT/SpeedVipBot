@@ -89,6 +89,7 @@ class K:
     # ---- VPS / domains / reseller ----
     VPS_OS_VERSIONS = "vps_os_versions"
     DOMAIN_ENABLED = "domain_enabled"
+    DIAG_AUTO_HEAL = "diag_auto_heal"  # run health checks and apply safe fixes automatically
     MENU_DISABLED = "menu_disabled"  # main-menu button keys the owner turned off (app.services.menu_items)
     RESELLER_INFO = "reseller_info"  # "توضیحات" text on the reseller-panel screen
 
@@ -189,6 +190,7 @@ DEFAULTS: dict[str, Any] = {
     K.VPS_OS_VERSIONS: ["22.04", "24.04", "26.04"],
     K.DOMAIN_ENABLED: True,
     K.MENU_DISABLED: [],
+    K.DIAG_AUTO_HEAL: True,
     K.RESELLER_INFO: (
         "💎 با خرید پنل نمایندگی، یک اکانت ادمین روی پنل اختصاصی دریافت می‌کنید و می‌توانید "
         "برای مشتریان خود کانفیگ بسازید، حجم و زمان تعیین کنید و لینک اشتراک تحویل دهید."

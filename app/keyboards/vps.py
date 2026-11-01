@@ -132,8 +132,19 @@ def shop_empty() -> InlineKeyboardMarkup:
     )
 
 
-def location_plans(plans: list[Product]) -> InlineKeyboardMarkup:
-    kb = Kb().grid(
+def location_plans(plans: list[Product], category_id: int = 0, *, types: list[str] | None = None,
+                   selected: str = "") -> InlineKeyboardMarkup:
+    kb = Kb()
+    types = types or []
+    if len(types) >= 2:
+        chips = [green(T.BTN_DC_ALL, VpsCB(action="loc", id=category_id)) if not selected
+                 else blue(T.BTN_DC_ALL, VpsCB(action="loc", id=category_id))]
+        for dc in types:
+            mark = "✅ " if dc == selected else ""
+            style = green if dc == selected else blue
+            chips.append(style(f"{mark}{dc}", VpsCB(action="loc", id=category_id, arg=dc)))
+        kb.grid(chips, max_width=2)
+    kb.grid(
         [
             blue(svc.plan_button_label(product), VpsCB(action="plan" if svc.in_stock(product) else "soldout", id=product.id))
             for product in plans

@@ -142,20 +142,26 @@ async def _show_shop(event: Message | CallbackQuery, app: App, session: AsyncSes
 @router.callback_query(kb.VpsCB.filter(F.action == "loc"))
 async def location(call: CallbackQuery, callback_data: kb.VpsCB, app: App, session: AsyncSession, state: FSMContext) -> None:
     await state.set_state(None)
-    await _show_location(call, app, session, callback_data.id)
+    await _show_location(call, app, session, callback_data.id, dc=callback_data.arg)
 
 
 async def _show_location(
-    event: Message | CallbackQuery, app: App, session: AsyncSession, category_id: int, notice: str | None = None
+    event: Message | CallbackQuery, app: App, session: AsyncSession, category_id: int, notice: str | None = None,
+    dc: str = "",
 ) -> None:
     category = await svc.get_location(session, category_id)
     if category is None:
         await _show_shop(event, app, session, notice=T.LOCATION_UNAVAILABLE)
         return
-    plans = await svc.location_plans(session, category.id)
+    all_plans = await svc.location_plans(session, category.id)
+    types = svc.datacenter_types(all_plans)
+    if dc not in types:
+        dc = ""
+    plans = [p for p in all_plans if svc.datacenter_type(p) == dc] if dc else all_plans
     flag, title = category.icon or "📍", esc(category.title)
-    if not plans:
-        await render(event, app, _with_notice(notice, T.LOCATION_EMPTY.format(flag=flag, title=title)), kb.location_plans([]))
+    if not all_plans:
+        await render(event, app, _with_notice(notice, T.LOCATION_EMPTY.format(flag=flag, title=title)),
+                     kb.location_plans([], category.id))
         return
     description = f"<i>{esc(category.description)}</i>\n" if category.description else ""
     prices = [p.price for p in plans if svc.in_stock(p)]
@@ -163,7 +169,7 @@ async def _show_location(
         flag=flag, title=title, description=description, count=num(len(plans)),
         price=T.LOCATION_PLANS_FROM.format(price=money(min(prices))) if prices else "",
     )
-    await render(event, app, _with_notice(notice, text), kb.location_plans(plans))
+    await render(event, app, _with_notice(notice, text), kb.location_plans(plans, category.id, types=types, selected=dc))
 
 
 @router.callback_query(kb.VpsCB.filter(F.action == "soldout"))

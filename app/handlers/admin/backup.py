@@ -139,7 +139,7 @@ async def section_text(app: App, bot: Bot) -> str:
 
 async def show_section(event: Message | CallbackQuery, app: App, bot: Bot, user_id: int) -> None:
     auto = bool(await app.settings.get(K.BACKUP_AUTO_ENABLED))
-    await render(event, app, await section_text(app, bot), kb.section(auto, app.config.is_super_admin(user_id)))
+    await render(event, app, await section_text(app, bot), kb.section(auto, await can_restore(app, user_id)))
 
 
 async def _drop_upload(app: App, state: FSMContext) -> None:
@@ -391,7 +391,7 @@ async def _file_screen(app: App, path: Path, user_id: int, page: int) -> tuple[s
         size=svc.human_size(stat.st_size),
         details=details,
     )
-    markup = kb.file(_stamp(path.name), page, app.config.is_super_admin(user_id), bool(manifest))
+    markup = kb.file(_stamp(path.name), page, await can_restore(app, user_id), bool(manifest))
     return text, markup
 
 
@@ -455,9 +455,17 @@ async def cb_delete_ok(call: CallbackQuery, callback_data: BackupCB, state: FSMC
 # ================================================================ restore
 
 
+async def can_restore(app: App, user_id: int | None) -> bool:
+    """Restoring a backup is for the bot owner: a super admin from .env, or a logged-in creator (on a
+    customer bot the operator may hold a creator token instead of being listed in ADMIN_IDS)."""
+    from app.services import botlicense as bl
+
+    return app.config.is_super_admin(user_id) or await bl.is_creator(app, user_id)
+
+
 async def _refuse_restore(event: Message | CallbackQuery, app: App) -> bool:
     user_id = event.from_user.id if event.from_user else None
-    if app.config.is_super_admin(user_id):
+    if await can_restore(app, user_id):
         return False
     if isinstance(event, CallbackQuery):
         await event.answer(t.SUPER_ONLY, show_alert=True)
@@ -623,7 +631,7 @@ async def show_config(event: Message | CallbackQuery, app: App, user_id: int) ->
         }
         keys = list((await session.execute(select(Setting.key))).scalars())
     counts["settings"] = sum(1 for key in keys if key in config_backup.DEFAULTS and key not in config_backup.NOT_EXPORTED)
-    await render(event, app, t.CONFIG_SECTION.format(**counts), kb.config(app.config.is_super_admin(user_id)))
+    await render(event, app, t.CONFIG_SECTION.format(**counts), kb.config(await can_restore(app, user_id)))
 
 
 @router.callback_query(BackupCB.filter(F.action == "cfg"))

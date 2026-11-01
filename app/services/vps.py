@@ -130,6 +130,20 @@ def spec_summary(specs: dict[str, Any]) -> str:
     return " · ".join(parts) or T.EMPTY_VALUE
 
 
+def datacenter_type(product: Product) -> str:
+    return str((product.specs or {}).get("datacenter_type") or "").strip()
+
+
+def datacenter_types(plans: list[Product]) -> list[str]:
+    """Distinct datacenter types among the plans, in the order they first appear (cheapest first)."""
+    seen: list[str] = []
+    for product in plans:
+        value = datacenter_type(product)
+        if value and value not in seen:
+            seen.append(value)
+    return seen
+
+
 def dc_text(specs: dict[str, Any]) -> str:
     """'Hetzner (پرایوت)'"""
     name, kind = specs.get("datacenter") or "", specs.get("datacenter_type") or ""
@@ -466,7 +480,7 @@ async def location_plans(session: AsyncSession, category_id: int) -> list[Produc
             await session.execute(
                 select(Product)
                 .where(Product.kind == VPS, Product.is_active.is_(True), Product.category_id == category_id)
-                .order_by(Product.sort_order, Product.price, Product.id)
+                .order_by(Product.price, Product.sort_order, Product.id)  # cheapest first
             )
         ).scalars()
     )

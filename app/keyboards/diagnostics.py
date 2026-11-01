@@ -13,18 +13,20 @@ from app.utils.text import fit
 
 class DiagCB(CallbackData, prefix="dg"):
     """home | run | fix (key) | fixall | errors | errclear | user | uview (id) | ureset (id) | utrace (id) |
-    ushow (id) | caches"""
+    ushow (id) | caches | autoheal (toggle)"""
 
     action: str
     key: str = ""
     id: int = 0
 
 
-def home() -> InlineKeyboardMarkup:
+def home(auto_heal: bool = True) -> InlineKeyboardMarkup:
+    heal = texts.BTN_AUTOHEAL_ON if auto_heal else texts.BTN_AUTOHEAL_OFF
     return (
         Kb()
         .row(green(texts.BTN_RUN, DiagCB(action="run")))
         .row(blue(texts.BTN_ERRORS, DiagCB(action="errors")), blue(texts.BTN_USER, DiagCB(action="user")))
+        .row((green if auto_heal else red)(heal, DiagCB(action="autoheal")))
         .row(blue(texts.BTN_CACHES, DiagCB(action="fix", key="caches")))
         .back(AdminCB(section="home"))
         .markup()

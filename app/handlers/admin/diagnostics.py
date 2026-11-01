@@ -26,6 +26,7 @@ from app.services import botlicense as bl
 from app.services import diagnostics as diag
 from app.services import kyc
 from app.states.admin import DiagForm
+from app.services.settings import K
 from app.texts import diagnostics as t
 from app.ui.screen import render
 from app.utils.jalali import jdatetime_str
@@ -70,7 +71,8 @@ async def show_home(event: Event, app: App, note: str = "") -> None:
     day_ago = datetime.now(UTC).timestamp() - 24 * 3600
     errors = sum(1 for e in await diag.recent_errors(app) if e.get("at", 0) >= day_ago)
     text = t.HOME.format(summary=summary, errors=errors)
-    await render(event, app, (note + "\n\n" if note else "") + text, kb.home())
+    auto_heal = bool(await app.settings.get(K.DIAG_AUTO_HEAL))
+    await render(event, app, (note + "\n\n" if note else "") + text, kb.home(auto_heal))
 
 
 @router.callback_query(AdminCB.filter(F.section == "diag"))
@@ -102,6 +104,15 @@ async def _run(event: Event, app: App, bot: Bot, note: str = "") -> diag.Report:
     fixes = [(c.fix, c.title) for c in report.fixable if c.fix]
     await render(event, app, (note + "\n\n" if note else "") + _report_text(app, report), kb.report(fixes))
     return report
+
+
+@router.callback_query(kb.DiagCB.filter(F.action == "autoheal"))
+async def cb_autoheal(call: CallbackQuery, app: App) -> None:
+    if not await _allowed(call, app):
+        return
+    new = not await app.settings.get(K.DIAG_AUTO_HEAL)
+    await app.settings.set(K.DIAG_AUTO_HEAL, new)
+    await show_home(call, app, t.AUTOHEAL_ON if new else t.AUTOHEAL_OFF)
 
 
 @router.callback_query(kb.DiagCB.filter(F.action == "run"))

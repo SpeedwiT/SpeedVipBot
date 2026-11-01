@@ -148,3 +148,29 @@ async def test_worker_heartbeat_is_read_from_the_queue_db_and_worker_is_restarte
     finally:
         await queue_db.delete(HEARTBEAT_KEY)
         await queue_db.aclose()
+
+
+async def test_auto_heal_fixes_and_reports(admin, app, bot, mock_session):
+    from aiogram.methods import SendMessage
+
+    from app.jobs.diagnostics import auto_heal as auto_heal_job
+    from app.keyboards.diagnostics import DiagCB
+
+    await app.settings.set(K.TOPUP_MIN, 20_000_000)  # broken: above the max
+    await app.settings.set(K.CARD_ENABLED, True)  # on but no card exists
+    await app.redis.flushdb()  # a clean heal throttle
+
+    # the job fixes the problems by itself and tells the owner what it fixed
+    sent = await auto_heal_job({"app": app, "bot": bot})
+    assert sent >= 1
+    assert await app.settings.get(K.TOPUP_MIN) == 50_000 and await app.settings.get(K.CARD_ENABLED) is False
+    alert = [r for r in mock_session.requests if isinstance(r, SendMessage) and "عیب‌یابی خودکار" in r.text][-1]
+    assert "برطرف شد" in alert.text and "تنظیمات" in alert.text
+
+    # it can be turned off from the panel
+    await admin.send("/start")
+    await admin.click_data(DiagCB(action="autoheal"))
+    assert await app.settings.get(K.DIAG_AUTO_HEAL) is False
+    await app.settings.set(K.TOPUP_MIN, 20_000_000)
+    await app.redis.flushdb()
+    assert await auto_heal_job({"app": app, "bot": bot}) == 0  # off: nothing done

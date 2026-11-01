@@ -109,3 +109,25 @@ async def test_panel_admin_cannot_export_secrets_or_restore(admin, app, session)
 
     await panel_admin.click_data(BackupCB(action="cfgx", arg="s"))
     assert t.SUPER_ONLY in panel_admin.alerts()
+
+
+async def test_creator_can_restore_settings_on_a_customer_bot(admin, app, session):
+    """On a licensed (customer) bot the operator may hold a creator token instead of being in ADMIN_IDS;
+    they must still be able to restore the settings backup."""
+    from app.db.models import Admin
+    from app.services import botlicense as bl
+
+    session.add(Admin(user_id=7777))
+    await session.commit()
+    app.invalidate_admins()
+    operator = admin.as_user(7777)
+    await operator.send("/start")
+    await operator.click_data(AdminCB(section="backup"))
+    await operator.click(t.BTN_CONFIG)
+    assert t.BTN_CONFIG_RESTORE not in operator.screen().labels()  # a plain panel admin cannot
+
+    await app.settings.set(K.CREATOR_IDS, [7777])  # logged in as a creator
+    assert await bl.is_creator(app, 7777)
+    await operator.click_data(AdminCB(section="backup"))
+    await operator.click(t.BTN_CONFIG)
+    assert t.BTN_CONFIG_RESTORE in operator.screen().labels()
