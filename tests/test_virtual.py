@@ -411,3 +411,36 @@ async def test_code_only_for_delivered_numbers(tg, session):
     service = await only_service(session)
     await tg.click_data(GsCB(action="code", id=service.id))
     assert t.CODE_NOT_READY in tg.alerts()
+
+
+async def test_number_shop_sort_search_and_pagination(tg, session):
+    category = await make_category(session, ProductKind.VIRTUAL, title="شماره مجازی", icon="📱")
+    countries = [("🇮🇷 ایران +98", 178_250), ("🇹🇷 ترکیه +90", 287_500), ("🇬🇧 انگلستان +44", 184_000),
+                 ("🇸🇾 سوریه +963", 368_000), ("🇦🇪 امارات +971", 150_000), ("🇩🇪 آلمان +49", 210_000),
+                 ("🇫🇷 فرانسه +33", 199_000), ("🇺🇸 آمریکا +1", 500_000), ("🇮🇹 ایتالیا +39", 220_000),
+                 ("🇪🇸 اسپانیا +34", 205_000), ("🇳🇱 هلند +31", 201_250), ("🇸🇪 سوئد +46", 230_000)]
+    for title, price in countries:
+        await make_product(session, ProductKind.VIRTUAL, title=title, price=price, category_id=category.id,
+                           specs={"number_app": "telegram"})
+
+    await tg.send("/start")
+    await tg.click(t.BTN_VIRTUAL)
+    await tg.click("شماره مجازی")
+    screen = tg.screen()
+    assert any(t.BTN_VS_CHEAPEST in l for l in screen.labels()) and t.BTN_VS_SEARCH in screen.labels()
+    # cheapest first by default: the first country button is the 150,000 one (امارات)
+    country_labels = [l for l in screen.labels() if "+" in l]
+    assert "امارات" in country_labels[0] and "1/2" in " ".join(screen.labels())
+    assert len(country_labels) == 10  # one page
+
+    # most expensive first
+    await tg.click_data(GsCB(action="cat", id=category.id, arg="e"))
+    top = [l for l in tg.screen().labels() if "+" in l][0]
+    assert "آمریکا" in top  # 500,000
+
+    # search
+    await tg.click(t.BTN_VS_SEARCH)
+    await tg.send("ترکیه")
+    results = [l for l in tg.screen().labels() if "+" in l]
+    assert len(results) == 1 and "ترکیه" in results[0]
+    assert t.BTN_VS_SEARCH_CLEAR in tg.screen().labels()

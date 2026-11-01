@@ -8,6 +8,7 @@ from aiogram.fsm.state import State, StatesGroup
 class VirtualBuy(StatesGroup):
     discount = State()
     customer_input = State()
+    search = State()  # country search in a number category
 
 
 class VirtualAdmin(StatesGroup):

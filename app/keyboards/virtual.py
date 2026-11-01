@@ -14,10 +14,13 @@ from app.utils.text import fit, money
 
 
 class GsCB(CallbackData, prefix="gs"):
-    """User: action = home | cat | prod | disc | buy | pay | code (id = service: request a login code)."""
+    """User: action = home | cat | prod | disc | buy | pay | code (id = service: request a login code) |
+    search (id = category: ask for a country name). arg = sort ("c" cheapest / "e" most expensive). page = 0-based."""
 
     action: str
     id: int = 0
+    arg: str = ""
+    page: int = 0
 
 
 class AgsCB(CallbackData, prefix="ags"):
@@ -39,11 +42,29 @@ def home(categories: list[Category]) -> InlineKeyboardMarkup:
     return kb.back(MenuCB(action="home")).markup()
 
 
-def category(products: list[Product]) -> InlineKeyboardMarkup:
+PAGE = 10
+
+
+def category(products: list[Product], category_id: int = 0, *, sort: str = "c", page: int = 0,
+             pages: int = 1, searching: bool = False) -> InlineKeyboardMarkup:
     kb = Kb()
+    if len(products) + (1 if searching else 0) > 0 and (pages > 1 or searching or sort):
+        cheapest = ("✅ " if sort == "c" else "") + t.BTN_VS_CHEAPEST
+        priciest = ("✅ " if sort == "e" else "") + t.BTN_VS_PRICIEST
+        kb.row(green(cheapest, GsCB(action="cat", id=category_id, arg="c")),
+               blue(priciest, GsCB(action="cat", id=category_id, arg="e")))
     for product in products:
         label = t.PRODUCT_BUTTON.format(title=product.title, price=money(product.price))
         kb.row(blue(fit(label, 40), GsCB(action="prod", id=product.id)))
+    if pages > 1:
+        kb.row(
+            blue(common.BTN_PREV, GsCB(action="cat", id=category_id, arg=sort, page=page - 1)) if page > 0 else None,
+            blue(t.VS_PAGE.format(page=page + 1, pages=pages), GsCB(action="cat", id=category_id, arg=sort, page=page)),
+            blue(common.BTN_NEXT, GsCB(action="cat", id=category_id, arg=sort, page=page + 1)) if page + 1 < pages else None,
+        )
+    kb.row(blue(t.BTN_VS_SEARCH, GsCB(action="search", id=category_id)))
+    if searching:
+        kb.row(green(t.BTN_VS_SEARCH_CLEAR, GsCB(action="cat", id=category_id, arg=sort)))
     return kb.back(GsCB(action="home")).markup()
 
 
