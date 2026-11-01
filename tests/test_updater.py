@@ -137,3 +137,34 @@ async def test_auto_check_notifies_admins_once_per_build(app, bot, dirs, mock_se
 
     # a throttle stops a second check too soon
     assert await auto_check({"app": app}) is False
+
+
+async def test_auto_install_updates_when_enabled(app, bot, dirs, mock_session):
+    from aiogram.methods import SendMessage
+
+    from app.jobs.updater import update_watch
+    from app.services.settings import K
+
+    control, _ = dirs
+    app.config = app.config.model_copy(update={"license_signing_key": None})  # a customer bot
+    import app.services.botlicense as bl
+    bl._vendor_keys.clear()
+    (control / "agent.json").write_text("{}")
+    await app.settings.set(K.UPDATE_AUTO_INSTALL, True)
+
+    # an automatic check finds a new build -> the bot installs it by itself (writes an update request)
+    await updater.send_request(app, "check", 0)
+    write_status(control, id=(await updater.pending(app))["id"], current="aaa1111", latest="ccc3333")
+    (control / "request.json").unlink()  # the agent consumed the check request
+    assert await update_watch({"app": app, "bot": bot}) is True
+    request = json.loads((control / "request.json").read_text())
+    assert request["action"] == "update"
+    started = [r for r in mock_session.requests if isinstance(r, SendMessage) and "آپدیت خودکار شروع شد" in r.text]
+    assert started and "ccc3333" in started[0].text
+
+    # and the finished auto-update is reported to the admins (by=0 -> all admins)
+    write_status(control, id=request["id"], action="update", state="done", current="ccc3333")
+    assert await update_watch({"app": app, "bot": bot}) is True
+    done = [r for r in mock_session.requests if isinstance(r, SendMessage) and r.chat_id == 1000
+            and ("به‌روزرسانی" in r.text or "نصب شد" in r.text or "آپدیت" in r.text)]
+    assert done

@@ -9,6 +9,7 @@ from arq import cron
 
 from app.services import botlicense as bl
 from app.services import updater
+from app.services.settings import K
 from app.services.notify import safe_send
 from app.texts import updater as t
 from app.utils.text import esc, fit
@@ -24,7 +25,10 @@ async def update_watch(ctx: dict[str, Any]) -> bool:
     request, status = result
     if request.get("action") == "check":
         if status is not None and status.update_available:
-            await notify_update_available(app, ctx["bot"], status.current, status.latest)
+            if await app.settings.get(K.UPDATE_AUTO_INSTALL) and not bl.is_vendor(app) and not updater.request_pending(app):
+                await start_auto_update(app, ctx["bot"], status.current, status.latest)
+            else:
+                await notify_update_available(app, ctx["bot"], status.current, status.latest)
         return True
     if request.get("action") != "update":
         return True
@@ -34,8 +38,26 @@ async def update_watch(ctx: dict[str, Any]) -> bool:
         text = t.DONE.format(build=esc(status.current or updater.current_build(app)))
     else:
         text = t.FAILED.format(message=esc(fit(status.message, 1200)))
-    await safe_send(ctx["bot"], int(request.get("by") or 0), text)
+    recipients = [int(request.get("by") or 0)] if int(request.get("by") or 0) else sorted(app.config.admin_ids)
+    for admin_id in recipients:
+        await safe_send(ctx["bot"], admin_id, text)
     return True
+
+
+async def start_auto_update(app, bot, current: str, latest: str) -> None:
+    """Customer opted into automatic updates: install the new build now (the updater rolls back on failure)."""
+    try:
+        if not await app.redis.set(NOTIFIED_KEY.format(build=latest), 1, nx=True, ex=30 * 86400):
+            return
+    except Exception:
+        pass
+    try:
+        await updater.send_request(app, "update", 0)
+    except OSError:
+        await notify_update_available(app, bot, current, latest)
+        return
+    for admin_id in sorted(app.config.admin_ids):
+        await safe_send(bot, admin_id, t.AUTO_UPDATE_STARTED.format(current=esc(current or "?"), latest=esc(latest)))
 
 
 NOTIFIED_KEY = "vipbot:update:notified:{build}"
