@@ -185,6 +185,12 @@ async def cb_toggle_auto(call: CallbackQuery, app: App, bot: Bot) -> None:
 # ================================================================ backup now
 
 
+@router.callback_query(BackupCB.filter(F.action == "migrate"))
+async def cb_migrate(call: CallbackQuery, state: FSMContext, app: App, bot: Bot) -> None:
+    await state.clear()
+    await render(call, app, t.MIGRATE, kb.back_to_section())
+
+
 @router.callback_query(BackupCB.filter(F.action == "now"))
 async def cb_backup_now(call: CallbackQuery, session: AsyncSession, app: App, bot: Bot) -> None:
     admin_id = call.from_user.id
