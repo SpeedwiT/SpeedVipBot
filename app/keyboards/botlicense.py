@@ -21,7 +21,8 @@ class BlCB(CallbackData, prefix="bl"):
 
 class VdCB(CallbackData, prefix="vd"):
     """Seller panel. action: home | issue | nobot | perm | skip | ok | issued | card | revoke | unrevoke | unbind |
-    extend | token | token_all | plans | plan | plan_add | plan_toggle | plan_del | plan_del_ok | shopinfo | cancel."""
+    extend | token | token_all | plans | plan | plan_add | plan_toggle | plan_del | plan_del_ok | shopinfo | cancel |
+    del | del_ok (delete a code) | addr | addr_set | addr_clear | addr_detect (license server address)."""
 
     action: str
     id: int = 0
@@ -43,12 +44,21 @@ def kind(days: int) -> str:
 # ---------------------------------------------------------------------------- customer bot
 
 
-def activation(buy_link: str | None, *, can_enter: bool = True) -> InlineKeyboardMarkup:
+def activation(buy_link: str | None, *, can_enter: bool = True, reason: str = "missing",
+               support_link: str | None = None) -> InlineKeyboardMarkup:
+    """Locked screen: what the admin can do depends on why the bot is not active."""
     kb = Kb()
+    if reason == "expired" and buy_link:
+        kb.row(green(t.BTN_BL_EXTEND, url=buy_link))
     if can_enter:
-        kb.row(green(t.BTN_BL_SEND_CODE, BlCB(action="code")))
-    if buy_link:
+        label = t.BTN_BL_SEND_CODE if reason == "missing" else t.BTN_BL_NEW
+        kb.row(green(label, BlCB(action="code")) if reason != "expired" else blue(label, BlCB(action="code")))
+    if reason == "offline":
+        kb.row(blue(t.BTN_BL_SERVER, BlCB(action="server")))
+    if buy_link and reason in ("missing", "deleted", "used"):
         kb.row(blue(t.BTN_BL_BUY, url=buy_link))
+    if support_link and reason not in ("missing", "clock"):
+        kb.row(blue(t.BTN_BL_SUPPORT, url=support_link))
     kb.row(blue(t.BTN_BL_REFRESH, BlCB(action="home")))
     return kb.markup()
 
@@ -93,7 +103,7 @@ def vendor_home() -> InlineKeyboardMarkup:
         Kb()
         .row(green(t.BTN_VD_ISSUE, VdCB(action="issue")), blue(t.BTN_VD_ISSUED, VdCB(action="issued")))
         .row(blue(t.BTN_VD_PLANS, VdCB(action="plans")), blue(t.BTN_VD_SHOP_INFO, VdCB(action="shopinfo")))
-        .row(blue(t.BTN_VD_TOKEN, VdCB(action="token")))
+        .row(blue(t.BTN_VD_TOKEN, VdCB(action="token")), blue(t.BTN_VD_ADDRESS, VdCB(action="addr")))
         .back(AdminCB(section="home"))
         .markup()
     )
@@ -144,7 +154,26 @@ def issued_card(item: IssuedBotLicense) -> InlineKeyboardMarkup:
     )
     if item.bound_bot_id is not None and item.bot_id == 0:
         kb.row(blue(t.BTN_VD_UNBIND, VdCB(action="unbind", id=item.id)))
+    kb.row(red(t.BTN_VD_DELETE, VdCB(action="del", id=item.id)))
     return kb.back(VdCB(action="issued")).markup()
+
+
+def issued_delete(item_id: int) -> InlineKeyboardMarkup:
+    return (
+        Kb()
+        .row(red(t.BTN_VD_DEL_OK, VdCB(action="del_ok", id=item_id)))
+        .cancel(VdCB(action="card", id=item_id), t.BTN_BL_CANCEL)
+        .markup()
+    )
+
+
+def vd_address(has_custom: bool) -> InlineKeyboardMarkup:
+    kb = Kb()
+    kb.row(green(t.BTN_VD_ADDR_SET, VdCB(action="addr_set")))
+    kb.row(blue(t.BTN_VD_ADDR_DETECT, VdCB(action="addr_detect")))
+    if has_custom:
+        kb.row(red(t.BTN_VD_ADDR_CLEAR, VdCB(action="addr_clear")))
+    return kb.back(VdCB(action="home"), t.BTN_VD_BACK).markup()
 
 
 def vd_plans(items: list[BotLicensePlan]) -> InlineKeyboardMarkup:

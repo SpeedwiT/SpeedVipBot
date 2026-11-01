@@ -512,3 +512,42 @@ async def test_expiry_warning_once(customer, session, ctg):
     bot = ctg.bot
     assert await warn_license_expiry(customer, bot) == 1
     assert await warn_license_expiry(customer, bot) == 0
+
+
+async def test_seller_deletes_a_license_and_sets_the_server_address(admin, session, session_factory, app):
+    issued = await bl.issue(app, session, bot_id=0, days=30, deadline_days=7, admin_id=ADMIN_ID)
+    await session.commit()
+    await admin.send("/start")
+    await admin.click_data(VdCB(action="card", id=issued.id))
+    await admin.click(t.BTN_VD_DELETE)
+    assert "حذف لایسنس" in admin.screen().text
+    await admin.click(t.BTN_VD_DEL_OK)
+    assert t.ISSUED_DELETED.format(id=issued.id) in admin.screen().text
+    async with session_factory() as s:
+        assert await s.scalar(select(func.count()).select_from(IssuedBotLicense)) == 0
+
+    await admin.click_data(VdCB(action="addr"))
+    assert "آدرس سرور لایسنس" in admin.screen().text
+    await admin.click(t.BTN_VD_ADDR_SET)
+    await admin.send("license.example.com")
+    assert t.VD_ADDRESS_SAVED in admin.screen().text
+    assert await app.settings.get(K.LICENSE_PUBLIC_URL) == f"http://license.example.com:{app.config.license_server_port}"
+    assert "curl -fsSL http://license.example.com:" in admin.screen().text
+    await admin.click(t.BTN_VD_ADDR_CLEAR)
+    assert await app.settings.get(K.LICENSE_PUBLIC_URL) == ""
+
+
+async def test_customer_admin_sees_why_and_can_enter_a_new_server(cadmin, customer, session):
+    await bl.activate(customer, session, code_for(), user_id=ADMIN_ID)
+    await session.commit()
+    await customer.settings.set(K.BOT_VENDOR_BOT, "sellerbot")
+    # the seller disabled it (as learned from a signed check answer)
+    for row in (await session.execute(select(BotLicenseActivation))).scalars():
+        row.revoked = True
+    await session.commit()
+    await customer.settings.set(K.BOT_LICENSE_STATE, {"why": "revoked", "note": "تخلف"})
+    bl.invalidate(customer)
+    await cadmin.send("/start")
+    screen = cadmin.screen()
+    assert "توسط سازنده غیرفعال" in screen.text and "تخلف" in screen.text
+    assert t.BTN_BL_SUPPORT in screen.labels() and t.BTN_BL_NEW in screen.labels()

@@ -62,16 +62,27 @@ async def activation_text(app: App, bot: Bot, status: bl.Status) -> str:
     head = t.REASONS[reason]
     if reason == "locked":
         head = head.format(reason=t.LOCK_REASON_LINE.format(reason=esc(status.lock_reason)) if status.lock_reason else "")
+    elif reason == "revoked":
+        head = head.format(reason=t.LOCK_REASON_LINE.format(reason=esc(status.void_note)) if status.void_note else "")
+    elif reason == "offline":
+        head = head.format(verified=_date(app, status.verified_at))
     link = await bl.vendor_link(app)
     help_text = t.ACTIVATE_HELP.format(bot_line=await bot_line(bot, app), buy_hint=t.BUY_HINT if link else "")
     return f"{head}\n\n{help_text}"
 
 
-async def show_activation(event: Event, app: App, bot: Bot, status: bl.Status | None = None) -> None:
+async def support_link(app: App) -> str | None:
+    username = await bl.vendor_bot(app)
+    return f"https://t.me/{username}" if username else None
+
+
+async def show_activation(event: Event, app: App, bot: Bot, status: bl.Status | None = None, note: str = "") -> None:
     status = status or await bl.status(app, fresh=True)
     can_enter = status.reason not in ("locked", "clock")
-    await render(event, app, await activation_text(app, bot, status), kb.activation(await bl.vendor_link(app),
-                                                                                    can_enter=can_enter))
+    text = await activation_text(app, bot, status)
+    markup = kb.activation(await bl.vendor_link(app), can_enter=can_enter, reason=status.reason,
+                           support_link=await support_link(app))
+    await render(event, app, f"{note}\n\n{text}" if note else text, markup)
 
 
 async def _check_text(app: App) -> str:
@@ -121,12 +132,43 @@ async def show_status(event: Event, app: App, bot: Bot) -> None:
 
 @router.callback_query(AdminCB.filter(F.section == "botlicense"))
 @router.callback_query(kb.BlCB.filter(F.action.in_({"home", "status", "cancel"})))
-async def cb_home(call: CallbackQuery, app: App, bot: Bot, state: FSMContext, is_admin: bool = False) -> None:
+async def cb_home(call: CallbackQuery, callback_data: AdminCB | kb.BlCB, app: App, bot: Bot, state: FSMContext,
+                  is_admin: bool = False) -> None:
     await state.clear()
     if not is_admin:
         await call.answer(t.USER_INACTIVE, show_alert=True)
         return
+    if isinstance(callback_data, kb.BlCB) and callback_data.action == "home" and not bl.is_vendor(app):
+        await bl.online_check(app)  # «بررسی دوباره»: ask the server now
     await show_status(call, app, bot)
+
+
+@router.callback_query(kb.BlCB.filter(F.action == "server"))
+async def cb_server(call: CallbackQuery, app: App, state: FSMContext, is_admin: bool = False) -> None:
+    if not is_admin:
+        await call.answer(t.USER_INACTIVE, show_alert=True)
+        return
+    await state.set_state(BotLicenseForm.server)
+    await render(call, app, t.ASK_SERVER, kb.cancel_code())
+
+
+@router.message(BotLicenseForm.server, F.text, NOT_COMMAND)
+async def msg_server(message: Message, app: App, state: FSMContext, bot: Bot, is_admin: bool = False) -> None:
+    if not is_admin:
+        await state.clear()
+        return
+    url = bl.normalize_server(message.text)
+    if url is None:
+        await render(message, app, f"{t.SERVER_INVALID}\n\n{t.ASK_SERVER}", kb.cancel_code())
+        return
+    await bl.add_servers(app, [url], first=True)
+    await state.clear()
+    answer = await bl.online_check(app)
+    status = await bl.status(app, fresh=True)
+    if answer is not None and status.active:
+        await render(message, app, t.SERVER_OK, kb.after_activation())
+        return
+    await show_activation(message, app, bot, status, t.SERVER_OK if answer is not None else t.SERVER_SAVED_FAILED)
 
 
 @router.callback_query(kb.BlCB.filter(F.action == "code"))
@@ -167,6 +209,7 @@ async def msg_code(message: Message, app: App, session: AsyncSession, state: FSM
 
 
 @router.message(BotLicenseForm.code)
+@router.message(BotLicenseForm.server)
 async def msg_code_not_text(message: Message, app: App) -> None:
     await render(message, app, t.TEXT_ONLY, kb.cancel_code())
 

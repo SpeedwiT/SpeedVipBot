@@ -174,3 +174,83 @@ def test_installer_and_vipbot_keep_the_marker():
     root = Path(__file__).resolve().parents[1]
     assert licserver.INSTALL_MARKER in (root / "install.sh").read_text()
     assert IssuedBotLicense.__tablename__ == "issued_bot_licenses"
+
+
+async def test_disabled_deleted_and_unreachable_license_stop_the_customer_bot(customer, app, session):
+    import time
+
+    item = await issue(app, session, days=1)
+    await bl.activate(customer, session, item.code, user_id=ADMIN_ID, bot_username="custbot")
+    await session.commit()
+    assert (await bl.status(customer, fresh=True)).active
+
+    # disabled by the seller, with a reason: the bot stops and shows why
+    item.revoked, item.revoke_reason = True, "پرداخت برگشت خورد"
+    await session.commit()
+    await bl.online_check(customer)
+    status = await bl.status(customer, fresh=True)
+    assert not status.active and status.reason == "revoked" and status.void_note == "پرداخت برگشت خورد"
+
+    # enabled again: the bot works again on the next check
+    item.revoked, item.revoke_reason = False, None
+    await session.commit()
+    await bl.online_check(customer)
+    assert (await bl.status(customer, fresh=True)).active
+
+    # deleted by the seller
+    await session.delete(item)
+    await session.commit()
+    await bl.online_check(customer)
+    status = await bl.status(customer, fresh=True)
+    assert not status.active and status.reason == "deleted"
+
+    # a new license brings it back
+    fresh = await issue(app, session)
+    await bl.activate(customer, session, fresh.code, user_id=ADMIN_ID)
+    await session.commit()
+    assert (await bl.status(customer, fresh=True)).active
+
+    # no signed answer for longer than the grace period (server gone / blocked): the bot stops
+    await customer.settings.set(K.BOT_LICENSE_VERIFIED_AT, int(time.time()) - bl.ONLINE_GRACE - 60)
+    status = await bl.status(customer, fresh=True)
+    assert not status.active and status.reason == "offline"
+    # removing the server address does not help once the bot was activated online
+    customer.config = customer.config.model_copy(update={"license_server": None})
+    await customer.settings.set(K.BOT_LICENSE_SERVERS, [])
+    assert (await bl.status(customer, fresh=True)).reason == "offline"
+
+
+async def test_customer_learns_new_server_addresses(customer, app, session, server):
+    item = await issue(app, session)
+    await bl.activate(customer, session, item.code, user_id=ADMIN_ID)
+    await session.commit()
+    await app.settings.set(K.LICENSE_PUBLIC_URL, "https://license.example.com")
+    data = await bl.online_check(customer)
+    assert "https://license.example.com" in data["servers"]
+    assert (await customer.settings.get(K.BOT_LICENSE_SERVERS))[0] == "https://license.example.com"
+    # the learned address does not answer: the installer's address is tried next
+    assert (await bl.online_check(customer)) is not None
+    assert await licserver.public_urls(app) == ["https://license.example.com", "http://lic.test:8787"]
+
+
+def test_server_address_normalization():
+    assert bl.normalize_server("bash <(curl -fsSL http://1.2.3.4:8787/install)") == "http://1.2.3.4:8787"
+    assert bl.normalize_server("license.example.com/") == "http://license.example.com"
+    assert bl.normalize_server("https://lic.example.com") == "https://lic.example.com"
+    assert bl.normalize_server("not a url at all") is None
+    assert licserver.with_host("http://1.2.3.4:8787", "5.6.7.8") == "http://5.6.7.8:8787"
+    assert licserver.with_host("https://lic.example.com", "5.6.7.8") == "https://lic.example.com"
+
+
+async def test_locked_screen_buttons(customer, app, session, mock_session):
+    from app.keyboards import botlicense as kb
+    from app.texts import botlicense as t
+
+    markup = kb.activation("https://t.me/sellerbot?start=bl_1", reason="revoked", support_link="https://t.me/sellerbot")
+    labels = [b.text for row in markup.inline_keyboard for b in row]
+    assert t.BTN_BL_NEW in labels and t.BTN_BL_SUPPORT in labels and t.BTN_BL_EXTEND not in labels
+    markup = kb.activation("https://t.me/sellerbot?start=bl_1", reason="expired", support_link="https://t.me/sellerbot")
+    labels = [b.text for row in markup.inline_keyboard for b in row]
+    assert labels[0] == t.BTN_BL_EXTEND and t.BTN_BL_NEW in labels
+    markup = kb.activation(None, reason="offline", support_link=None)
+    assert t.BTN_BL_SERVER in [b.text for row in markup.inline_keyboard for b in row]

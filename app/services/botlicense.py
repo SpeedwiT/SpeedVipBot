@@ -16,6 +16,11 @@ How it works
   creator panel that can stop/restart the bot.
 * Without an active license, or when stopped by a creator, or when the server clock was set back, the bot
   answers users with "not active" and shows admins only the license screen; background jobs stop too.
+* Customer bots must hear from the license server: every couple of minutes they send a random challenge
+  and need the seller's signed answer. A code the seller disabled or deleted stops the bot within minutes,
+  and a bot that has had no signed answer for ONLINE_GRACE (server gone, blocked, or a fake server) stops
+  as well. When the seller moves the server, the bot learns the new addresses from the signed answers;
+  its admins can also enter a new address (answers are signed, so a wrong address unlocks nothing).
 """
 
 from __future__ import annotations
@@ -64,6 +69,9 @@ STATUS_TTL = 20.0
 CREATOR_TRIES_KEY = "vipbot:creator:tries:{user_id}"
 CREATOR_USED_KEY = "vipbot:creator:used:{nonce}"
 CREATOR_MAX_TRIES = 5
+ONLINE_GRACE = 12 * 3600  # customer bots stop after this long without a signed answer of the license server
+CHECK_EVERY = 120  # seconds between online checks (bot process)
+MAX_SERVERS = 6
 
 
 class BotLicenseError(Exception):
@@ -108,10 +116,14 @@ class Status:
     expires_at: datetime | None = None  # end of the current period (None = permanent / never active)
     last: BotLicenseActivation | None = None  # latest activation
     activations: int = 0
+    void: str = ""  # revoked | deleted | used: every code of this bot was disabled/deleted by the seller
+    void_note: str = ""  # the seller's reason
+    offline: bool = False  # no signed answer of the license server for ONLINE_GRACE
+    verified_at: datetime | None = None  # last signed answer of the license server
 
     @property
     def reason(self) -> str:
-        """none | vendor | locked | clock | missing | expired"""
+        """none | vendor | locked | clock | revoked | deleted | used | offline | missing | expired"""
         if self.vendor:
             return "vendor"
         if self.locked:
@@ -120,6 +132,10 @@ class Status:
             return "clock"
         if self.active:
             return "none"
+        if self.void:
+            return self.void
+        if self.offline:
+            return "offline"
         return "expired" if self.last is not None else "missing"
 
 
@@ -416,14 +432,42 @@ async def status(app: App, *, fresh: bool = False) -> Status:
         clock_ok = await _check_clock(app)
         async with app.session_factory() as session:
             last, count, start, end, permanent = await _period(session)
+            any_code = last is not None or bool(await session.scalar(select(BotLicenseActivation.id).limit(1)))
+            leased = bool(await session.scalar(
+                select(BotLicenseActivation.id).where(BotLicenseActivation.lease.is_not(None)).limit(1)
+            ))
         running = last is not None and (permanent or (end is not None and end > now()))
+        verified = await _verified_at(app, last)
+        # online checks are required once a server is known or the bot was ever activated online (removing
+        # the address from .env does not escape them); bot-bound codes on a bot without any server work offline
+        online = leased or bool(await server_urls(app))
+        offline = online and (verified is None or (now() - verified).total_seconds() > ONLINE_GRACE)
+        state = await app.settings.get(K.BOT_LICENSE_STATE) or {}
+        void = str(state.get("why") or "") if last is None and any_code and isinstance(state, dict) else ""
         result = Status(
-            active=running and not locked and clock_ok, permanent=permanent, locked=locked, lock_reason=reason,
-            clock_problem=not clock_ok, activated_at=start if running else (last.activated_at if last else None),
-            expires_at=end, last=last, activations=count,
+            active=running and not locked and clock_ok and not offline, permanent=permanent, locked=locked,
+            lock_reason=reason, clock_problem=not clock_ok,
+            activated_at=start if running else (last.activated_at if last else None),
+            expires_at=end, last=last, activations=count, void=void,
+            void_note=str(state.get("note") or "") if void else "", offline=running and offline, verified_at=verified,
         )
     app.__dict__[_STATUS_ATTR] = (time.monotonic(), result)
     return result
+
+
+async def _verified_at(app: App, last: BotLicenseActivation | None) -> datetime | None:
+    """Time of the last signed answer of the license server. Installations from before this rule count
+    from their last successful check (or activation), so an update does not stop them."""
+    stamp = int(await app.settings.get(K.BOT_LICENSE_VERIFIED_AT) or 0)
+    if stamp:
+        return _dt(stamp)
+    info = await app.settings.get(K.BOT_LICENSE_CHECK) or {}
+    if isinstance(info, dict) and info.get("ok"):
+        try:
+            return datetime.fromisoformat(str(info["at"]))
+        except (KeyError, ValueError):
+            pass
+    return last.activated_at if last is not None and last.lease else None
 
 
 async def operational(app: App) -> bool:
@@ -434,25 +478,68 @@ SERVER_ERRORS = {"invalid", "unknown", "used", "revoked", "deadline", "wrong_bot
 HTTP_TIMEOUT = aiohttp.ClientTimeout(total=20)
 
 
+_URL_RE = re.compile(r"^https?://[A-Za-z0-9.\-\[\]:]{3,255}$")
+
+
+def normalize_server(text: str | None) -> str | None:
+    """`http://1.2.3.4:8787`, `license.example.com`, `1.2.3.4:8787/install` ... -> base URL, or None."""
+    value = (text or "").strip()
+    for prefix in ("bash <(curl -fsSL ", "curl -fsSL "):
+        if value.startswith(prefix):
+            value = value[len(prefix):]
+    value = value.rstrip(")").strip().rstrip("/")
+    if value.endswith("/install"):
+        value = value[: -len("/install")]
+    if "://" not in value:
+        value = "http://" + value
+    value = value.rstrip("/")
+    return value if _URL_RE.match(value) else None
+
+
 def server_url(app: App) -> str | None:
     url = (app.config.license_server or vendor.VENDOR_SERVER or "").strip().rstrip("/")
     return url or None
 
 
+async def server_urls(app: App) -> list[str]:
+    """Every known address of the seller's license server: learned from signed answers / entered by an
+    admin first (newest), then the one from the installer."""
+    urls: list[str] = []
+    for value in [*(await app.settings.get(K.BOT_LICENSE_SERVERS) or []), server_url(app)]:
+        url = normalize_server(str(value)) if value else None
+        if url and url not in urls:
+            urls.append(url)
+    return urls[:MAX_SERVERS]
+
+
+async def add_servers(app: App, values: list[str], *, first: bool = False) -> list[str]:
+    known = list(await app.settings.get(K.BOT_LICENSE_SERVERS) or [])
+    new = [u for u in (normalize_server(str(v)) for v in values) if u]
+    merged = (new + [u for u in known if u not in new]) if first else (known + [u for u in new if u not in known])
+    merged = merged[:MAX_SERVERS]
+    if merged != known:
+        await app.settings.set(K.BOT_LICENSE_SERVERS, merged)
+    return merged
+
+
 async def server_call(app: App, path: str, body: dict) -> dict:
-    """POST to the seller's license server; raises BotLicenseError("server") when it cannot be reached."""
-    url = server_url(app)
-    if url is None:
+    """POST to the seller's license server (each known address in turn); raises BotLicenseError("server")
+    when none can be reached. The address that answered moves to the front."""
+    urls = await server_urls(app)
+    if not urls:
         raise BotLicenseError("server")
-    try:
-        async with app.http.post(f"{url}{path}", json=body, timeout=HTTP_TIMEOUT) as response:
-            data = await response.json(content_type=None)
-    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
-        logger.warning("License server %s%s unreachable: %r", url, path, exc)
-        raise BotLicenseError("server") from None
-    if not isinstance(data, dict):
-        raise BotLicenseError("server")
-    return data
+    for url in urls:
+        try:
+            async with app.http.post(f"{url}{path}", json=body, timeout=HTTP_TIMEOUT) as response:
+                data = await response.json(content_type=None)
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+            logger.warning("License server %s%s unreachable: %r", url, path, exc)
+            continue
+        if isinstance(data, dict):
+            if url != urls[0] and len(urls) > 1:
+                await add_servers(app, [url], first=True)
+            return data
+    raise BotLicenseError("server")
 
 
 async def _online_activation(app: App, raw: str, code: LicenseCode, bot_username: str | None) -> str | None:
@@ -506,6 +593,9 @@ async def activate(app: App, session: AsyncSession, text: str | None, *, user_id
             await session.flush()
     except IntegrityError:
         raise BotLicenseError("used") from None
+    if lease:
+        await app.settings.set(K.BOT_LICENSE_VERIFIED_AT, int(time.time()))
+        await app.settings.set(K.BOT_LICENSE_STATE, {})
     invalidate(app)
     return item
 
@@ -513,7 +603,7 @@ async def activate(app: App, session: AsyncSession, text: str | None, *, user_id
 async def online_check(app: App) -> dict | None:
     """Ask the license server whether this bot's licenses are still valid; applies revocations and the
     seller's lock. Returns the verified answer, or None when there is nothing to check / no server."""
-    if is_vendor(app) or server_url(app) is None:
+    if is_vendor(app) or not await server_urls(app):
         return None
     async with app.session_factory() as session:
         rows = (await session.execute(select(BotLicenseActivation))).scalars().all()
@@ -529,6 +619,8 @@ async def online_check(app: App) -> dict | None:
             data = verify_message(str(reply.get("result") or ""))
             if data.get("kind") != "check" or data.get("bot_id") != app.config.bot_id or data.get("challenge") != challenge:
                 raise BotLicenseError("invalid")
+            if abs(int(data.get("ts") or 0) - time.time()) > CLOCK_TOLERANCE:
+                raise BotLicenseError("invalid")  # an old answer replayed, or a wrong clock
         except BotLicenseError as exc:
             await app.settings.set(K.BOT_LICENSE_CHECK, {"at": now().isoformat(), "ok": False, "error": exc.reason})
             return None
@@ -536,9 +628,23 @@ async def online_check(app: App) -> dict | None:
         for row in rows:
             row.revoked = row.nonce in revoked
         await session.commit()
+        reasons = data.get("reasons") if isinstance(data.get("reasons"), dict) else {}
+        void = {}
+        if rows and all(r.revoked for r in rows):
+            # why the newest code was voided: the seller disabled it (with a reason) or deleted it
+            newest = max(rows, key=lambda r: (r.activated_at, r.id))
+            info = reasons.get(str(newest.nonce)) or {}
+            why = str(info.get("why") or "revoked") if isinstance(info, dict) else "revoked"
+            void = {"why": why if why in ("revoked", "deleted", "used") else "revoked",
+                    "note": str(info.get("note") or "")[:300] if isinstance(info, dict) else ""}
+    await app.settings.set(K.BOT_LICENSE_STATE, void)
+    await app.settings.set(K.BOT_LICENSE_VERIFIED_AT, int(time.time()))
     await app.settings.set(K.BOT_REMOTE_LOCK, str(data.get("lock") or ""))
     await app.settings.set(K.BOT_LICENSE_CHECK, {"at": now().isoformat(), "ok": True, "error": ""})
     await remember_vendor_bot(app, data)
+    servers = [str(s) for s in data.get("servers") or [] if isinstance(s, str)]
+    if servers:
+        await add_servers(app, servers, first=True)
     # renewals bought from the seller arrive here and are activated automatically
     for raw in data.get("codes") or []:
         try:

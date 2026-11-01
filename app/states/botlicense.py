@@ -9,6 +9,7 @@ class BotLicenseForm(StatesGroup):
     code = State()
     creator = State()
     lock_reason = State()
+    server = State()  # a new address of the seller's license server
 
 
 class VendorForm(StatesGroup):
@@ -25,4 +26,5 @@ class VendorForm(StatesGroup):
     revoke_reason = State()
     extend_days = State()
     shop_info = State()
+    address = State()  # license server domain / address
 

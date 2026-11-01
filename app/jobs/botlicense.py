@@ -45,12 +45,12 @@ async def bot_license_check(ctx: dict[str, Any]) -> int:
 
 
 async def bot_license_online_check(ctx: dict[str, Any]) -> bool:
-    """Ask the seller's license server about revocations (every 6 hours and at worker start)."""
+    """Ask the seller's license server about revocations (the bot process asks every 2 minutes too)."""
     return await bl.online_check(ctx["app"]) is not None
 
 
 FUNCTIONS: list[Any] = []
 CRON_JOBS: list[Any] = [
     cron(bot_license_check, minute={50}, second=0),
-    cron(bot_license_online_check, hour={0, 6, 12, 18}, minute={17}, second=0, run_at_startup=True),
+    cron(bot_license_online_check, minute=set(range(7, 60, 10)), second=0, run_at_startup=True),
 ]

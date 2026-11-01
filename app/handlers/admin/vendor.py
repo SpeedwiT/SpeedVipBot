@@ -73,6 +73,7 @@ async def show_home(event: Event, app: App, session: AsyncSession, note: str = "
     plans = await session.scalar(
         select(func.count()).select_from(BotLicensePlan).where(BotLicensePlan.is_active.is_(True))
     )
+    await licserver.load_public_url(app)
     command = licserver.install_command(app)
     text = t.VD_HOME.format(
         fingerprint=bl.fingerprint(), server=t.VD_SERVER_ON.format(port=app.config.license_server_port),
@@ -558,3 +559,116 @@ async def cb_token_all(call: CallbackQuery, app: App, state: FSMContext) -> None
 @router.message(VendorForm.shop_info, NOT_COMMAND)
 async def msg_not_text(message: Message, app: App) -> None:
     await render(message, app, t.TEXT_ONLY, kb.vd_step())
+
+
+# ---------------------------------------------------------------------------- delete a code
+
+
+@router.callback_query(kb.VdCB.filter(F.action == "del"))
+async def cb_delete(call: CallbackQuery, callback_data: kb.VdCB, app: App) -> None:
+    if not _allowed(app, call):
+        await _deny(call, app)
+        return
+    await render(call, app, t.ISSUED_DELETE_ASK.format(id=callback_data.id), kb.issued_delete(callback_data.id))
+
+
+@router.callback_query(kb.VdCB.filter(F.action == "del_ok"))
+async def cb_delete_ok(call: CallbackQuery, callback_data: kb.VdCB, app: App, session: AsyncSession) -> None:
+    if not _allowed(app, call):
+        await _deny(call, app)
+        return
+    item = await session.get(IssuedBotLicense, callback_data.id)
+    if item is None:
+        await show_home(call, app, session)
+        return
+    service_id = item.service_id
+    await session.delete(item)
+    await session.flush()
+    if service_id is not None:
+        from app.db.enums import ServiceStatus
+
+        service = await bl.recompute_service(session, service_id)
+        if service is not None and not await bl.service_codes(session, service_id):
+            service.status = ServiceStatus.SUSPENDED.value
+    await session.commit()
+    await show_home(call, app, session, t.ISSUED_DELETED.format(id=callback_data.id))
+
+
+# ---------------------------------------------------------------------------- license server address
+
+
+async def show_address(event: Event, app: App, note: str = "") -> None:
+    custom = str(await app.settings.get(K.LICENSE_PUBLIC_URL) or "")
+    ip = str(await app.settings.get(K.LICENSE_DETECTED_IP) or "")
+    await licserver.load_public_url(app)
+    command = licserver.install_command(app)
+    text = t.VD_ADDRESS.format(
+        command=t.VD_COMMAND.format(command=esc(command)) if command else t.VD_COMMAND_UNSET,
+        custom=f"<code>{esc(custom)}</code>" if custom else t.NONE,
+        ip=f"<code>{esc(ip)}</code>" if ip else t.NONE,
+        configured=f"<code>{esc(app.config.license_public_url)}</code>" if app.config.license_public_url else t.NONE,
+    )
+    await render(event, app, _with_note(note, text), kb.vd_address(bool(custom)))
+
+
+@router.callback_query(kb.VdCB.filter(F.action == "addr"))
+async def cb_address(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.clear()
+    if not _allowed(app, call):
+        await _deny(call, app)
+        return
+    await show_address(call, app)
+
+
+@router.callback_query(kb.VdCB.filter(F.action == "addr_set"))
+async def cb_address_set(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    if not _allowed(app, call):
+        await _deny(call, app)
+        return
+    await state.set_state(VendorForm.address)
+    await render(call, app, t.ASK_VD_ADDRESS.format(port=app.config.license_server_port),
+                 kb.vd_step())
+
+
+def address_url(app: App, text: str | None) -> str | None:
+    """A domain without scheme/port gets the license server port; full URLs are kept as given."""
+    value = (text or "").strip()
+    url = bl.normalize_server(value)
+    if url is None:
+        return None
+    if "://" not in value and ":" not in value.split("/")[0]:
+        url = f"{url}:{app.config.license_server_port}"
+    return url
+
+
+@router.message(VendorForm.address, F.text, NOT_COMMAND)
+async def msg_address(message: Message, app: App, state: FSMContext) -> None:
+    if not _allowed(app, message):
+        await state.clear()
+        return
+    url = address_url(app, message.text)
+    if url is None:
+        await render(message, app, f"{t.SERVER_INVALID}\n\n{t.ASK_VD_ADDRESS.format(port=app.config.license_server_port)}",
+                     kb.vd_step())
+        return
+    await state.clear()
+    await app.settings.set(K.LICENSE_PUBLIC_URL, url)
+    await show_address(message, app, t.VD_ADDRESS_SAVED)
+
+
+@router.callback_query(kb.VdCB.filter(F.action == "addr_clear"))
+async def cb_address_clear(call: CallbackQuery, app: App) -> None:
+    if not _allowed(app, call):
+        await _deny(call, app)
+        return
+    await app.settings.set(K.LICENSE_PUBLIC_URL, "")
+    await show_address(call, app, t.VD_ADDRESS_CLEARED)
+
+
+@router.callback_query(kb.VdCB.filter(F.action == "addr_detect"))
+async def cb_address_detect(call: CallbackQuery, app: App) -> None:
+    if not _allowed(app, call):
+        await _deny(call, app)
+        return
+    ip, _ = await licserver.refresh_public_ip(app)
+    await show_address(call, app, t.VD_ADDRESS_DETECTED.format(ip=ip) if ip else t.VD_ADDRESS_FAILED)
