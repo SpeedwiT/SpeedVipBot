@@ -363,6 +363,20 @@ install_mode() {
 ' "$mode"
 }
 
+# switch_to_license_updates - a bot first installed from the (now private) GitHub can keep updating from
+# the seller's license server. If LICENSE_SERVER and LICENSE_CODE are set in .env, switch this install to
+# package mode (drop .git, write .install-mode) so updates come from the license server. 0 on success.
+switch_to_license_updates() {
+  local server code
+  server=$(env_get LICENSE_SERVER 2>/dev/null) || server=""
+  code=$(env_get LICENSE_CODE 2>/dev/null) || code=""
+  [[ -n $server && -n $code ]] || return 1
+  info "The source repository is not reachable; switching to license-based updates from $server ..."
+  rm -rf -- "$DIR/.git"
+  printf 'package\n' >"$DIR/.install-mode"
+  return 0
+}
+
 current_build() {
   local build=""
   if [[ $(install_mode) == package && -r $DIR/BUILD ]]; then
@@ -557,7 +571,15 @@ agent_check() {
     latest=$PKG_LATEST
   else
     if ! out=$(g fetch --quiet --prune origin 2>&1 </dev/null); then
-      agent_status "$id" check failed "$current" "" "" "git fetch failed: $out"
+      if switch_to_license_updates >/dev/null 2>&1; then
+        if ! out=$(package_check 2>&1); then
+          agent_status "$id" check failed "$current" "" "" "$out"
+          return 0
+        fi
+        agent_status "$id" check done "$current" "$PKG_LATEST"
+        return 0
+      fi
+      agent_status "$id" check failed "$current" "" "" "git fetch failed (private repo? re-run the install command): $out"
       return 0
     fi
     branch=$(g rev-parse --abbrev-ref HEAD 2>/dev/null) || branch=""
@@ -1843,7 +1865,11 @@ action_update() {
   info "Installed version: v$old_version (commit $current, branch $branch)"
   info "Checking for updates ..."
   if ! g fetch --prune origin; then
-    die "Could not download updates. Check the server's internet connection and try again."
+    if switch_to_license_updates; then
+      package_update
+      return $?
+    fi
+    die "Could not download updates. If the source repository is private now, switch this bot to license-based updates by re-running the install command your seller gave you (your settings and data are kept)."
   fi
   upstream=$(g rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) || upstream=""
   if [[ -z $upstream ]]; then

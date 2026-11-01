@@ -705,17 +705,24 @@ replace_code() {
   cp -a -- "$src/." "$dst/"
 }
 
+looks_like_vipbot() {
+  [[ -f $INSTALL_DIR/.install-mode || -d $INSTALL_DIR/.git || -f $INSTALL_DIR/docker-compose.yml || -d $INSTALL_DIR/app ]]
+}
+
 fetch_package() {
   local tmp
   step "Downloading SpeedVipBot"
-  if [[ -d $INSTALL_DIR/.git ]]; then
-    die "$INSTALL_DIR is a git installation; install into another directory with --dir."
-  fi
   if [[ -e $INSTALL_DIR && ! -d $INSTALL_DIR ]]; then
     die "$INSTALL_DIR exists and is not a directory."
   fi
-  if [[ -d $INSTALL_DIR && -n $(ls -A -- "$INSTALL_DIR" 2>/dev/null) && ! -f $INSTALL_DIR/.install-mode ]]; then
+  if [[ -d $INSTALL_DIR && -n $(ls -A -- "$INSTALL_DIR" 2>/dev/null) ]] && ! looks_like_vipbot; then
     die "$INSTALL_DIR already exists and is not a SpeedVipBot installation. Remove it or choose another directory with --dir."
+  fi
+  if [[ -d $INSTALL_DIR/.git ]]; then
+    # a bot first installed from GitHub (git mode): switch it to license-based updates so it can keep
+    # updating now that the repository is private. Settings, backups and the database (docker volumes) are kept.
+    warn "Converting this GitHub installation to license-based updates (your settings and data are kept)."
+    rm -rf -- "$INSTALL_DIR/.git"
   fi
   tmp=$(mktemp -d)
   license_api /api/v1/package "{\"code\":\"$LICENSE_CODE\"}" "$tmp/package.tar.gz"
