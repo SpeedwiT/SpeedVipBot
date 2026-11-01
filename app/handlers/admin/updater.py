@@ -17,6 +17,7 @@ from app.filters import IsAdmin
 from app.keyboards.common import AdminCB
 from app.services import botlicense as bl
 from app.services import updater
+from app.services.settings import K
 from app.texts import updater as t
 from app.ui.buttons import Kb, blue, green
 from app.ui.screen import render
@@ -31,7 +32,7 @@ POLL = 1.0
 
 
 class UpCB(CallbackData, prefix="up"):
-    """action: home | check | install | confirm."""
+    """action: home | check | install | confirm | auto (toggle auto-install)."""
 
     action: str
 
@@ -76,6 +77,8 @@ async def show_section(event: CallbackQuery, app: App, note: str = "") -> None:
     if updater.install_mode(app) == "package" and not bl.is_vendor(app):
         from app.keyboards.botlicense import BlCB
 
+        auto = bool(await app.settings.get(K.UPDATE_AUTO_INSTALL))
+        kb.row((green if auto else blue)(t.BTN_UP_AUTO_ON if auto else t.BTN_UP_AUTO_OFF, UpCB(action="auto")))
         kb.row(blue(t.BTN_UP_SERVER, BlCB(action="server")))  # fix the license-server address if it moved
     kb.row(blue(t.BTN_UP_REFRESH, UpCB(action="home")))
     kb.back(AdminCB(section="home"))
@@ -90,6 +93,16 @@ async def cb_home(call: CallbackQuery, app: App, state: FSMContext) -> None:
         await call.answer(t.NOT_ALLOWED, show_alert=True)
         return
     await show_section(call, app)
+
+
+@router.callback_query(UpCB.filter(F.action == "auto"))
+async def cb_auto(call: CallbackQuery, app: App) -> None:
+    if not await _allowed(app, call.from_user.id):
+        await call.answer(t.NOT_ALLOWED, show_alert=True)
+        return
+    new = not await app.settings.get(K.UPDATE_AUTO_INSTALL)
+    await app.settings.set(K.UPDATE_AUTO_INSTALL, new)
+    await show_section(call, app, t.AUTO_ON if new else t.AUTO_OFF)
 
 
 @router.callback_query(UpCB.filter(F.action == "check"))
