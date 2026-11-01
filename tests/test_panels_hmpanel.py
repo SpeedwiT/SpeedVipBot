@@ -271,6 +271,7 @@ async def test_user_lifecycle_with_subscription_link(session, app, hm):
     info = await client.create_user(wanted)
     body = hm.bodies("POST", "/api/clients")[0]
     assert body["email"] == "ali_1001" and body["inboundIds"] == ["cm1inbound000de", "cm2inbound000nl"]
+    assert body["remark"] == "ali_1001"  # config name = the chosen username, not a tracking tag
     assert body["total"] == 10 * GB and body["limitIp"] == 2
     assert body["expiryTime"] == int(wanted.expire_at.timestamp() * 1000)
     record = hm.clients[info.panel_ref]
