@@ -225,6 +225,15 @@ STEP_UPGRADE = "به‌روزرسانی ساختار"
 
 # ---- settings backup (configuration only, JSON) ----
 BTN_CONFIG = "بکاپ تنظیمات ربات ⚙️"
+CONFIG_SECTION_LABELS = {
+    "settings": "تنظیمات ربات ⚙️",
+    "emojis": "ایموجی‌های پریمیوم 😀",
+    "cards": "کارت‌های بانکی 💳",
+    "force_join": "کانال‌های جوین اجباری 📢",
+    "tutorials": "آموزش‌ها 📚",
+    "admins": "ادمین‌ها 👮",
+}
+CONFIG_PICK_HINT = "\n\n🗂 بخش‌هایی را که می‌خواهید در بکاپ باشند تیک بزنید، بعد «دریافت» را بزنید."
 BTN_CONFIG_EXPORT = "دریافت بکاپ تنظیمات 📥"
 BTN_CONFIG_EXPORT_SECRETS = "دریافت همراه کلیدها و توکن‌ها 🔐"
 BTN_CONFIG_RESTORE = "بازگردانی تنظیمات ♻️"

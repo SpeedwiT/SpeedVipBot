@@ -21,7 +21,8 @@ class BackupCB(CallbackData, prefix="bk"):
     """action: now | auto | interval | int (arg=hours) | intc | keep | dest | dset | dpm | send |
     files (page) | file (arg=stamp) | dl | del | delok | rs (restore a server file) | up (upload) |
     rsy (first confirm, arg=token) | rsf (final confirm, arg=token) | cancel |
-    cfg (settings backup) | cfgx (export, arg="s" with secrets) | cfgup (upload) | cfgok (apply, arg=token)."""
+    cfg (settings backup) | cfgt (toggle a section, arg=section) | cfgx (export, arg="s" with secrets) |
+    cfgup (upload) | cfgok (apply, arg=token)."""
 
     action: str
     arg: str = ""
@@ -132,11 +133,20 @@ def restore_final(token: str) -> InlineKeyboardMarkup:
     )
 
 
-def config(is_super: bool) -> InlineKeyboardMarkup:
+CONFIG_SECTIONS = ("settings", "emojis", "cards", "force_join", "tutorials", "admins")
+
+
+def config(is_super: bool, selected: set[str]) -> InlineKeyboardMarkup:
     kb = Kb()
-    kb.row(green(t.BTN_CONFIG_EXPORT, BackupCB(action="cfgx")))
+    for key in CONFIG_SECTIONS:
+        on = key in selected
+        label = ("✅ " if on else "⬜️ ") + t.CONFIG_SECTION_LABELS[key]
+        kb.row((green if on else blue)(label, BackupCB(action="cfgt", arg=key)))
+    if selected:
+        kb.row(green(t.BTN_CONFIG_EXPORT, BackupCB(action="cfgx")))
+        if is_super:
+            kb.row(blue(t.BTN_CONFIG_EXPORT_SECRETS, BackupCB(action="cfgx", arg="s")))
     if is_super:
-        kb.row(blue(t.BTN_CONFIG_EXPORT_SECRETS, BackupCB(action="cfgx", arg="s")))
         kb.row(red(t.BTN_CONFIG_RESTORE, BackupCB(action="cfgup")))
     kb.back(section_cb())
     return kb.markup()
