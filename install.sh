@@ -58,6 +58,7 @@ REPO=${VIPBOT_REPO:-$DEFAULT_REPO}
 LICENSE_SERVER=${VIPBOT_LICENSE_SERVER:-}
 LICENSE_CODE=${VIPBOT_LICENSE_CODE:-}
 SIGNING_KEY=${VIPBOT_SIGNING_KEY:-}
+GITHUB_TOKEN=${VIPBOT_GITHUB_TOKEN:-}
 PUBLIC_URL=${VIPBOT_PUBLIC_URL:-}
 MODE=git
 VENDOR_BOT=""
@@ -314,7 +315,7 @@ tg_get_me() {
 parse_args() {
   while (($# > 0)); do
     case $1 in
-      --branch | --dir | --repo | --license | --signing-key | --public-url)
+      --branch | --dir | --repo | --license | --signing-key | --public-url | --github-token)
         if (($# < 2)) || [[ -z $2 ]]; then
           die "$1 needs a value (see --help)."
         fi
@@ -324,6 +325,7 @@ parse_args() {
           --repo) REPO=$2 ;;
           --license) LICENSE_CODE=$2 ;;
           --signing-key) SIGNING_KEY=$2 ;;
+          --github-token) GITHUB_TOKEN=$2 ;;
           --public-url) PUBLIC_URL=$2 ;;
         esac
         shift 2
@@ -580,11 +582,31 @@ check_docker_hub() {
   fi
 }
 
-gitc() { git -c safe.directory="$INSTALL_DIR" -C "$INSTALL_DIR" "$@"; }
+# git_header - 'http.extraheader=AUTHORIZATION: basic <b64>' from GITHUB_TOKEN, for a PRIVATE repo (seller).
+git_header() {
+  local token=$GITHUB_TOKEN
+  if [[ -z $token && -f $ENV_FILE ]]; then
+    token=$(env_get GITHUB_TOKEN 2>/dev/null) || token=""
+  fi
+  [[ -n $token ]] || return 1
+  printf 'http.extraheader=AUTHORIZATION: basic %s' "$(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n')"
+}
+
+gitc() {
+  local header
+  if header=$(git_header); then
+    git -c safe.directory="$INSTALL_DIR" -c "$header" -C "$INSTALL_DIR" "$@"
+  else
+    git -c safe.directory="$INSTALL_DIR" -C "$INSTALL_DIR" "$@"
+  fi
+}
 
 fetch_code() {
-  local current
+  local current header
   local -a clone=(git clone)
+  if header=$(git_header); then
+    clone=(git -c "$header" clone)
+  fi
   step "Downloading SpeedVipBot"
   export GIT_TERMINAL_PROMPT=0
   if [[ -d $INSTALL_DIR/.git ]]; then
@@ -788,6 +810,21 @@ setup_seller() {
     fi
     env_set LICENSE_SIGNING_KEY "$key"
     ok "Seller signing key saved: this bot runs without a license and serves the license server."
+  fi
+  if [[ -n $GITHUB_TOKEN ]]; then
+    env_set GITHUB_TOKEN "$GITHUB_TOKEN"
+    ok "GitHub token saved: updates can be fetched from your private repository."
+  elif [[ $MODE == git && $NONINTERACTIVE != 1 && -z $(env_get GITHUB_TOKEN) ]]; then
+    local token=""
+    info "If your GitHub repository is PRIVATE, paste a token with read access so this bot can update"
+    info "(leave empty if the repository is public):"
+    ask token "GitHub token (optional): "
+    token=${token//[[:space:]]/}
+    if [[ -n $token ]]; then
+      env_set GITHUB_TOKEN "$token"
+      GITHUB_TOKEN=$token
+      ok "GitHub token saved."
+    fi
   fi
   setup_license_server
 }
