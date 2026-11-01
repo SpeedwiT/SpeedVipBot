@@ -341,14 +341,23 @@ async def check(request: web.Request, app: App, data: dict[str, Any]) -> web.Res
         return _error("bad_request")
     wanted = {int(n) for n in nonces[:200] if isinstance(n, int)}
     revoked: list[int] = []
+    reasons: dict[str, dict[str, str]] = {}
     async with app.session_factory() as session:
         rows = (await session.execute(select(IssuedBotLicense).where(IssuedBotLicense.nonce.in_(wanted)))).scalars().all()
         for row in rows:
-            if row.revoked or (row.bound_bot_id is not None and row.bound_bot_id != bot_id):
+            if row.revoked:
                 revoked.append(row.nonce)
+                reasons[str(row.nonce)] = {"why": "revoked", "note": row.revoke_reason or ""}
+            elif row.bound_bot_id is not None and row.bound_bot_id != bot_id:
+                revoked.append(row.nonce)
+                reasons[str(row.nonce)] = {"why": "used", "note": ""}
             elif row.bound_bot_id == bot_id:
                 row.last_check_at = bl.now()
                 row.last_ip = _ip(request)
+        # codes this server does not know: deleted by the seller (or issued by a server that is gone)
+        for nonce in sorted(wanted - {row.nonce for row in rows}):
+            revoked.append(nonce)
+            reasons[str(nonce)] = {"why": "deleted", "note": ""}
         # renewals bought for this bot that it has not activated yet (it activates them on this answer)
         renewals = (
             await session.execute(
@@ -365,7 +374,8 @@ async def check(request: web.Request, app: App, data: dict[str, Any]) -> web.Res
     key = bl.signing_key(app)
     assert key is not None
     result = bl.sign_message(key, {"kind": "check", "bot_id": bot_id, "challenge": challenge, "revoked": revoked,
-                                   "lock": "", "codes": list(renewals), "vendor_bot": request.app[VENDOR_KEY],
+                                   "reasons": reasons, "lock": "", "codes": list(renewals),
+                                   "vendor_bot": request.app[VENDOR_KEY], "servers": await public_urls(app),
                                    "ts": int(time.time())})
     return _json_response({"ok": True, "result": result})
 
@@ -383,8 +393,13 @@ async def version(request: web.Request, app: App, data: dict[str, Any]) -> web.R
     return _json_response({"ok": True, "build": build})
 
 
+_public: dict[int, str] = {}  # id(app) -> address set in the panel / found automatically (sync access)
+
+
 def public_url(app: App, request: web.Request | None = None) -> str:
-    url = (app.config.license_public_url or "").strip().rstrip("/")
+    """Address customers use: the domain/address set in the panel, else LICENSE_PUBLIC_URL from .env with the
+    IP found automatically (when the server's IP changed), else the address the request came to."""
+    url = _public.get(id(app)) or (app.config.license_public_url or "").strip().rstrip("/")
     if url:
         return url
     if request is not None:
@@ -392,9 +407,100 @@ def public_url(app: App, request: web.Request | None = None) -> str:
     return ""
 
 
+async def load_public_url(app: App) -> str:
+    """Refresh the cached public address from the settings (panel / automatic IP detection)."""
+    from app.services.settings import K
+
+    url = str(await app.settings.get(K.LICENSE_PUBLIC_URL) or "").strip().rstrip("/")
+    if not url:
+        detected = str(await app.settings.get(K.LICENSE_DETECTED_IP) or "")
+        configured = (app.config.license_public_url or "").strip().rstrip("/")
+        if detected:
+            url = with_host(configured, detected) if configured else f"http://{detected}:{app.config.license_server_port}"
+    if url:
+        _public[id(app)] = url
+    else:
+        _public.pop(id(app), None)
+    return public_url(app)
+
+
+def with_host(url: str, host: str) -> str:
+    """`url` with its host replaced (only when the host is an IP address: a domain is kept)."""
+    from urllib.parse import urlsplit, urlunsplit
+
+    parts = urlsplit(url)
+    if not parts.hostname or not _is_ip(parts.hostname):
+        return url
+    netloc = host if parts.port is None else f"{host}:{parts.port}"
+    return urlunsplit((parts.scheme, netloc, parts.path, "", "")).rstrip("/")
+
+
+def _is_ip(value: str) -> bool:
+    import ipaddress
+
+    try:
+        ipaddress.ip_address(value.strip("[]"))
+    except ValueError:
+        return False
+    return True
+
+
+async def public_urls(app: App) -> list[str]:
+    """Every address of this server customers may use (sent, signed, with each check answer)."""
+    from app.services.settings import K
+
+    urls: list[str] = []
+    configured = (app.config.license_public_url or "").strip().rstrip("/")
+    detected = str(await app.settings.get(K.LICENSE_DETECTED_IP) or "")
+    for url in (await load_public_url(app), configured, with_host(configured, detected) if configured and detected else ""):
+        if url and url not in urls:
+            urls.append(url)
+    return urls
+
+
 def install_command(app: App) -> str | None:
     url = public_url(app)
     return f"bash <(curl -fsSL {url}/install)" if url else None
+
+
+IP_SOURCES = ("https://api.ipify.org", "https://ifconfig.me/ip", "https://icanhazip.com", "https://ipv4.icanhazip.com",
+              "https://checkip.amazonaws.com")
+
+
+async def detect_public_ip(app: App) -> str | None:
+    """This server's public IPv4 address: asked from several services, the answer most of them agree on."""
+    import asyncio
+    from collections import Counter
+
+    import aiohttp
+
+    async def ask(url: str) -> str | None:
+        try:
+            async with app.http.get(url, timeout=aiohttp.ClientTimeout(total=8)) as response:
+                text = (await response.text()).strip()
+        except Exception:
+            return None
+        return text if _is_ip(text) and ":" not in text else None
+
+    answers = [a for a in await asyncio.gather(*(ask(u) for u in IP_SOURCES)) if a]
+    if not answers:
+        return None
+    ip, votes = Counter(answers).most_common(1)[0]
+    return ip if votes >= min(2, len(answers)) else None
+
+
+async def refresh_public_ip(app: App) -> tuple[str | None, bool]:
+    """Detect the public IP; store it when it changed. Returns (ip, changed)."""
+    from app.services.settings import K
+
+    ip = await detect_public_ip(app)
+    if ip is None:
+        return None, False
+    changed = ip != await app.settings.get(K.LICENSE_DETECTED_IP)
+    if changed:
+        await app.settings.set(K.LICENSE_DETECTED_IP, ip)
+    await load_public_url(app)
+    return ip, changed
 
 
 def create_web_app(app: App, vendor_bot: str = "") -> web.Application:
@@ -415,6 +521,7 @@ async def start(app: App, vendor_bot: str = "") -> web.AppRunner | None:
     """Start the license server in the bot process when this is the seller's bot."""
     if not bl.is_vendor(app):
         return None
+    await load_public_url(app)
     runner = web.AppRunner(create_web_app(app, vendor_bot or ""), access_log=None)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", app.config.license_server_port)  # noqa: S104 - served to customers

@@ -100,6 +100,11 @@ class K:
     BOT_REMOTE_LOCK = "bot_remote_lock"  # locked by the seller's license server ("" = not locked, else reason)
     BOT_LICENSE_CHECK = "bot_license_check"  # {"at": iso, "ok": bool, "error": str} of the last online check
     BOT_VENDOR_BOT = "bot_vendor_bot"  # customer bots: the seller's bot username (learned from the license server)
+    BOT_LICENSE_VERIFIED_AT = "bot_license_verified_at"  # unix time of the last signed answer of the license server
+    BOT_LICENSE_STATE = "bot_license_state"  # {"why": revoked | deleted | used, "note": str} when all codes are void
+    BOT_LICENSE_SERVERS = "bot_license_servers"  # customer bots: license server addresses (learned / entered)
+    LICENSE_PUBLIC_URL = "license_public_url"  # seller: public address of the license server (domain or detected IP)
+    LICENSE_DETECTED_IP = "license_detected_ip"  # seller: last public IP found automatically
     BOT_SHOP_INFO = "bot_shop_info"  # seller's bot: text of the «خرید ربات» screen
     UPDATE_PENDING = "update_pending"  # in-bot updater: {"id", "action", "by"} of the request being processed
 
@@ -193,6 +198,11 @@ DEFAULTS: dict[str, Any] = {
     K.BOT_REMOTE_LOCK: "",
     K.BOT_LICENSE_CHECK: {},
     K.BOT_VENDOR_BOT: "",
+    K.BOT_LICENSE_VERIFIED_AT: 0,
+    K.BOT_LICENSE_STATE: {},
+    K.BOT_LICENSE_SERVERS: [],
+    K.LICENSE_PUBLIC_URL: "",
+    K.LICENSE_DETECTED_IP: "",
     K.BOT_SHOP_INFO: (
         "🤖 <b>ربات فروشگاهی SpeedVipBot</b>\n\n"
         "فروش خودکار VPN، سرور مجازی، دامنه، پنل نمایندگی و خدمات مجازی با پنل مدیریت کامل داخل تلگرام.\n"
