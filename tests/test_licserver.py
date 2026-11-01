@@ -254,3 +254,29 @@ async def test_locked_screen_buttons(customer, app, session, mock_session):
     assert labels[0] == t.BTN_BL_EXTEND and t.BTN_BL_NEW in labels
     markup = kb.activation(None, reason="offline", support_link=None)
     assert t.BTN_BL_SERVER in [b.text for row in markup.inline_keyboard for b in row]
+
+
+async def test_package_ships_bytecode_not_source(server, app, session, tmp_path):
+    import tarfile
+
+    item = await issue(app, session)
+    response = await server.post("/api/v1/package", json={"code": item.code})
+    assert response.status == 200
+    with tarfile.open(fileobj=io.BytesIO(await response.read())) as tar:
+        names = tar.getnames()
+        tar.extractall(tmp_path)  # noqa: S202 - our own freshly built package in a temp dir
+    app_files = [n for n in names if n.startswith("SpeedVipBot/app/")]
+    assert app_files, "the package has no app/ files"
+    assert not any(n.endswith(".py") for n in app_files), "source .py leaked into the customer package"
+    assert any(n.endswith(".pyc") for n in app_files)
+    assert "SpeedVipBot/app/__init__.pyc" in names
+    assert "SpeedVipBot/docker-compose.yml" in names  # non-app files stay as-is
+
+    # the shipped bytecode is importable (same interpreter the delivered image runs)
+    import importlib.util
+
+    pyc = tmp_path / "SpeedVipBot" / "app" / "__init__.pyc"
+    spec = importlib.util.spec_from_file_location("shipped_app", pyc)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.__version__ == "1.0.0"

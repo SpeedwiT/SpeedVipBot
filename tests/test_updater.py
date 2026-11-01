@@ -106,3 +106,34 @@ async def test_only_super_admins_and_creators(admin, app, dirs, session):
     panel_admin = admin.as_user(4321)
     await panel_admin.click_data(UpCB(action="home"))
     assert t.NOT_ALLOWED in panel_admin.alerts()
+
+
+async def test_auto_check_notifies_admins_once_per_build(app, bot, dirs, mock_session):
+    from aiogram.methods import SendMessage
+
+    from app.jobs.updater import auto_check
+
+    control, _ = dirs
+    app.config = app.config.model_copy(update={"license_signing_key": None})  # a customer bot (not the seller)
+    (control / "agent.json").write_text("{}")  # the host agent is installed
+    import app.services.botlicense as bl
+    bl._vendor_keys.clear()
+    assert await auto_check({"app": app}) is True
+    request = json.loads((control / "request.json").read_text())
+    assert request["action"] == "check"
+
+    # the agent answers that a new build is available -> the watcher notifies the admins
+    write_status(control, id=request["id"], current="aaa1111", latest="bbb2222")
+    assert await update_watch({"app": app, "bot": bot}) is True
+    notes = [r for r in mock_session.requests if isinstance(r, SendMessage) and "نسخه‌ی جدید" in r.text]
+    assert len(notes) == 1 and "bbb2222" in notes[0].text
+
+    # the same build is not announced twice
+    await updater.send_request(app, "check", 0)
+    write_status(control, id=(await updater.pending(app))["id"], current="aaa1111", latest="bbb2222")
+    await update_watch({"app": app, "bot": bot})
+    notes = [r for r in mock_session.requests if isinstance(r, SendMessage) and "نسخه‌ی جدید" in r.text]
+    assert len(notes) == 1
+
+    # a throttle stops a second check too soon
+    assert await auto_check({"app": app}) is False

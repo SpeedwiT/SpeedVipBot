@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+BTN_UP_OPEN = "بخش آپدیت ⬆️"
 BTN_UP_CHECK = "بررسی آپدیت جدید 🔍"
 BTN_UP_INSTALL = "نصب آپدیت ⬆️"
 BTN_UP_CONFIRM = "بله، آپدیت شود ✅"
@@ -55,3 +56,10 @@ FAILED = (
     "جزئیات کامل: فایل control/update.log روی سرور."
 )
 TIMEOUT = "⚠️ از سرویس آپدیت سرور جوابی نیامد. روی سرور <code>vipbot agent setup</code> و سپس <code>vipbot update</code> را بزنید."
+
+UPDATE_AVAILABLE = (
+    "⬆️ <b>نسخه‌ی جدید ربات منتشر شد</b>\n\n"
+    "📦 نسخه‌ی فعلی: <code>{current}</code>\n"
+    "🆕 نسخه‌ی جدید: <code>{latest}</code>\n\n"
+    "برای مشاهده‌ی تغییرات و نصب، «بخش آپدیت» را باز کنید."
+)

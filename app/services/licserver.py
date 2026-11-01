@@ -132,25 +132,58 @@ def build_id(source: Path, files: list[Path] | None = None) -> str:
     return digest.hexdigest()[:12]
 
 
-def build_package(source: Path) -> Package:
+def _compiled_payload(source: Path, rel: Path) -> tuple[Path, bytes] | None:
+    """For an `app/**/*.py` file, its bytecode (.pyc) and the path to ship it at, so a customer's server
+    never holds the readable source. The bytecode is built with THIS interpreter, which is the same CPython
+    (python:3.12-slim) the delivered image runs, so it loads without recompiling. Other files are shipped
+    as-is (migrations stay .py: Alembic discovers them by name)."""
+    import py_compile
+    import tempfile
+
+    if rel.parts[0] != "app" or rel.suffix != ".py" or rel.name == "__main__.py":
+        return None  # app.__main__ is never the entry point here; everything else outside app/ stays source
+    out = Path(tempfile.gettempdir()) / f"svb-{os.getpid()}-{rel.name}.pyc"
+    try:
+        py_compile.compile(str(source / rel), cfile=str(out), doraise=True, optimize=0,
+                           invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+        data = out.read_bytes()
+    except (py_compile.PyCompileError, OSError) as exc:
+        raise FileNotFoundError(f"could not compile {rel}: {exc}") from exc
+    finally:
+        out.unlink(missing_ok=True)
+    return rel.with_suffix(".pyc"), data
+
+
+def build_package(source: Path, *, protect: bool = True) -> Package:
     files = source_files(source)
     if not any(str(f) == "docker-compose.yml" for f in files):
         raise FileNotFoundError("docker-compose.yml is missing from the source directory")
     build = build_id(source, files)
     buffer = io.BytesIO()
+    now = int(time.time())
+
+    def add(arcname: str, data: bytes) -> None:
+        info = tarfile.TarInfo(f"SpeedVipBot/{arcname}")
+        info.size = len(data)
+        info.mtime = now
+        info.uid = info.gid = 0
+        info.uname = info.gname = "root"
+        tar.addfile(info, io.BytesIO(data))
+
     with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
         for rel in files:
-            info = tar.gettarinfo(str(source / rel), arcname=f"SpeedVipBot/{rel}")
-            info.uid = info.gid = 0
-            info.uname = info.gname = "root"
-            with open(source / rel, "rb") as handle:
-                tar.addfile(info, handle)
+            compiled = _compiled_payload(source, rel) if protect else None
+            if compiled is not None:
+                arc, data = compiled
+                add(str(arc), data)
+            else:
+                info = tar.gettarinfo(str(source / rel), arcname=f"SpeedVipBot/{rel}")
+                info.uid = info.gid = 0
+                info.uname = info.gname = "root"
+                with open(source / rel, "rb") as handle:
+                    tar.addfile(info, handle)
         for name, content in (("BUILD", build + "\n"), (".install-mode", "package\n")):
-            payload = content.encode()
-            info = tarfile.TarInfo(f"SpeedVipBot/{name}")
-            info.size = len(payload)
-            info.mtime = int(time.time())
-            tar.addfile(info, io.BytesIO(payload))
+            add(name, content.encode())
     return Package(build=build, data=buffer.getvalue(), at=time.monotonic())
 
 

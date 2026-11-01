@@ -213,9 +213,9 @@ class HmPanelClient(BearerPanelClient):
             "total": int(spec.data_limit_bytes or 0),
             "expiryTime": to_ms(spec.expire_at) if spec.expire_at else 0,
             "limitIp": int(spec.user_limit or 0),
+            # the config name the customer sees: the username they chose (or the random one), not a tag
+            "remark": spec.username[:200],
         }
-        if spec.note:
-            payload["remark"] = spec.note[:200]
         resp = await self._call("POST", f"{self.api}/clients", json_body=payload)
         if not resp.ok:
             raise self._fail(resp, "create client")
