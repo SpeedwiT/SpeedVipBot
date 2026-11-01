@@ -598,3 +598,35 @@ async def traces(app: App, user_id: int, limit: int = 15) -> list[dict[str, Any]
         except (TypeError, ValueError):
             continue
     return out
+
+
+# ============================================================================= automatic self-healing
+
+# Fixes safe to apply on a schedule without a person watching. "restart" (recreate every container) is
+# left out: it is disruptive, so the owner is told and taps it. "worker" is in: it self-heals and waits.
+AUTO_FIX_KEYS = ("migrate", "settings", "payments", "emojis", "unblock", "invoices", "worker")
+HEAL_THROTTLE = 3600  # at most one automatic attempt per problem kind per hour
+HEAL_KEY = "vipbot:diag:heal:{key}"
+
+
+async def auto_heal(app: App, bot: Any) -> tuple["Report", list[tuple[str, str]], list[Check]]:
+    """Run every check, apply the safe automatic fixes, and report what was fixed and what still needs a
+    person. Returns (report, [(title, message)] fixed, [checks needing attention])."""
+    report = await run_checks(app, bot)
+    fixed: list[tuple[str, str]] = []
+    manual: list[Check] = []
+    order = {key: i for i, key in enumerate(AUTO_FIX_KEYS)}
+    for check in sorted(report.fixable, key=lambda c: order.get(c.fix or "", 99)):
+        key = check.fix or ""
+        if key not in AUTO_FIX_KEYS:
+            manual.append(check)
+            continue
+        try:
+            if not await app.redis.set(HEAL_KEY.format(key=key), 1, nx=True, ex=HEAL_THROTTLE):
+                manual.append(check)  # tried recently; do not hammer it
+                continue
+        except Exception:
+            pass
+        ok, message = await apply_fix(app, bot, key)
+        (fixed if ok else manual).append((check.title, message) if ok else check)
+    return report, fixed, manual
