@@ -554,7 +554,10 @@ async def start(app: App, vendor_bot: str = "") -> web.AppRunner | None:
     """Start the license server in the bot process when this is the seller's bot."""
     if not bl.is_vendor(app):
         return None
-    await load_public_url(app)
+    try:
+        await load_public_url(app)
+    except Exception:  # a settings hiccup must never stop the license server from listening
+        logger.warning("Could not load the public license-server address", exc_info=True)
     runner = web.AppRunner(create_web_app(app, vendor_bot or ""), access_log=None)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", app.config.license_server_port)  # noqa: S104 - served to customers
