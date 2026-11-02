@@ -37,6 +37,11 @@ async def license_required(request: Request):
 async def shop(kind: str, request: Request, session: AsyncSession = Depends(get_session)):
     if kind not in store.SHOP_KINDS:
         return page(request, "shop/list.html", kind=None, cats=[], prods=[], meta=None)
+    if kind == "domain":
+        from app.services import domains as dsvc
+        tlds = await dsvc.active_tlds(session)
+        return page(request, "shop/domain.html", kind=kind, meta=store.KIND_META[kind], tlds=tlds,
+                    err=request.query_params.get("err", ""))
     cats = await store.categories(session, kind)
     prods = await store.products(session, kind=kind)
     by_cat: dict[int | None, list] = {}

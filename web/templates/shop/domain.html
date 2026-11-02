@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% from "partials/logos.html" import domain as domain_ic %}
+{% block title %}{{ t('kind_domain') }} — {{ brand.site_brand }}{% endblock %}
+{% block content %}
+<section class="mx-auto max-w-4xl px-4 pt-12 pb-16 text-center" x-data="domainSearch()">
+  <div class="flex flex-col items-center gap-3 mb-8" data-reveal>
+    <div class="h-16 w-16 grid place-items-center rounded-2xl glass text-[color:var(--a)] icon-tile">{{ domain_ic("h-8 w-8") }}</div>
+    <h1 class="text-3xl font-black">{{ t('domain_title') }}</h1>
+    <p class="text-muted text-sm">{{ t('domain_sub') }}</p>
+  </div>
+
+  {% if err %}<div class="mb-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm px-4 py-3">{{ t('domain_err_'~err) if err in ['invalid','tld','duplicate','error'] else t('domain_err_error') }}</div>{% endif %}
+
+  <!-- search -->
+  <form @submit.prevent="check()" class="panel rounded-2xl p-2 flex items-center gap-2 max-w-xl mx-auto mb-4" data-reveal>
+    <input x-model="q" dir="ltr" placeholder="example.com" class="flex-1 bg-transparent px-4 py-3 outline-none ltr text-left">
+    <button class="rounded-xl px-6 py-3 btn-grad shrink-0" :disabled="busy"><span x-show="!busy">{{ t('domain_check') }}</span><span x-show="busy" x-cloak>…</span></button>
+  </form>
+
+  <!-- result -->
+  <div x-show="res" x-cloak class="max-w-xl mx-auto mb-10" data-reveal>
+    <div class="panel neon-edge rounded-2xl p-5 flex items-center justify-between gap-3">
+      <div class="text-start">
+        <div class="font-bold ltr text-left" x-text="res && res.domain"></div>
+        <div class="text-xs mt-1" :class="res && res.available===true ? 'text-emerald-300' : (res && res.available===false ? 'text-rose-300' : 'text-muted')"
+             x-text="res ? (res.available===true ? '{{ t('domain_available') }}' : (res.available===false ? '{{ t('domain_taken') }}' : '{{ t('domain_unknown') }}')) : ''"></div>
+      </div>
+      <template x-if="res && res.ok && res.available!==false">
+        <form method="post" action="/shop/domain/buy" class="flex items-center gap-3">
+          <input type="hidden" name="domain" :value="res.ascii">
+          <input type="hidden" name="years" value="1">
+          <div class="gold font-black whitespace-nowrap" x-text="res.priceLabel"></div>
+          <button class="rounded-xl px-5 py-2.5 btn-grad text-sm">{{ t('buy') }}</button>
+        </form>
+      </template>
+      <template x-if="res && !res.ok">
+        <div class="text-xs text-rose-300" x-text="res.error==='tld' ? '{{ t('domain_err_tld') }}' : '{{ t('domain_err_invalid') }}'"></div>
+      </template>
+    </div>
+  </div>
+
+  <!-- TLD price list -->
+  {% if tlds %}
+  <h2 class="text-lg font-bold mb-4" data-reveal>{{ t('domain_prices') }}</h2>
+  <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3" data-reveal-group>
+    {% for tl in tlds %}
+    <button type="button" @click="q = q.split('.')[0] ? q.split('.')[0]+'.{{ tl.tld }}' : 'example.{{ tl.tld }}'; check()"
+            class="panel rounded-2xl p-4 card-hover text-center" data-reveal>
+      <div class="font-black text-lg gradient-text ltr">.{{ tl.tld }}</div>
+      <div class="text-xs text-muted mt-1">{{ tl.register_price|toman }}</div>
+    </button>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="glass rounded-3xl p-10 text-center text-muted" data-reveal>{{ t('no_products') }}</div>
+  {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+function domainSearch(){
+  const fmt=new Intl.NumberFormat(document.documentElement.lang==='fa'?'fa-IR':'en-US');
+  const toman={{ t('toman_suffix')|tojson }};
+  return {
+    q:'', busy:false, res:null,
+    async check(){
+      const d=this.q.trim(); if(!d||this.busy) return; this.busy=true; this.res=null;
+      try{
+        const r=await fetch('/shop/domain/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({domain:d})});
+        const j=await r.json();
+        if(j.ok){ j.priceLabel=fmt.format(j.price)+' '+toman; }
+        this.res=j;
+      }catch(e){ this.res={ok:false,error:'invalid'}; }
+      this.busy=false;
+    }
+  };
+}
+</script>
+{% endblock %}

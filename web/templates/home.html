@@ -95,15 +95,15 @@
 <!-- ===== Contact ===== -->
 {% set ct = brand.contact or {} %}
 {% if ct.email or ct.channel or ct.shop_bot or ct.admin or brand.site_support %}
-<section class="mx-auto max-w-5xl px-4 py-12">
+<section class="mx-auto max-w-3xl px-4 py-12">
   <div class="panel neon-edge rounded-3xl p-8 text-center" data-reveal>
     <h2 class="text-2xl font-black mb-2">{{ t('contact_title') }}</h2>
     <p class="text-muted mb-6">{{ t('contact_sub') }}</p>
-    <div class="flex flex-wrap items-center justify-center gap-3">
-      {% if ct.admin or brand.site_support %}<a href="https://t.me/{{ (ct.admin or brand.site_support)|replace('@','') }}" class="inline-flex items-center gap-2 glass rounded-2xl px-5 py-3 feat-pop">{{ telegram("h-5 w-5") }}<span>{{ t('support_online') }}</span></a>{% endif %}
-      {% if ct.channel %}<a href="https://t.me/{{ ct.channel|replace('@','') }}" class="inline-flex items-center gap-2 glass rounded-2xl px-5 py-3 feat-pop">{{ telegram("h-5 w-5") }}<span>{{ t('channel') }}</span></a>{% endif %}
-      {% if ct.shop_bot %}<a href="https://t.me/{{ ct.shop_bot|replace('@','') }}" class="inline-flex items-center gap-2 glass rounded-2xl px-5 py-3 feat-pop">{{ telegram("h-5 w-5") }}<span>{{ t('shop_bot') }}</span></a>{% endif %}
-      {% if ct.email %}<a href="mailto:{{ ct.email }}" class="inline-flex items-center gap-2 glass rounded-2xl px-5 py-3 feat-pop">{{ email_ic("h-5 w-5") }}<span class="ltr">{{ ct.email }}</span></a>{% endif %}
+    <div class="grid grid-cols-2 sm:grid-cols-2 gap-3 max-w-md mx-auto">
+      {% if ct.admin or brand.site_support %}<a href="https://t.me/{{ (ct.admin or brand.site_support)|replace('@','') }}" class="flex items-center justify-center gap-2 glass rounded-2xl px-4 py-3 feat-pop text-sm">{{ telegram("h-5 w-5 shrink-0") }}<span class="truncate">{{ t('support_online') }}</span></a>{% endif %}
+      {% if ct.channel %}<a href="https://t.me/{{ ct.channel|replace('@','') }}" class="flex items-center justify-center gap-2 glass rounded-2xl px-4 py-3 feat-pop text-sm">{{ telegram("h-5 w-5 shrink-0") }}<span class="truncate">{{ t('channel') }}</span></a>{% endif %}
+      {% if ct.shop_bot %}<a href="https://t.me/{{ ct.shop_bot|replace('@','') }}" class="flex items-center justify-center gap-2 glass rounded-2xl px-4 py-3 feat-pop text-sm">{{ telegram("h-5 w-5 shrink-0") }}<span class="truncate">{{ t('shop_bot') }}</span></a>{% endif %}
+      {% if ct.email %}<a href="mailto:{{ ct.email }}" class="flex items-center justify-center gap-2 glass rounded-2xl px-4 py-3 feat-pop text-sm">{{ email_ic("h-5 w-5 shrink-0") }}<span class="truncate ltr">{{ ct.email }}</span></a>{% endif %}
     </div>
   </div>
 </section>
