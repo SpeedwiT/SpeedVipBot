@@ -59,10 +59,13 @@ async def branding(request: Request, saved: int = 0, session: AsyncSession = Dep
     values = {k: await store.get_setting(session, k, "") for k in BRAND_FIELDS}
     contact = await store.get_setting(session, "site_contact", {}) or {}
     sections = await store.get_setting(session, "site_sections", {}) or {}
+    stats = await store.get_setting(session, "site_stats", {}) or {}
+    stats = {"uptime": stats.get("uptime", "99.9"), "orders": stats.get("orders", 0),
+             "users": stats.get("users", 0), "auto": bool(stats.get("auto", True))}
     return page(request, "admin/branding.html", values=values, contact=contact,
                 sections={s: bool(sections.get(s, True)) for s in br.SECTIONS},
                 fonts=br.FONTS, presets=br.LOGO_PRESETS, all_sections=br.SECTIONS,
-                palettes=br.PALETTES, saved=bool(saved), admin=True)
+                palettes=br.PALETTES, stats=stats, saved=bool(saved), admin=True)
 
 
 @router.post("/branding", response_class=HTMLResponse)
@@ -90,6 +93,13 @@ async def save_branding(request: Request, session: AsyncSession = Depends(get_se
     await adm.set_setting(session, "site_contact", {k: v for k, v in contact.items() if v})
     sections = {s: (form.get(f"section_{s}") == "on") for s in br.SECTIONS}
     await adm.set_setting(session, "site_sections", sections)
+    # Hero stats: owner-set numbers + an "auto-sync from real orders/users" switch.
+    await adm.set_setting(session, "site_stats", {
+        "uptime": (form.get("stats_uptime") or "99.9").strip()[:8],
+        "orders": _int(form.get("stats_orders", "0")),
+        "users": _int(form.get("stats_users", "0")),
+        "auto": form.get("stats_auto") == "on",
+    })
     await session.commit()
     return RedirectResponse("/admin/branding?saved=1", status_code=303)
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Category, PaymentCard, Product, Service, Setting, User
@@ -96,6 +96,35 @@ async def user_services(session: AsyncSession, user_id: int) -> list[Service]:
         select(Service).where(Service.user_id == user_id).order_by(Service.id.desc())
     )
     return list(rows.scalars().all())
+
+
+async def domain_selling(session: AsyncSession) -> bool:
+    """Domains are sold by TLD search (not by stocked products), so the shop shows the domain card
+    whenever at least one TLD is active — independent of whether any `domain` product exists."""
+    try:
+        from app.services import domains as dsvc
+        return bool(await dsvc.active_tlds(session))
+    except Exception:
+        return False
+
+
+async def home_kinds(session: AsyncSession) -> list[str]:
+    """Kinds to show on the home page: everything in stock, plus `domain` when TLD selling is on."""
+    kinds = await kinds_in_stock(session)
+    if "domain" not in kinds and await domain_selling(session):
+        kinds = [*kinds, "domain"]
+    # keep the canonical order
+    return [k for k in SHOP_KINDS if k in set(kinds)]
+
+
+async def live_stats(session: AsyncSession) -> dict[str, int]:
+    """Real counts for the hero stats, synced from the shared database."""
+    from app.db.models import Invoice
+    orders = (await session.execute(
+        select(func.count()).select_from(Invoice).where(Invoice.kind == "purchase", Invoice.status == "paid")
+    )).scalar_one() or 0
+    users = (await session.execute(select(func.count()).select_from(User))).scalar_one() or 0
+    return {"orders": int(orders), "users": int(users)}
 
 
 async def featured(session: AsyncSession) -> list[Category]:

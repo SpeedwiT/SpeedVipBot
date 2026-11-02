@@ -97,6 +97,19 @@
     </div>
   </div>
 
+  <div class="text-sm text-slate-300">آمار صفحه اصلی
+    <div class="mt-2 grid grid-cols-3 gap-3">
+      <label class="text-xs text-muted">آپ‌تایم (٪)
+        <input name="stats_uptime" value="{{ stats.uptime }}" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-3 py-2.5 outline-none ltr"></label>
+      <label class="text-xs text-muted">سفارش‌های موفق
+        <input name="stats_orders" value="{{ stats.orders }}" inputmode="numeric" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-3 py-2.5 outline-none ltr"></label>
+      <label class="text-xs text-muted">کاربران فعال
+        <input name="stats_users" value="{{ stats.users }}" inputmode="numeric" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-3 py-2.5 outline-none ltr"></label>
+    </div>
+    <label class="mt-3 flex items-center gap-2"><input type="checkbox" name="stats_auto" {{ 'checked' if stats.auto }} class="h-4 w-4">
+      <span>سینک خودکار از روی خریدها و کاربران واقعی (عدد واقعی اگر بزرگ‌تر بود نمایش داده می‌شود)</span></label>
+  </div>
+
   <button class="rounded-2xl px-6 py-3 font-bold text-white btn-glow justify-self-start" style="background:linear-gradient(135deg,var(--b),var(--a))">ذخیره تغییرات</button>
 </form>
 {% endblock %}

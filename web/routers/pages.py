@@ -15,14 +15,37 @@ router = APIRouter()
 
 @router.get("/", response_class=HTMLResponse)
 async def home(request: Request, session: AsyncSession = Depends(get_session)):
-    kinds = await store.kinds_in_stock(session)
+    kinds = await store.home_kinds(session)
     # A handful of products to showcase on the home page (cheapest first across kinds).
     featured = []
-    for k in (kinds or []):
+    for k in kinds:
+        if k == "domain":
+            continue
         items = await store.products(session, kind=k)
         featured.extend(items[:2])
     featured = sorted(featured, key=lambda p: p.price)[:6]
-    return page(request, "home.html", shop_kinds=kinds or list(store.SHOP_KINDS), featured=featured)
+    stats = await _hero_stats(session)
+    return page(request, "home.html", shop_kinds=kinds or list(store.SHOP_KINDS), featured=featured, stats=stats)
+
+
+async def _hero_stats(session: AsyncSession) -> dict:
+    """Hero numbers: owner-set values, or live counts synced from real orders/users when 'auto' is on."""
+    from app.services.settings import K
+    from web.runtime import get_app
+    cfg = {}
+    try:
+        cfg = dict(await get_app().settings.get(K.SITE_STATS) or {})
+    except Exception:
+        cfg = {}
+    uptime = str(cfg.get("uptime") or "99.9")
+    orders = int(cfg.get("orders") or 0)
+    users = int(cfg.get("users") or 0)
+    if cfg.get("auto", True):
+        live = await store.live_stats(session)
+        # Show whichever is larger so a freshly-installed site still looks established, then grows for real.
+        orders = max(orders, live["orders"])
+        users = max(users, live["users"])
+    return {"uptime": uptime, "orders": orders, "users": users}
 
 
 @router.get("/license", response_class=HTMLResponse)

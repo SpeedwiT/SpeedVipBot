@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 
 from aiogram.fsm.storage.redis import DefaultKeyBuilder, RedisStorage
@@ -36,6 +37,12 @@ async def main() -> None:
     watcher = None
     try:
         me = await bot.get_me()
+        # Remember our own @username so the website's Telegram-login widget can use it (shared settings).
+        if me.username:
+            from app.services.settings import K as _K
+            with contextlib.suppress(Exception):
+                if (await app.settings.get(_K.BOT_USERNAME)) != me.username:
+                    await app.settings.set(_K.BOT_USERNAME, me.username)
         await botlicense.auto_activate(app, me.username)  # LICENSE_CODE from the installer
         license_server = await licserver.start(app, me.username or "")  # seller's bot only
         watcher = license_watch.start(app, bot)  # online license checks / the seller's public IP
