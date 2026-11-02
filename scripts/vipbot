@@ -2566,6 +2566,7 @@ web_compose() {
   case $mode in
     tls) profiles=(--profile tls) ;;
     tunnel) profiles=(--profile tunnel) ;;
+    *) files+=(-f "$DIR/docker-compose.web.ports.yml") ;;  # plain mode: publish the port on the host
   esac
   docker compose --project-directory "$DIR" "${files[@]}" "${profiles[@]}" "$@"
 }
@@ -2593,7 +2594,17 @@ web_up() {
   require_docker
   info "Building the website image (first time can take a couple of minutes)..."
   web_compose build web || die "Could not build the website image."
-  web_compose up -d web || die "Could not start the website."
+  if ! web_compose up -d web; then
+    local port
+    port=$(env_get WEB_PORT 8080)
+    err "Could not start the website."
+    if [[ $(env_get WEB_TLS_MODE none) == none ]]; then
+      warn "Port $port may already be in use. Pick a free port and try again:"
+      warn "  vipbot web port <number> && vipbot web up"
+      warn "Or use a domain (no host port needed): vipbot web domain <domain>"
+    fi
+    return 1
+  fi
   local mode
   mode=$(env_get WEB_TLS_MODE none)
   case $mode in

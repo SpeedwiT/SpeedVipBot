@@ -22,8 +22,8 @@ services:
       TZ: ${TIMEZONE:-Asia/Tehran}
     expose:
       - "8080"
-    ports:
-      - "${WEB_PORT:-8080}:8080"
+    # The host port is published only in plain mode (via docker-compose.web.ports.yml). Behind Caddy
+    # (tls) or a Cloudflare tunnel the app port stays internal, so it never clashes with a busy host port.
     depends_on:
       postgres:
         condition: service_healthy
