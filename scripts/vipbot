@@ -43,6 +43,7 @@ readonly -a BACKUP_TOOL=(python -m app.tools.backup)
 
 INTERACTIVE=0
 ASSUME_YES=0
+PULL_BASE=""   # non-empty (set by `update --pull-base`) forces `docker compose build --pull`
 CHOICE=""
 LAST_BACKUP=""
 LAST_BACKUP_NAME=""
@@ -1875,7 +1876,10 @@ DEPLOY_STARTED=0
 deploy_stack() {
   DEPLOY_STARTED=0
   info "Building the Docker image (this can take a few minutes) ..."
-  if ! compose build --pull; then
+  # No --pull on routine rebuilds: Docker still pulls any missing base image, but it does not
+  # re-download base images that are already present, so updates are much faster. Refresh the
+  # base images deliberately with: vipbot update --pull-base  (or `docker compose build --pull`).
+  if ! compose build ${PULL_BASE:+--pull}; then
     err "The Docker build failed (see the output above)."
     return 1
   fi
@@ -2897,7 +2901,7 @@ Commands:
   backup [send]           Create a backup (send: also send it to Telegram)
   restore <file> [--yes]  Restore a backup (a name in backups/ or a path; --yes: do not ask)
   import <path|url>       Add a backup file from this server or download it
-  update [--yes]          Update to the latest version (--yes: do not ask)
+  update [--yes] [--pull-base]  Update to the latest version (--yes: do not ask; --pull-base: also refresh Docker base images)
   agent [setup]           Process a request of the bot's in-bot updater (setup: install the agent)
   logs [service]          Follow the logs of bot, worker, postgres, redis, migrate or all (default)
   restart                 Recreate the bot and worker containers (applies .env changes)
@@ -2964,9 +2968,12 @@ main() {
       info "Restore it with: vipbot restore $(basename -- "$IMPORTED")"
       ;;
     update)
-      if [[ ${1:-} == --yes || ${1:-} == -y ]]; then
-        ASSUME_YES=1
-      fi
+      for arg in "$@"; do
+        case $arg in
+          --yes | -y) ASSUME_YES=1 ;;
+          --pull-base) PULL_BASE=yes ;;
+        esac
+      done
       preflight
       action_update
       ;;

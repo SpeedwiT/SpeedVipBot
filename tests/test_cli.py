@@ -1108,7 +1108,7 @@ def test_update_installs_new_commits_and_restarts_the_cli(repo_cli: tuple[Cli, P
     assert "SpeedVipBot updated: v1.2.0" in out and "-> v1.0.1" in out
     calls = cli.compose()
     backup = ["exec", "-T", "-u", "vipbot", "bot", *TOOL, "create", "--source", "cli"]
-    order = [backup, ["build", "--pull"], ["up", "-d", "--remove-orphans"]]
+    order = [backup, ["build"], ["up", "-d", "--remove-orphans"]]
     assert [c for c in calls if c in order] == order
     assert ["image", "prune", "-f"] in docker_calls(cli.state)
     assert "The bot and the worker are running." in out
@@ -1136,9 +1136,18 @@ def test_update_when_already_up_to_date(repo_cli: tuple[Cli, Path]) -> None:
     assert "1) Rebuild anyway" in result.stdout
     assert not cli.compose()
     result = cli.run(input="3\n1\n0\n")
-    assert ["build", "--pull"] in cli.compose()
+    # Routine rebuilds skip --pull so they stay fast (Docker still pulls any missing base image).
+    assert ["build"] in cli.compose()
+    assert ["build", "--pull"] not in cli.compose()
     assert "Rebuilt and restarted v1.2.0." in result.stdout
     assert cli.run("update", "--yes").returncode == 0
+
+
+def test_update_pull_base_refreshes_docker_base_images(repo_cli: tuple[Cli, Path]) -> None:
+    cli, pusher = repo_cli
+    push_update(pusher)
+    cli.run("update", "--yes", "--pull-base")
+    assert ["build", "--pull"] in cli.compose()
 
 
 def test_update_with_local_changes_stash_or_discard(repo_cli: tuple[Cli, Path]) -> None:
