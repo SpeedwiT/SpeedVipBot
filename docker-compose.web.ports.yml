@@ -1,0 +1,7 @@
+# Publishes the website's port on the host. Added by `vipbot web` ONLY in plain mode (WEB_TLS_MODE=none),
+# so when the site runs behind Caddy (tls) or a Cloudflare tunnel the app port is not bound on the host
+# and cannot clash with a port that is already in use.
+services:
+  web:
+    ports:
+      - "${WEB_PORT:-8080}:8080"
