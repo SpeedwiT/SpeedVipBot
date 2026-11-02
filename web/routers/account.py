@@ -72,10 +72,18 @@ async def service_qr(service_id: int, request: Request, session: AsyncSession = 
         return Response(status_code=403)
     account = await session.get(VpnAccount, service_id)
     service = await session.get(Service, service_id)
-    if account is None or service is None or service.user_id != request.state.user.id or not account.sub_url:
+    if account is None or service is None or service.user_id != request.state.user.id:
+        return Response(status_code=404)
+    # Encode the subscription URL when there is one, otherwise the first config link.
+    data = account.sub_url or (account.links[0] if account.links else "")
+    if not data:
         return Response(status_code=404)
     import io
-    import qrcode
-    img = qrcode.make(account.sub_url)
-    buf = io.BytesIO(); img.save(buf, format="PNG")
-    return Response(buf.getvalue(), media_type="image/png")
+
+    import segno
+
+    buf = io.BytesIO()
+    # 'h' error-correction for short links keeps it scannable even behind a logo overlay.
+    segno.make(data, error="h" if len(data) <= 120 else "m").save(buf, kind="png", scale=8, border=2)
+    return Response(buf.getvalue(), media_type="image/png",
+                    headers={"Cache-Control": "no-store"})

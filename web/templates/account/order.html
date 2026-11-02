@@ -5,14 +5,19 @@
     <div class="flex items-center justify-between mb-4"><h1 class="text-xl font-black">{{ service.title }}</h1>
       {% set st={'active':[t('status_active'),'emerald'],'pending':[t('status_pending'),'amber'],'failed':[t('status_failed'),'rose']} %}
       {% set m=st.get(service.status,[service.status,'slate']) %}<span class="text-xs rounded-full px-3 py-1 bg-{{m[1]}}-400/15 text-{{m[1]}}-300">{{ m[0] }}</span></div>
-    {% if account and account.sub_url %}
+    {% set qr_value = account.sub_url if account else '' %}
+    {% if not qr_value and account and account.links %}{% set qr_value = account.links[0] %}{% endif %}
+    {% if account and qr_value %}
+      {% if account.sub_url %}
       <div class="text-sm text-muted mb-2">{{ t('sub_link') }}</div>
       <div class="flex gap-2 mb-5">
         <input readonly value="{{ account.sub_url }}" dir="ltr" class="flex-1 rounded-xl px-3 py-2.5 text-sm ltr text-left glass">
         <button @click="navigator.clipboard.writeText('{{ account.sub_url }}');copied=true;setTimeout(()=>copied=false,1500)" class="rounded-xl px-4 text-sm font-semibold btn-grad btn-glow"><span x-text="copied?'{{ t('copied') }}':'{{ t('copy') }}'"></span></button>
       </div>
+      {% endif %}
       <div class="glass rounded-2xl p-4 grid place-items-center mb-5">
-        <img src="/account/service/{{ service.id }}/qr.png" alt="QR" class="w-48 h-48 rounded-xl bg-white p-2">
+        <img src="/account/service/{{ service.id }}/qr.png" alt="QR" loading="lazy" class="w-48 h-48 rounded-xl bg-white p-2"
+             onerror="this.closest('.glass').style.display='none'">
         <div class="text-xs text-muted mt-2">{{ t('scan_qr') }}</div></div>
       {% if account.links %}<div class="text-sm text-muted mb-2">{{ t('configs') }}</div>
       <div class="grid gap-2">{% for l in account.links %}<input readonly value="{{ l }}" dir="ltr" class="rounded-xl px-3 py-2 text-xs ltr text-left glass">{% endfor %}</div>{% endif %}
