@@ -2051,6 +2051,12 @@ action_update() {
     return 1
   fi
 
+  # The website is a separate image from the bot, so refresh it too when it is installed —
+  # otherwise site code/design changes would not appear after `vipbot update`.
+  if web_is_installed; then
+    web_refresh || warn "The bot updated, but the website image did not refresh. Run: vipbot web up"
+  fi
+
   docker image prune -f >/dev/null 2>&1 || true
   install_cli_link
   show_containers
@@ -2615,6 +2621,37 @@ web_url() {
     ip=$(curl -fsS --max-time 8 https://api.ipify.org 2>/dev/null </dev/null) || ip=""
     printf 'http://%s:%s\n' "${ip:-SERVER-IP}" "$port"
   fi
+}
+
+# True when the website has been installed on this server (a web container exists,
+# running or stopped, or a TLS mode was chosen). Used so `vipbot update` can refresh it too.
+web_is_installed() {
+  [[ -n $(env_get WEB_TLS_MODE "") ]] && return 0
+  [[ -n $(web_compose ps -aq web 2>/dev/null) ]] && return 0
+  return 1
+}
+
+# Rebuild and restart the website image, without touching the bot stack. Used by `vipbot update`
+# so site code/design changes actually take effect (the website is a separate image from the bot).
+web_refresh() {
+  require_docker
+  info "Rebuilding the website image so the new site changes take effect ..."
+  if ! web_compose build web; then
+    warn "The website image could not be rebuilt. Rebuild it later with: vipbot web up"
+    return 1
+  fi
+  if ! web_compose up -d web; then
+    warn "The website container did not restart. Start it later with: vipbot web up"
+    return 1
+  fi
+  local mode
+  mode=$(env_get WEB_TLS_MODE none)
+  case $mode in
+    tls) web_compose up -d caddy >/dev/null 2>&1 || true ;;
+    tunnel) web_compose up -d cloudflared >/dev/null 2>&1 || true ;;
+  esac
+  ok "Website refreshed. Address: $(web_url)"
+  return 0
 }
 
 web_up() {
