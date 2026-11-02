@@ -36,4 +36,7 @@ class WebsiteForm(StatesGroup):
     info = State()   # website license description / install guide (seller)
     admin_code = State()  # secret code for the web admin entry route
     url = State()  # public website address
+    domain = State()  # website domain (HTTPS via automatic certificate)
+    port = State()  # website exposed port
+    tunnel = State()  # cloudflare tunnel token
 

@@ -15,6 +15,7 @@ BTN_REFERRAL = "زیرمجموعه گیری 👥"
 BTN_ACCOUNT = "حساب کاربری 👤"
 BTN_TUTORIALS = "آموزش 📚"
 BTN_SUPPORT = "پشتیبانی ☎️"
+BTN_OPEN_SITE = "ورود به وب‌سایت 🌐"
 BTN_ADMIN = "پنل مدیریت ⚙️"
 
 # ---- navigation ----
