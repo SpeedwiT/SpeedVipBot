@@ -125,6 +125,8 @@ class K:
     SITE_ENAMAD = "site_enamad"  # raw eNamad / trust-badge HTML snippet (optional)
     SITE_CONTACT = "site_contact"  # {"email","channel","shop_bot","admin"} contact settings
     SITE_LOGO_PRESET = "site_logo_preset"  # chosen preset animated logo key ("" = use uploaded site_logo)
+    SITE_GOOGLE_CLIENT_ID = "site_google_client_id"  # website Google OAuth client id (set from the bot)
+    SITE_GOOGLE_SECRET = "site_google_secret"  # website Google OAuth client secret (secret; set from the bot)
 
     # ---- backups (feature H) ----
     BACKUP_AUTO_ENABLED = "backup_auto_enabled"  # worker creates backups automatically
@@ -257,6 +259,8 @@ DEFAULTS: dict[str, Any] = {
     K.SITE_ENAMAD: "",
     K.SITE_CONTACT: {},
     K.SITE_LOGO_PRESET: "",
+    K.SITE_GOOGLE_CLIENT_ID: "",
+    K.SITE_GOOGLE_SECRET: "",
     K.BACKUP_AUTO_ENABLED: True,
     K.BACKUP_INTERVAL_HOURS: 24,
     K.BACKUP_KEEP: 10,
@@ -271,7 +275,7 @@ DEFAULTS: dict[str, Any] = {
     K.AI_EXTRA_PROMPT: "",
 }
 
-SECRET_KEYS = frozenset({K.ZARINPAL_MERCHANT, K.NOWPAYMENTS_API_KEY, K.AI_API_KEY, K.CUBEPAY_TOKEN})
+SECRET_KEYS = frozenset({K.ZARINPAL_MERCHANT, K.NOWPAYMENTS_API_KEY, K.AI_API_KEY, K.CUBEPAY_TOKEN, K.SITE_GOOGLE_SECRET})
 
 
 @dataclass

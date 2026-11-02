@@ -41,4 +41,6 @@ class WebsiteForm(StatesGroup):
     tunnel = State()  # cloudflare tunnel token
     cf_domain = State()  # automatic cloudflare: domain
     cf_token = State()  # automatic cloudflare: API token
+    google_id = State()  # google oauth client id
+    google_secret = State()  # google oauth client secret
 

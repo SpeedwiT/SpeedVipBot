@@ -37,21 +37,46 @@ NONE = "—"
 NOT_SET = "تنظیم نشده"
 INSTALL_DEFAULT = "vipbot web up"
 
-# ---- buttons ----
-BTN_OPEN = "ورود به وب‌سایت 🌐"
-BTN_PRICE = "قیمت لایسنس وب‌سایت 💰"
-BTN_INFO = "توضیحات و راهنمای نصب 📝"
-BTN_CODE = "کد ورود پنل مدیریت 🔑"
-BTN_GEN_CODE = "ساخت کد تصادفی 🎲"
-BTN_URL = "تنظیم آدرس سایت 🔗"
-BTN_BUY = "درخواست لایسنس وب‌سایت 🛒"
-BTN_REFRESH = "به‌روزرسانی ♻️"
-BTN_DEPLOY_UP = "راه‌اندازی/به‌روزرسانی سایت 🚀"
-BTN_DEPLOY_DOWN = "توقف سایت ⏹"
-BTN_DOMAIN = "تنظیم دامنه + گواهی خودکار 🔒"
-BTN_PORT = "تغییر پورت 🔌"
-BTN_TUNNEL = "تونل کلادفلر (با توکن اتصال) ☁️"
-BTN_CF = "کلادفلر خودکار (دامنه + توکن API) ☁️"
+# ---- buttons (kept short so they fit the inline keyboard) ----
+BTN_OPEN = "🌐 ورود به سایت"
+BTN_PANEL = "🔐 پنل مدیریت سایت"
+BTN_PRICE = "💰 قیمت لایسنس"
+BTN_INFO = "📝 توضیحات نصب"
+BTN_CODE = "🔑 کد ورود پنل"
+BTN_GEN_CODE = "🎲 ساخت کد"
+BTN_URL = "🔗 آدرس سایت"
+BTN_BUY = "🛒 خرید لایسنس"
+BTN_REFRESH = "♻️ به‌روزرسانی"
+BTN_DEPLOY_UP = "🚀 راه‌اندازی سایت"
+BTN_DEPLOY_DOWN = "⏹ توقف سایت"
+BTN_DOMAIN = "🔒 دامنه + گواهی"
+BTN_PORT = "🔌 تغییر پورت"
+BTN_TUNNEL = "☁️ تونل (توکن)"
+BTN_CF = "☁️ کلادفلر خودکار"
+BTN_GOOGLE = "🔵 تنظیم ورود گوگل"
+
+# ---- panel login ----
+PANEL_LINK = (
+    "🔐 <b>ورود به پنل مدیریت سایت</b>\n\n"
+    "از این لینک وارد پنل مدیریت می‌شوی (بدون نیاز به حساب):\n"
+    "{url}/panel/{code}\n\n"
+    "این لینک را محرمانه نگه دار؛ هر کسی آن را داشته باشد به پنل دسترسی دارد."
+)
+PANEL_NO_CODE = "ابتدا با دکمهٔ «کد ورود پنل» یک کد بساز، سپس لینک ورود ساخته می‌شود."
+PANEL_NO_URL = "ابتدا سایت را راه‌اندازی کن یا آدرس سایت را تنظیم کن."
+
+# ---- google oauth ----
+ASK_GOOGLE_ID = (
+    "🔵 <b>تنظیم ورود با گوگل</b>\n\n"
+    "Client ID را بفرست.\n"
+    "از console.cloud.google.com → APIs & Services → Credentials → Create OAuth client ID (نوع Web).\n"
+    "در Authorized redirect URIs این آدرس را اضافه کن:\n<code>{redirect}</code>"
+)
+ASK_GOOGLE_SECRET = "🔵 حالا Client Secret را بفرست:"
+GOOGLE_SAVED = "✅ ورود با گوگل تنظیم شد. برای اعمال، سایت را یک‌بار «راه‌اندازی/به‌روزرسانی» کن."
+GOOGLE_CLEARED = "ورود با گوگل غیرفعال شد."
+BAD_GOOGLE = "مقدار نامعتبر است (یا «حذف» را بفرست تا غیرفعال شود)."
+AI_NOTE = "\n\n💬 چت هوش مصنوعی سایت از همان کلید AI ربات استفاده می‌کند؛ از بخش «هوش مصنوعی» ربات کلید را تنظیم کن."
 
 ASK_CF_DOMAIN = "☁️ دامنه‌ای که روی کلادفلر است را بفرست (مثلاً shop.example.com):"
 ASK_CF_TOKEN = (

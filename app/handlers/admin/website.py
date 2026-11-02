@@ -42,7 +42,7 @@ Event = Message | CallbackQuery
 
 
 class WebCB(CallbackData, prefix="web"):
-    action: str  # home | price | info | code | gencode | url | buy | up | down | setdomain | setport | settunnel
+    action: str  # home|price|info|code|gencode|url|buy|up|down|setdomain|setport|settunnel|setcf|panel|google
 
 
 async def _site_url(app: App) -> str:
@@ -62,7 +62,7 @@ async def show_home(event: Event, app: App, note: str = "") -> None:
     enabled = await _enabled(app)
     kb = Kb()
     if url:
-        kb.row(blue(t.BTN_OPEN, url=url))
+        kb.row(blue(t.BTN_OPEN, url=url), blue(t.BTN_PANEL, WebCB(action="panel")))
     if vendor:
         price = int(await app.settings.get(K.SITE_LICENSE_PRICE) or 0)
         text = t.HOME_SELLER.format(
@@ -70,12 +70,14 @@ async def show_home(event: Event, app: App, note: str = "") -> None:
             price=money(price) if price else t.NOT_SET,
             code=esc(code) or t.NOT_SET,
             install=esc(licserver.install_command(app) or t.INSTALL_DEFAULT),
-        )
+        ) + t.AI_NOTE
         kb.row(blue(t.BTN_PRICE, WebCB(action="price")), blue(t.BTN_INFO, WebCB(action="info")))
         kb.row(blue(t.BTN_CODE, WebCB(action="code")), blue(t.BTN_URL, WebCB(action="url")))
+        kb.row(blue(t.BTN_GOOGLE, WebCB(action="google")))
     elif enabled:
-        text = t.HOME_CUSTOMER_ON.format(url=esc(url) or t.NONE, code=esc(code) or t.NOT_SET, install=t.INSTALL_DEFAULT)
+        text = t.HOME_CUSTOMER_ON.format(url=esc(url) or t.NONE, code=esc(code) or t.NOT_SET, install=t.INSTALL_DEFAULT) + t.AI_NOTE
         kb.row(blue(t.BTN_CODE, WebCB(action="code")), blue(t.BTN_URL, WebCB(action="url")))
+        kb.row(blue(t.BTN_GOOGLE, WebCB(action="google")))
     else:
         info = str(await app.settings.get(K.SITE_LICENSE_INFO) or "")
         vendor_bot = str(await app.settings.get(K.BOT_VENDOR_BOT) or "")
@@ -174,6 +176,61 @@ async def msg_code(message: Message, app: App, state: FSMContext) -> None:
 async def cb_url(call: CallbackQuery, app: App, state: FSMContext) -> None:
     await state.set_state(WebsiteForm.url)
     await render(call, app, t.ASK_URL, Kb().back(WebCB(action="home")).markup())
+
+
+@router.callback_query(WebCB.filter(F.action == "panel"))
+async def cb_panel(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.clear()
+    url = await _site_url(app)
+    code = str(await app.settings.get(K.SITE_ADMIN_CODE) or "")
+    if not url:
+        await call.answer(t.PANEL_NO_URL, show_alert=True)
+        return
+    if not code:
+        await call.answer(t.PANEL_NO_CODE, show_alert=True)
+        return
+    kb = Kb().row(blue(t.BTN_PANEL, url=f"{url}/panel/{code}")).back(WebCB(action="home"))
+    await render(call, app, t.PANEL_LINK.format(url=esc(url), code=esc(code)), kb.markup())
+
+
+@router.callback_query(WebCB.filter(F.action == "google"))
+async def cb_google(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.set_state(WebsiteForm.google_id)
+    url = await _site_url(app) or "https://<site>"
+    redirect = f"{url}/auth/google/callback"
+    await render(call, app, t.ASK_GOOGLE_ID.format(redirect=esc(redirect)), Kb().back(WebCB(action="home")).markup())
+
+
+@router.message(WebsiteForm.google_id, F.text, NOT_COMMAND)
+async def msg_google_id(message: Message, app: App, state: FSMContext) -> None:
+    val = (message.text or "").strip()
+    if val in ("حذف", "delete", "-"):
+        await app.settings.set(K.SITE_GOOGLE_CLIENT_ID, "")
+        await app.settings.set(K.SITE_GOOGLE_SECRET, "")
+        await state.clear()
+        await show_home(message, app, t.GOOGLE_CLEARED)
+        return
+    if len(val) < 10:
+        await message.answer(t.BAD_GOOGLE)
+        return
+    await state.update_data(google_id=val)
+    await state.set_state(WebsiteForm.google_secret)
+    await render(message, app, t.ASK_GOOGLE_SECRET, Kb().back(WebCB(action="home")).markup())
+
+
+@router.message(WebsiteForm.google_secret, F.text, NOT_COMMAND)
+async def msg_google_secret(message: Message, app: App, state: FSMContext) -> None:
+    secret = (message.text or "").strip()
+    if len(secret) < 10:
+        await message.answer(t.BAD_GOOGLE)
+        return
+    cid = str((await state.get_data()).get("google_id") or "")
+    await app.settings.set(K.SITE_GOOGLE_CLIENT_ID, cid)
+    await app.settings.set(K.SITE_GOOGLE_SECRET, secret)
+    await state.clear()
+    with __import__("contextlib").suppress(Exception):
+        await message.delete()  # the message carried the secret
+    await show_home(message, app, t.GOOGLE_SAVED)
 
 
 # -------------------------------------------------- deploy controls (run `vipbot web` on the host)

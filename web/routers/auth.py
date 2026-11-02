@@ -18,14 +18,25 @@ router = APIRouter()
 settings = get_settings()
 
 oauth = OAuth()
-if settings.google_enabled:
+_google_registered = False
+
+
+def _ensure_google(client_id: str, client_secret: str) -> bool:
+    """Register the Google OAuth client once, with effective credentials (env or set from the bot)."""
+    global _google_registered
+    if _google_registered:
+        return True
+    if not (client_id and client_secret):
+        return False
     oauth.register(
         name="google",
-        client_id=settings.google_client_id,
-        client_secret=settings.google_client_secret,
+        client_id=client_id,
+        client_secret=client_secret,
         server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
         client_kwargs={"scope": "openid email profile"},
     )
+    _google_registered = True
+    return True
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -41,10 +52,11 @@ def _redirect_after(request: Request) -> RedirectResponse:
 
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request, next: str = "/account", error: str = ""):
+    from web.services import socialcfg
     if next and next.startswith("/"):
         request.session["next"] = next
     return page(request, "auth/login.html", error=error,
-                google_on=settings.google_enabled, telegram_on=settings.telegram_enabled,
+                google_on=await socialcfg.google_enabled(), telegram_on=settings.telegram_enabled,
                 telegram_bot=settings.telegram_bot_username, site_url=settings.site_url)
 
 
@@ -137,7 +149,9 @@ def _google_redirect_uri(request: Request) -> str:
 
 @router.get("/auth/google")
 async def google_start(request: Request):
-    if not settings.google_enabled:
+    from web.services import socialcfg
+    cid, sec = await socialcfg.google_creds()
+    if not _ensure_google(cid, sec):
         return RedirectResponse("/login?error=google_off", status_code=303)
     try:
         return await oauth.google.authorize_redirect(request, _google_redirect_uri(request))
@@ -154,6 +168,9 @@ async def google_callback(request: Request, session: AsyncSession = Depends(get_
         import logging
         logging.getLogger("speedshop.auth").warning("google oauth returned error=%s", err)
         return RedirectResponse("/login?error=google_failed", status_code=303)
+    from web.services import socialcfg
+    cid, sec = await socialcfg.google_creds()
+    _ensure_google(cid, sec)
     try:
         token = await oauth.google.authorize_access_token(request)
         info = token.get("userinfo") or await oauth.google.userinfo(token=token)
