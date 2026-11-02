@@ -24,7 +24,6 @@
       <a href="/account" class="hover:opacity-80">{{ t('my_account') }}</a>
       <a href="/wallet" class="hover:opacity-80">{{ t('wallet') }}</a>
       <a href="/support" class="hover:opacity-80">{{ t('support_center') }}</a>
-      {% if brand.site_support %}<a href="https://t.me/{{ brand.site_support | replace('@','') }}" class="hover:opacity-80">{{ t('support') }}</a>{% endif %}
     </div>
   </div>
   <div class="text-center text-xs text-muted pb-8">© {{ brand.site_brand }} — {{ t('rights') }}</div>
