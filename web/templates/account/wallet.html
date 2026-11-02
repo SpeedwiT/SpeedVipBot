@@ -1,8 +1,8 @@
 {% extends "base.html" %}{% block title %}{{ t('wallet') }}{% endblock %}{% block content %}
 <section class="mx-auto max-w-3xl px-4 pt-8 pb-16">
-  <div class="glass rounded-3xl p-7 mb-6 text-center" data-reveal>
+  <div class="panel neon-edge rounded-3xl p-7 mb-6 text-center" data-reveal>
     <div class="text-sm text-muted">{{ t('wallet_balance') }}</div>
-    <div class="text-4xl font-black gradient-text my-2">{{ current_user.balance|toman }}</div>
+    <div class="text-4xl font-black gold my-2">{{ current_user.balance|toman }}</div>
     <a href="/wallet/topup" class="inline-block rounded-2xl px-6 py-3 font-bold btn-grad btn-glow">{{ t('topup_wallet') }}</a>
   </div>
   <h2 class="text-lg font-bold mb-3">{{ t('recent_txns') }}</h2>

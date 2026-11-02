@@ -9,7 +9,7 @@
       {% if product.kind=='vpn' %}
       <div class="flex justify-between"><span class="text-muted">{{ t('volume') }}</span><span>{{ product.data_gb|gb }}</span></div>
       <div class="flex justify-between"><span class="text-muted">{{ t('duration') }}</span><span>{{ product.days|days }}</span></div>{% endif %}
-      <div class="flex justify-between text-base pt-2" style="border-top:1px solid var(--line)"><span>{{ t('amount') }}</span><span class="font-black gradient-text">{{ product.price|toman }}</span></div>
+      <div class="flex justify-between text-base pt-2" style="border-top:1px solid var(--line)"><span>{{ t('amount') }}</span><span class="font-black gold">{{ product.price|toman }}</span></div>
       <div class="flex justify-between"><span class="text-muted">{{ t('your_balance') }}</span><span class="{{ 'text-emerald-300' if enough else 'text-rose-300' }}">{{ current_user.balance|toman }}</span></div>
     </div>
     {% if auto and not enough %}

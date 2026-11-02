@@ -4,7 +4,7 @@
   <div class="flex items-center gap-2 mb-6 overflow-x-auto text-sm">
     {% set tabs=[('/admin','داشبورد'),('/admin/products','محصولات'),('/admin/branding','برندینگ'),('/admin/topups','شارژها')] %}
     {% for href,label in tabs %}
-    <a href="{{ href }}" class="rounded-xl px-4 py-2 glass hover:bg-white/10 whitespace-nowrap {{ 'text-accent' if request.url.path==href else 'text-slate-300' }}">{{ label }}</a>
+    <a href="{{ href }}" class="rounded-xl px-4 py-2 glass hover:bg-white/10 whitespace-nowrap {{ 'text-accent' if request.url.path==href else 'text-muted' }}">{{ label }}</a>
     {% endfor %}
   </div>
   {% block admin %}{% endblock %}

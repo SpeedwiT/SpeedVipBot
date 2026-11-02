@@ -3,7 +3,7 @@
 {% block title %}محصولات{% endblock %}{% block admin %}
 <div class="flex items-center justify-between mb-4">
   <h1 class="text-xl font-black">محصولات</h1>
-  <a href="/admin/product/new" class="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white btn-glow" style="background:linear-gradient(135deg,var(--b),var(--a))">{{ plus("h-4 w-4") }} محصول جدید</a>
+  <a href="/admin/product/new" class="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold btn-grad btn-glow">{{ plus("h-4 w-4") }} محصول جدید</a>
 </div>
 <div class="glass rounded-3xl divide-y divide-white/5">
   {% for p in products %}
