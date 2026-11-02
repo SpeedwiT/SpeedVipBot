@@ -2555,6 +2555,20 @@ main_menu() {
 
 WEB_SERVICES=(web caddy cloudflared)
 
+# port_in_use PORT -- true when something is already listening on the host TCP PORT.
+port_in_use() {
+  local p=$1
+  if command -v ss >/dev/null 2>&1; then
+    [[ -n $(ss -ltnH "sport = :$p" 2>/dev/null) ]] && return 0
+    return 1
+  fi
+  if command -v netstat >/dev/null 2>&1; then
+    netstat -ltn 2>/dev/null | grep -qE "[:.]$p[[:space:]]" && return 0
+    return 1
+  fi
+  return 1  # cannot tell -> assume free
+}
+
 # web_compose [--profile ...] -- docker compose with the website overlay added.
 web_compose() {
   local files=(-f "$DIR/docker-compose.yml")
@@ -2564,7 +2578,15 @@ web_compose() {
   local profiles=() mode
   mode=$(env_get WEB_TLS_MODE none)
   case $mode in
-    tls) profiles=(--profile tls) ;;
+    tls)
+      profiles=(--profile tls)
+      # Publish :80 only when it is free; otherwise Caddy binds :443 only and uses TLS-ALPN-01.
+      local http_port
+      http_port=$(env_get HTTP_PORT 80)
+      if ! port_in_use "$http_port"; then
+        files+=(-f "$DIR/docker-compose.web.caddy80.yml")
+      fi
+      ;;
     tunnel) profiles=(--profile tunnel) ;;
     *) files+=(-f "$DIR/docker-compose.web.ports.yml") ;;  # plain mode: publish the port on the host
   esac
@@ -2608,7 +2630,23 @@ web_up() {
   local mode
   mode=$(env_get WEB_TLS_MODE none)
   case $mode in
-    tls) web_compose up -d caddy || warn "Caddy (HTTPS) did not start." ;;
+    tls)
+      local https_port
+      https_port=$(env_get HTTPS_PORT 443)
+      if port_in_use "$https_port" && ! web_compose ps caddy 2>/dev/null | grep -q caddy; then
+        err "Port $https_port (HTTPS) is already in use, so the certificate server (Caddy) cannot start."
+        warn "Free port $https_port, or use a Cloudflare tunnel instead (no open ports):"
+        warn "  vipbot web tunnel <token>"
+        return 1
+      fi
+      if port_in_use "$(env_get HTTP_PORT 80)"; then
+        info "Port 80 is busy; Caddy will obtain the certificate over TLS-ALPN on 443 (that is fine)."
+      fi
+      if ! web_compose up -d caddy; then
+        warn "Caddy (HTTPS) did not start. Check: vipbot web logs caddy"
+        return 1
+      fi
+      ;;
     tunnel) web_compose up -d cloudflared || warn "Cloudflare tunnel did not start." ;;
   esac
   ok "Website is up. Address: $(web_url)"
