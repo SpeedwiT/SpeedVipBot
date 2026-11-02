@@ -68,6 +68,21 @@ _LICENSE_EXEMPT = ("/static", "/healthz", "/license", "/lang/", "/theme/")
 
 
 @app.middleware("http")
+async def no_cache_html(request: Request, call_next):
+    """Never let a browser or CDN (Cloudflare) serve a stale HTML page.
+
+    The site's colours, layout and sections change from the admin/bot at any time, so a cached
+    page would show the old design after an update. Static assets (/static/*) keep their own
+    caching — only HTML documents are marked no-store."""
+    response = await call_next(request)
+    ctype = response.headers.get("content-type", "")
+    if ctype.startswith("text/html"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+    return response
+
+
+@app.middleware("http")
 async def license_gate(request: Request, call_next):
     """Block the storefront when the seller has not enabled the website add-on for this bot."""
     path = request.url.path
