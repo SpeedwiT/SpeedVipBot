@@ -375,9 +375,12 @@ async def check(request: web.Request, app: App, data: dict[str, Any]) -> web.Res
     wanted = {int(n) for n in nonces[:200] if isinstance(n, int)}
     revoked: list[int] = []
     reasons: dict[str, dict[str, str]] = {}
+    site_enabled = False  # does any live license of THIS bot unlock the website?
     async with app.session_factory() as session:
         rows = (await session.execute(select(IssuedBotLicense).where(IssuedBotLicense.nonce.in_(wanted)))).scalars().all()
         for row in rows:
+            if (not row.revoked) and row.bound_bot_id == bot_id and row.site_enabled:
+                site_enabled = True
             if row.revoked:
                 revoked.append(row.nonce)
                 reasons[str(row.nonce)] = {"why": "revoked", "note": row.revoke_reason or ""}
@@ -408,6 +411,7 @@ async def check(request: web.Request, app: App, data: dict[str, Any]) -> web.Res
     assert key is not None
     result = bl.sign_message(key, {"kind": "check", "bot_id": bot_id, "challenge": challenge, "revoked": revoked,
                                    "reasons": reasons, "lock": "", "codes": list(renewals),
+                                   "site": site_enabled,
                                    "vendor_bot": request.app[VENDOR_KEY], "servers": await public_urls(app),
                                    "ts": int(time.time())})
     return _json_response({"ok": True, "result": result})

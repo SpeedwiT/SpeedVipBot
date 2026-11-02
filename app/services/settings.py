@@ -111,6 +111,21 @@ class K:
     BOT_SHOP_INFO = "bot_shop_info"  # seller's bot: text of the «خرید ربات» screen
     UPDATE_PENDING = "update_pending"  # in-bot updater: {"id", "action", "by"} of the request being processed
 
+    # ---- website (SpeedShop) ----
+    BOT_SITE_ENABLED = "bot_site_enabled"  # customer bot: website unlocked by the seller (from the signed check)
+    BOT_SITE_VERIFIED_AT = "bot_site_verified_at"  # unix time the website flag was last confirmed by a signed answer
+    SITE_LICENSE_PRICE = "site_license_price"  # seller: price of a website add-on license (Toman; 0 = not for sale)
+    SITE_LICENSE_INFO = "site_license_info"  # seller: description + install guide shown in «خرید لایسنس وب‌سایت»
+    SITE_URL = "site_url"  # public URL of the running website (kept in sync by the domain/TLS flow)
+    SITE_ADMIN_CODE = "site_admin_code"  # secret code for the website admin entry route (/panel/<code>)
+    SITE_BRAND = "site_brand"  # website brand name (English); falls back to shop_name
+    SITE_BRAND_FA = "site_brand_fa"  # website brand name in Persian (shown when the language is fa)
+    SITE_FONT = "site_font"  # website Persian font key (see web.services.branding.FONTS)
+    SITE_SECTIONS = "site_sections"  # {section_key: bool} toggles for optional website sections
+    SITE_ENAMAD = "site_enamad"  # raw eNamad / trust-badge HTML snippet (optional)
+    SITE_CONTACT = "site_contact"  # {"email","channel","shop_bot","admin"} contact settings
+    SITE_LOGO_PRESET = "site_logo_preset"  # chosen preset animated logo key ("" = use uploaded site_logo)
+
     # ---- backups (feature H) ----
     BACKUP_AUTO_ENABLED = "backup_auto_enabled"  # worker creates backups automatically
     BACKUP_INTERVAL_HOURS = "backup_interval_hours"  # hours between automatic backups
@@ -215,6 +230,23 @@ DEFAULTS: dict[str, Any] = {
         "بعد از خرید، کد لایسنس و دستور نصب تک‌خطی روی سرور برای شما ارسال می‌شود."
     ),
     K.UPDATE_PENDING: None,
+    K.BOT_SITE_ENABLED: False,
+    K.BOT_SITE_VERIFIED_AT: 0,
+    K.SITE_LICENSE_PRICE: 0,
+    K.SITE_LICENSE_INFO: (
+        "<b>وب‌سایت فروشگاهی SpeedShop</b>\n\n"
+        "یک فروشگاه کامل و مستقل برای همان محصولات ربات، با پرداخت، کیف پول، تیکت و پنل مدیریت.\n"
+        "پس از فعال‌سازی، با یک دستور روی همان سرور بالا می‌آید و دامنه و گواهی آن خودکار تنظیم می‌شود."
+    ),
+    K.SITE_URL: "",
+    K.SITE_ADMIN_CODE: "",
+    K.SITE_BRAND: "",
+    K.SITE_BRAND_FA: "",
+    K.SITE_FONT: "vazirmatn",
+    K.SITE_SECTIONS: {},
+    K.SITE_ENAMAD: "",
+    K.SITE_CONTACT: {},
+    K.SITE_LOGO_PRESET: "",
     K.BACKUP_AUTO_ENABLED: True,
     K.BACKUP_INTERVAL_HOURS: 24,
     K.BACKUP_KEEP: 10,

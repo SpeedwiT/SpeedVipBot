@@ -136,6 +136,14 @@ STR: dict[str, dict[str, str]] = {
     "products": {"fa": "محصولات", "en": "Products"},
     "access": {"fa": "دسترسی", "en": "Access"},
     "rights": {"fa": "همه‌ی حقوق محفوظ است.", "en": "All rights reserved."},
+    # license gate
+    "license_needed": {"fa": "این وب‌سایت هنوز فعال نشده است", "en": "This website is not activated yet"},
+    "license_needed_d": {"fa": "برای راه‌اندازی فروشگاه، لایسنس وب‌سایت باید توسط فروشنده برای شما فعال شود. پس از فعال‌سازی، سایت بلافاصله در دسترس خواهد بود.",
+                          "en": "To launch the store, the website license must be enabled for you by the seller. Once enabled, the site becomes available instantly."},
+    "license_step_buy": {"fa": "خرید لایسنس وب‌سایت از داخل ربات", "en": "Buy the website license inside the bot"},
+    "license_step_enable": {"fa": "فعال‌سازی آنی توسط فروشنده", "en": "Instant activation by the seller"},
+    "license_step_live": {"fa": "فروشگاه شما آماده بهره‌برداری", "en": "Your store goes live"},
+    "contact_support": {"fa": "ارتباط با پشتیبانی", "en": "Contact support"},
 }
 
 

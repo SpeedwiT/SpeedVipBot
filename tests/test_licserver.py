@@ -125,6 +125,28 @@ async def test_customer_activates_unbound_code_online_and_check_revokes(customer
     assert check["ok"] is True
 
 
+async def test_online_check_carries_website_flag(customer, app, session):
+    item = await issue(app, session)
+    await bl.activate(customer, session, item.code, user_id=ADMIN_ID)
+    await session.commit()
+    # not enabled yet
+    assert await bl.online_check(customer) is not None
+    assert await customer.settings.get(K.BOT_SITE_ENABLED) is False
+    # seller enables the website add-on on the bound license -> next check unlocks it
+    await session.refresh(item)
+    item.site_enabled = True
+    await session.commit()
+    data = await bl.online_check(customer)
+    assert data is not None and data.get("site") is True
+    assert await customer.settings.get(K.BOT_SITE_ENABLED) is True
+    assert int(await customer.settings.get(K.BOT_SITE_VERIFIED_AT) or 0) > 0
+    # seller turns it off -> the website locks again
+    item.site_enabled = False
+    await session.commit()
+    await bl.online_check(customer)
+    assert await customer.settings.get(K.BOT_SITE_ENABLED) is False
+
+
 async def test_online_check_delivers_renewals(customer, app, session):
     item = await issue(app, session)
     await bl.activate(customer, session, item.code, user_id=ADMIN_ID)
