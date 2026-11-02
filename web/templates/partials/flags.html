@@ -1,0 +1,24 @@
+{# Live waving country flags (self-contained inline SVG; animation via the .flag CSS wrapper).
+   Usage: {% from "partials/flags.html" import flag %}  {{ flag('de', 'h-6') }} #}
+{% macro _svg(code) %}
+{%- set c = code|lower -%}
+{%- if c in ('de','germany','آلمان') -%}<svg viewBox="0 0 60 40"><rect width="60" height="13.3" y="0" fill="#000"/><rect width="60" height="13.3" y="13.3" fill="#DD0000"/><rect width="60" height="13.4" y="26.6" fill="#FFCE00"/></svg>
+{%- elif c in ('nl','netherlands','هلند') -%}<svg viewBox="0 0 60 40"><rect width="60" height="13.3" fill="#AE1C28"/><rect width="60" height="13.3" y="13.3" fill="#fff"/><rect width="60" height="13.4" y="26.6" fill="#21468B"/></svg>
+{%- elif c in ('fr','france','فرانسه') -%}<svg viewBox="0 0 60 40"><rect width="20" height="40" fill="#0055A4"/><rect width="20" height="40" x="20" fill="#fff"/><rect width="20" height="40" x="40" fill="#EF4135"/></svg>
+{%- elif c in ('gb','uk','england','انگلیس','بریتانیا') -%}<svg viewBox="0 0 60 40"><rect width="60" height="40" fill="#012169"/><path d="M0 0l60 40M60 0L0 40" stroke="#fff" stroke-width="8"/><path d="M0 0l60 40M60 0L0 40" stroke="#C8102E" stroke-width="4"/><path d="M30 0v40M0 20h60" stroke="#fff" stroke-width="13"/><path d="M30 0v40M0 20h60" stroke="#C8102E" stroke-width="7"/></svg>
+{%- elif c in ('us','usa','united states','آمریکا') -%}<svg viewBox="0 0 60 40">{% for i in range(7) %}<rect width="60" height="3.08" y="{{ i*6.15 }}" fill="#B22234"/>{% endfor %}<rect width="26" height="21.5" fill="#3C3B6E"/></svg>
+{%- elif c in ('fi','finland','فنلاند') -%}<svg viewBox="0 0 60 40"><rect width="60" height="40" fill="#fff"/><rect width="60" height="8" y="16" fill="#003580"/><rect width="8" height="40" x="16" fill="#003580"/></svg>
+{%- elif c in ('se','sweden','سوئد') -%}<svg viewBox="0 0 60 40"><rect width="60" height="40" fill="#006AA7"/><rect width="60" height="7" y="16.5" fill="#FECC00"/><rect width="7" height="40" x="17" fill="#FECC00"/></svg>
+{%- elif c in ('ch','switzerland','سوئیس') -%}<svg viewBox="0 0 60 40"><rect width="60" height="40" fill="#D52B1E"/><rect x="26" y="10" width="8" height="20" fill="#fff"/><rect x="20" y="16" width="20" height="8" fill="#fff"/></svg>
+{%- elif c in ('tr','turkey','ترکیه') -%}<svg viewBox="0 0 60 40"><rect width="60" height="40" fill="#E30A17"/><circle cx="24" cy="20" r="9" fill="#fff"/><circle cx="27" cy="20" r="7" fill="#E30A17"/><path d="M35 20l-7-2.3 4.3 6-0-7.4-4.3 6z" fill="#fff"/></svg>
+{%- elif c in ('ae','uae','امارات') -%}<svg viewBox="0 0 60 40"><rect width="60" height="40" fill="#fff"/><rect width="60" height="13.3" fill="#00732F"/><rect width="60" height="13.4" y="26.6" fill="#000"/><rect width="16" height="40" fill="#FF0000"/></svg>
+{%- elif c in ('ir','iran','ایران') -%}<svg viewBox="0 0 60 40"><rect width="60" height="13.3" fill="#239F40"/><rect width="60" height="13.3" y="13.3" fill="#fff"/><rect width="60" height="13.4" y="26.6" fill="#DA0000"/></svg>
+{%- elif c in ('ca','canada','کانادا') -%}<svg viewBox="0 0 60 40"><rect width="60" height="40" fill="#fff"/><rect width="15" height="40" fill="#FF0000"/><rect width="15" height="40" x="45" fill="#FF0000"/><path d="M30 10l2 5 5-2-2 6 4 1-4 4 1 4-5-2v5h-2v-5l-5 2 1-4-4-4 4-1-2-6 5 2z" fill="#FF0000"/></svg>
+{%- elif c in ('ru','russia','روسیه') -%}<svg viewBox="0 0 60 40"><rect width="60" height="13.3" fill="#fff"/><rect width="60" height="13.3" y="13.3" fill="#0039A6"/><rect width="60" height="13.4" y="26.6" fill="#D52B1E"/></svg>
+{%- elif c in ('sg','singapore','سنگاپور') -%}<svg viewBox="0 0 60 40"><rect width="60" height="40" fill="#fff"/><rect width="60" height="20" fill="#ED2939"/><circle cx="15" cy="10" r="7" fill="#fff"/><circle cx="18" cy="10" r="7" fill="#ED2939"/></svg>
+{%- elif c in ('jp','japan','ژاپن') -%}<svg viewBox="0 0 60 40"><rect width="60" height="40" fill="#fff"/><circle cx="30" cy="20" r="10" fill="#BC002D"/></svg>
+{%- elif c in ('in','india','هند') -%}<svg viewBox="0 0 60 40"><rect width="60" height="13.3" fill="#FF9933"/><rect width="60" height="13.3" y="13.3" fill="#fff"/><rect width="60" height="13.4" y="26.6" fill="#138808"/><circle cx="30" cy="20" r="4" fill="none" stroke="#000080" stroke-width="1"/></svg>
+{%- else -%}<svg viewBox="0 0 60 40"><rect width="60" height="40" fill="#1b1430"/><circle cx="30" cy="20" r="12" fill="none" stroke="var(--a)" stroke-width="2"/><path d="M18 20h24M30 8v24M20 12c8 6 12 10 20 16" stroke="var(--a)" stroke-width="1" fill="none"/></svg>
+{%- endif -%}
+{% endmacro %}
+{% macro flag(code, cls="h-5") %}<span class="flag {{ cls }}" style="aspect-ratio:3/2">{{ _svg(code) }}</span>{% endmacro %}

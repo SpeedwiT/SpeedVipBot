@@ -144,6 +144,13 @@ STR: dict[str, dict[str, str]] = {
     "license_step_enable": {"fa": "فعال‌سازی آنی توسط فروشنده", "en": "Instant activation by the seller"},
     "license_step_live": {"fa": "فروشگاه شما آماده بهره‌برداری", "en": "Your store goes live"},
     "contact_support": {"fa": "ارتباط با پشتیبانی", "en": "Contact support"},
+    "featured_title": {"fa": "محصولات منتخب", "en": "Featured products"},
+    "featured_sub": {"fa": "پرفروش‌ترین سرویس‌ها با تحویل آنی", "en": "Top services with instant delivery"},
+    "contact_title": {"fa": "ارتباط با ما", "en": "Get in touch"},
+    "contact_sub": {"fa": "پشتیبانی سریع از طریق تلگرام و ایمیل", "en": "Fast support via Telegram and email"},
+    "support_online": {"fa": "پشتیبانی آنلاین", "en": "Online support"},
+    "channel": {"fa": "کانال", "en": "Channel"},
+    "shop_bot": {"fa": "ربات فروشگاه", "en": "Shop bot"},
     # forgot / reset password
     "forgot_password": {"fa": "فراموشی رمز عبور", "en": "Forgot password"},
     "forgot_q": {"fa": "رمز را فراموش کرده‌اید؟", "en": "Forgot your password?"},
