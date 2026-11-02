@@ -62,7 +62,7 @@ async def branding(request: Request, saved: int = 0, session: AsyncSession = Dep
     return page(request, "admin/branding.html", values=values, contact=contact,
                 sections={s: bool(sections.get(s, True)) for s in br.SECTIONS},
                 fonts=br.FONTS, presets=br.LOGO_PRESETS, all_sections=br.SECTIONS,
-                saved=bool(saved), admin=True)
+                palettes=br.PALETTES, saved=bool(saved), admin=True)
 
 
 @router.post("/branding", response_class=HTMLResponse)
