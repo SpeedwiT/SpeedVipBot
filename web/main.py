@@ -23,6 +23,15 @@ async def lifespan(app: FastAPI):
     # The bot owns the shared schema; the site only creates its own `web_identities` table if missing.
     async with engine.begin() as conn:
         await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=[WebIdentity.__table__]))
+    # Keep the public site address in sync with the bot: whatever `vipbot web` wrote to SITE_URL in .env
+    # is mirrored into the shared settings so the bot's «open website» button and admin show the real URL.
+    with contextlib.suppress(Exception):
+        if settings.site_url:
+            from app.services.settings import K
+            from web.runtime import get_app
+            bot_app = get_app()
+            if (await bot_app.settings.get(K.SITE_URL)) != settings.site_url:
+                await bot_app.settings.set(K.SITE_URL, settings.site_url)
     yield
 
 

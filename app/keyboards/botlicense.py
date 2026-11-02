@@ -154,6 +154,10 @@ def issued_card(item: IssuedBotLicense) -> InlineKeyboardMarkup:
     )
     if item.bound_bot_id is not None and item.bot_id == 0:
         kb.row(blue(t.BTN_VD_UNBIND, VdCB(action="unbind", id=item.id)))
+    kb.row(
+        red(t.BTN_VD_SITE_OFF, VdCB(action="site", id=item.id)) if item.site_enabled
+        else green(t.BTN_VD_SITE_ON, VdCB(action="site", id=item.id))
+    )
     kb.row(red(t.BTN_VD_DELETE, VdCB(action="del", id=item.id)))
     return kb.back(VdCB(action="issued")).markup()
 

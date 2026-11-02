@@ -384,6 +384,7 @@ async def show_card(event: Event, app: App, session: AsyncSession, item: IssuedB
         created=jdatetime_str(item.created_at, tz), deadline=jdatetime_str(item.activate_before, tz),
         deadline_state=t.DEADLINE_OPEN if item.activate_before > bl.now() else t.DEADLINE_PASSED,
         buyer=buyer, note=esc(item.note or t.NONE), code=item.code,
+        site=t.SITE_ON if item.site_enabled else t.SITE_OFF,
     )
     await render(event, app, _with_note(note, text), kb.issued_card(item))
 
@@ -435,6 +436,21 @@ async def msg_revoke_reason(message: Message, app: App, session: AsyncSession, s
 @router.callback_query(VendorForm.revoke_reason, kb.VdCB.filter(F.action == "skip"))
 async def cb_revoke_skip(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
     await _revoke(call, app, session, state, None)
+
+
+@router.callback_query(kb.VdCB.filter(F.action == "site"))
+async def cb_card_site(call: CallbackQuery, callback_data: kb.VdCB, app: App, session: AsyncSession) -> None:
+    """Toggle the website add-on for this license. The signed license check carries it to the bot."""
+    if not _allowed(app, call):
+        await _deny(call, app)
+        return
+    item = await session.get(IssuedBotLicense, callback_data.id)
+    if item is None:
+        await call.answer()
+        return
+    item.site_enabled = not item.site_enabled
+    await session.commit()
+    await show_card(call, app, session, item, t.ISSUED_SITE_ENABLED if item.site_enabled else t.ISSUED_SITE_DISABLED)
 
 
 @router.callback_query(kb.VdCB.filter(F.action == "extend"))

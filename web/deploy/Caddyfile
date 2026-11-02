@@ -1,0 +1,19 @@
+# Automatic HTTPS for the SpeedShop website.
+#
+# Caddy manages the certificate for SITE_DOMAIN with Let's Encrypt. It attempts the HTTP-01 challenge
+# on port 80 and, when that port is not reachable, automatically falls back to the TLS-ALPN-01 challenge
+# on port 443 — so a server whose port 80 is already in use still gets a certificate.
+#
+# SITE_DOMAIN and ACME_EMAIL come from the environment (.env). With no domain set it serves on :80 so the
+# site still works by IP while a domain is being arranged.
+
+{
+	email {$ACME_EMAIL}
+	# Keep going if one ACME challenge type is blocked; Caddy tries the others automatically.
+}
+
+{$SITE_DOMAIN:http://} {
+	encode zstd gzip
+	reverse_proxy web:8080
+	header -Server
+}

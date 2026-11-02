@@ -1,0 +1,71 @@
+# Optional website overlay for SpeedShop. Brought up by `vipbot web ...` alongside the bot stack
+# (same project `speedvipbot`, so it shares the bot's postgres/redis network).
+#
+#   vipbot web up                      # website only, reachable on WEB_PORT (default 8080)
+#   vipbot web up --tls                # website + Caddy automatic HTTPS for SITE_DOMAIN
+#   vipbot web up --tunnel             # website + Cloudflare tunnel (no open ports, no cert needed)
+#
+# Profiles keep Caddy / cloudflared off unless selected.
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    image: speedvipbot-web:latest
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      TZ: ${TIMEZONE:-Asia/Tehran}
+    expose:
+      - "8080"
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Automatic HTTPS. Caddy obtains a certificate for SITE_DOMAIN via ACME; it tries the HTTP-01
+  # challenge on :80 and automatically falls back to TLS-ALPN-01 on :443 when :80 is unavailable.
+  caddy:
+    image: caddy:2.8-alpine
+    profiles: ["tls"]
+    env_file: .env
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:-}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./web/deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+    restart: unless-stopped
+
+  # Portless option: a Cloudflare Tunnel publishes the site with no open ports and no local certificate.
+  cloudflared:
+    image: cloudflare/cloudflared:2024.10.0
+    profiles: ["tunnel"]
+    command: ["tunnel", "--no-autoupdate", "run", "--token", "${CF_TUNNEL_TOKEN:-}"]
+    depends_on:
+      - web
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:
