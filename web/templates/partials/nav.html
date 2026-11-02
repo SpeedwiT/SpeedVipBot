@@ -1,0 +1,36 @@
+{% from "partials/logos.html" import brand_icon, sun, moon, wallet, menu %}
+<header x-data="{open:false, scrolled:false}" @scroll.window="scrolled = window.scrollY>20"
+        class="sticky top-0 z-40 transition-all" :class="scrolled ? 'py-2' : 'py-4'">
+  <div class="mx-auto max-w-7xl px-4">
+    <nav class="glass rounded-2xl px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2">
+      <a href="/" class="flex items-center gap-2 font-bold text-lg shrink-0">
+        {% if brand.site_logo %}<img src="{{ brand.site_logo }}" class="h-8 w-8 rounded-xl" alt="">{% else %}{{ brand_icon() }}{% endif %}
+        <span class="gradient-text">{{ brand.site_brand }}</span>
+      </a>
+      <div class="hidden lg:flex items-center gap-1 text-sm text-muted">
+        <a href="/" class="px-3 py-2 rounded-lg hover:bg-white/5">{{ t('home') }}</a>
+        {% for k in shop_kinds %}<a href="/shop/{{ k }}" class="px-3 py-2 rounded-lg hover:bg-white/5">{{ t('kind_'~k) }}</a>{% endfor %}
+      </div>
+      <div class="flex items-center gap-1.5">
+        <a href="/theme/{{ 'light' if theme=='dark' else 'dark' }}" title="theme" class="h-9 w-9 grid place-items-center rounded-xl glass hover:bg-white/10">
+          {% if theme=='dark' %}{{ sun() }}{% else %}{{ moon() }}{% endif %}</a>
+        <a href="/lang/{{ 'en' if lang=='fa' else 'fa' }}" title="language" class="h-9 px-2.5 grid place-items-center rounded-xl glass hover:bg-white/10 text-xs font-bold">
+          {{ 'EN' if lang=='fa' else 'فا' }}</a>
+        {% if is_admin %}<a href="/admin" class="hidden sm:inline-flex text-sm glass rounded-xl px-3 py-2 text-accent">{{ t('admin') }}</a>{% endif %}
+        {% if current_user %}
+        <a href="/wallet" class="hidden sm:inline-flex items-center gap-1.5 text-sm glass rounded-xl px-3 py-2"><span class="text-[color:var(--a)]">{{ wallet("h-4 w-4") }}</span> {{ current_user.balance | toman }}</a>
+        <a href="/account" class="text-sm font-medium rounded-xl px-3 sm:px-4 py-2 btn-grad btn-glow whitespace-nowrap">{{ t('my_account') }}</a>
+        {% else %}
+        <a href="/login" class="text-sm font-medium rounded-xl px-3 sm:px-4 py-2 btn-grad btn-glow whitespace-nowrap">{{ t('login_register') }}</a>
+        {% endif %}
+        <button @click="open=!open" class="lg:hidden h-9 w-9 grid place-items-center rounded-xl hover:bg-white/5">{{ menu() }}</button>
+      </div>
+    </nav>
+    <div x-show="open" x-cloak x-transition class="lg:hidden glass rounded-2xl mt-2 p-2 grid gap-1 text-sm">
+      <a href="/" class="px-3 py-2 rounded-lg hover:bg-white/5">{{ t('home') }}</a>
+      {% for k in shop_kinds %}<a href="/shop/{{ k }}" class="px-3 py-2 rounded-lg hover:bg-white/5">{{ t('kind_'~k) }}</a>{% endfor %}
+      {% if current_user %}<a href="/account" class="px-3 py-2 rounded-lg hover:bg-white/5">{{ t('my_account') }}</a>{% endif %}
+      {% if is_admin %}<a href="/admin" class="px-3 py-2 rounded-lg hover:bg-white/5 text-accent">{{ t('admin') }}</a>{% endif %}
+    </div>
+  </div>
+</header>

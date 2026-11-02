@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "partials/logos.html" import kind_icon, bag %}
+{% block title %}{{ t('kind_'~kind) if kind else t('products') }} — {{ brand.site_brand }}{% endblock %}
+{% block content %}
+<section class="mx-auto max-w-7xl px-4 pt-8 pb-16">
+  {% if not kind %}
+  <div class="glass rounded-3xl p-10 text-center text-muted">{{ t('not_found') }}</div>
+  {% else %}
+  <div class="flex items-center gap-3 mb-8" data-reveal>
+    <div class="h-14 w-14 grid place-items-center rounded-2xl btn-grad btn-glow">{{ kind_icon(kind) }}</div>
+    <div><h1 class="text-2xl font-black">{{ t('kind_'~kind) }}</h1><p class="text-muted text-sm">{{ t('kind_'~kind~'_d') }}</p></div>
+  </div>
+  {% if not prods %}<div class="glass rounded-3xl p-10 text-center text-muted">{{ t('no_products') }}</div>{% endif %}
+  {% for cat in cats %}{% set items = by_cat.get(cat.id) %}{% if items %}
+    <div class="mb-10" data-reveal>
+      <div class="flex items-center gap-2 mb-4"><span class="text-[color:var(--a)]">{{ bag("h-5 w-5") }}</span><h2 class="text-lg font-bold">{{ cat.title }}</h2>
+        {% if cat.description %}<span class="text-xs text-muted">— {{ cat.description }}</span>{% endif %}</div>
+      <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{% for p in items %}{% include "shop/_card.html" %}{% endfor %}</div>
+    </div>{% endif %}{% endfor %}
+  {% set loose = by_cat.get(None) %}{% if loose %}
+  <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{% for p in loose %}{% include "shop/_card.html" %}{% endfor %}</div>{% endif %}
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,27 @@
+{% extends "base.html" %}{% block title %}{{ t('confirm_purchase') }}{% endblock %}{% block content %}
+<section class="mx-auto max-w-lg px-4 pt-8 pb-16">
+  <div class="glass rounded-3xl p-7" data-reveal>
+    <h1 class="text-xl font-black mb-1">{{ t('confirm_purchase') }}</h1>
+    <p class="text-muted text-sm mb-5">{{ t('kind_'~product.kind) }} — {{ product.title }}</p>
+    {% if error %}<div class="mb-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm px-4 py-3">{{ error }}</div>{% endif %}
+    {% if notice %}<div class="mb-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-sm px-4 py-3">{{ notice }}</div>{% endif %}
+    <div class="glass rounded-2xl p-4 mb-5 space-y-2 text-sm">
+      {% if product.kind=='vpn' %}
+      <div class="flex justify-between"><span class="text-muted">{{ t('volume') }}</span><span>{{ product.data_gb|gb }}</span></div>
+      <div class="flex justify-between"><span class="text-muted">{{ t('duration') }}</span><span>{{ product.days|days }}</span></div>{% endif %}
+      <div class="flex justify-between text-base pt-2" style="border-top:1px solid var(--line)"><span>{{ t('amount') }}</span><span class="font-black gradient-text">{{ product.price|toman }}</span></div>
+      <div class="flex justify-between"><span class="text-muted">{{ t('your_balance') }}</span><span class="{{ 'text-emerald-300' if enough else 'text-rose-300' }}">{{ current_user.balance|toman }}</span></div>
+    </div>
+    {% if auto and not enough %}
+    <a href="/wallet/topup?need={{ product.price }}" class="block text-center rounded-2xl px-4 py-3.5 font-bold btn-grad btn-glow">{{ t('topup_and_buy') }}</a>
+    {% elif auto %}
+    <form method="post" action="/checkout/{{ product.id }}" class="grid gap-3">
+      <label class="text-sm text-muted">{{ t('config_name') }}</label>
+      <input name="username" value="{{ suggested }}" class="w-full rounded-xl px-4 py-3 outline-none glass ltr text-left" dir="ltr">
+      <button class="rounded-2xl px-4 py-3.5 font-bold btn-grad btn-glow">{{ t('pay_deliver') }}</button>
+    </form>
+    {% else %}
+    <a href="https://t.me/{{ brand.site_support|replace('@','') if brand.site_support else '' }}" class="block text-center rounded-2xl px-4 py-3.5 font-semibold glass hover:bg-white/10">{{ t('buy_via_support') }}</a>
+    {% endif %}
+  </div>
+</section>{% endblock %}

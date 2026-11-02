@@ -1,0 +1,18 @@
+{% extends "admin/_layout.html" %}{% block title %}برندینگ{% endblock %}{% block admin %}
+{% if saved %}<div class="mb-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 px-4 py-3">ذخیره شد.</div>{% endif %}
+<form method="post" action="/admin/branding" class="glass rounded-3xl p-7 grid gap-4 max-w-2xl">
+  {% set fields=[('site_brand','نام سایت'),('shop_name','نام فروشگاه (ربات)'),('site_tagline','شعار / توضیح کوتاه'),
+     ('site_hero_note','نوار بالای هیرو'),('site_logo','آدرس لوگو (URL)'),('site_support','آیدی پشتیبانی')] %}
+  {% for key,label in fields %}
+  <label class="text-sm text-slate-300">{{ label }}
+    <input name="{{ key }}" value="{{ values[key] or '' }}" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3 focus:border-brand outline-none"></label>
+  {% endfor %}
+  <div class="grid grid-cols-2 gap-4">
+    <label class="text-sm text-slate-300">رنگ اصلی
+      <input name="site_primary" type="color" value="{{ values.site_primary or '#6d5efc' }}" class="mt-1 w-full h-11 rounded-xl bg-white/5 border border-white/10"></label>
+    <label class="text-sm text-slate-300">رنگ دوم
+      <input name="site_accent" type="color" value="{{ values.site_accent or '#22d3ee' }}" class="mt-1 w-full h-11 rounded-xl bg-white/5 border border-white/10"></label>
+  </div>
+  <button class="rounded-2xl px-6 py-3 font-bold text-white btn-glow justify-self-start" style="background:linear-gradient(135deg,var(--b),var(--a))">ذخیره تغییرات</button>
+</form>
+{% endblock %}

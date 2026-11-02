@@ -1,0 +1,41 @@
+{% extends "admin/_layout.html" %}{% block title %}{{ 'ویرایش' if item else 'محصول جدید' }}{% endblock %}{% block admin %}
+<form method="post" action="/admin/product/save" class="glass rounded-3xl p-7 grid gap-4 max-w-2xl" x-data="{kind:'{{ item.kind if item else 'vpn' }}'}">
+  {% if item %}<input type="hidden" name="id" value="{{ item.id }}">{% endif %}
+  <div class="grid sm:grid-cols-2 gap-4">
+    <label class="text-sm text-slate-300">نوع
+      <select name="kind" x-model="kind" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3">
+        {% for k in kinds %}<option value="{{ k }}" {{ 'selected' if item and item.kind==k }}>{{ kind_meta[k].title }}</option>{% endfor %}</select></label>
+    <label class="text-sm text-slate-300">دسته‌بندی
+      <select name="category_id" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3">
+        <option value="0">— بدون دسته —</option>
+        {% for c in cats %}<option value="{{ c.id }}" {{ 'selected' if item and item.category_id==c.id }}>{{ c.kind }} · {{ c.title }}</option>{% endfor %}</select></label>
+  </div>
+  <label class="text-sm text-slate-300">عنوان<input name="title" required value="{{ item.title if item else '' }}" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3"></label>
+  <label class="text-sm text-slate-300">توضیحات<textarea name="description" rows="2" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3">{{ item.description if item else '' }}</textarea></label>
+  <div class="grid sm:grid-cols-2 gap-4">
+    <label class="text-sm text-slate-300">قیمت (تومان)<input name="price" inputmode="numeric" value="{{ item.price if item else '' }}" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3"></label>
+    <label class="text-sm text-slate-300">قیمت دلاری (اختیاری)<input name="price_usd" value="{{ item.price_usd if item and item.price_usd else '' }}" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3"></label>
+  </div>
+  <div x-show="kind==='vpn'" class="grid sm:grid-cols-3 gap-4">
+    <label class="text-sm text-slate-300">حجم (GB، ۰=نامحدود)<input name="data_gb" inputmode="numeric" value="{{ item.data_gb if item else 0 }}" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3"></label>
+    <label class="text-sm text-slate-300">مدت (روز)<input name="days" inputmode="numeric" value="{{ item.days if item else 30 }}" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3"></label>
+    <label class="text-sm text-slate-300">کاربر همزمان<input name="user_limit" inputmode="numeric" value="{{ item.user_limit if item else 0 }}" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3"></label>
+  </div>
+  <div x-show="kind==='vps'" class="grid sm:grid-cols-2 gap-4">
+    {% set sp = item.specs if item else {} %}
+    {% for key,label in [('cpu','CPU'),('ram','RAM (GB)'),('disk','دیسک'),('location','موقعیت'),('datacenter','دیتاسنتر'),('bandwidth','ترافیک')] %}
+    <label class="text-sm text-slate-300">{{ label }}<input name="spec_{{ key }}" value="{{ sp.get(key,'') }}" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3"></label>{% endfor %}
+  </div>
+  <div x-show="kind==='virtual'">
+    <label class="text-sm text-slate-300">اپ شماره (telegram برای شماره مجازی)<input name="spec_number_app" value="{{ (item.specs.get('number_app','') if item else '') }}" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3"></label>
+  </div>
+  <div class="grid sm:grid-cols-2 gap-4 items-center">
+    <label class="text-sm text-slate-300">موجودی (خالی = نامحدود)<input name="stock" inputmode="numeric" value="{{ item.stock if item and item.stock is not none else '' }}" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3"></label>
+    <label class="flex items-center gap-2 text-sm text-slate-300 mt-6"><input type="checkbox" name="is_active" {{ 'checked' if (item.is_active if item else True) }}> فعال</label>
+  </div>
+  <div class="flex gap-3">
+    <button class="rounded-2xl px-6 py-3 font-bold text-white btn-glow" style="background:linear-gradient(135deg,var(--b),var(--a))">ذخیره</button>
+    <a href="/admin/products" class="rounded-2xl px-6 py-3 glass">انصراف</a>
+  </div>
+</form>
+{% endblock %}

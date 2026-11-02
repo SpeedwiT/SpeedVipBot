@@ -1,0 +1,20 @@
+{% extends "admin/_layout.html" %}
+{% from "partials/logos.html" import kind_icon, plus %}
+{% block title %}محصولات{% endblock %}{% block admin %}
+<div class="flex items-center justify-between mb-4">
+  <h1 class="text-xl font-black">محصولات</h1>
+  <a href="/admin/product/new" class="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white btn-glow" style="background:linear-gradient(135deg,var(--b),var(--a))">{{ plus("h-4 w-4") }} محصول جدید</a>
+</div>
+<div class="glass rounded-3xl divide-y divide-white/5">
+  {% for p in products %}
+  <div class="flex items-center gap-3 px-5 py-3 text-sm">
+    <span class="text-[color:var(--a)]">{{ kind_icon(p.kind, "h-5 w-5") }}</span>
+    <div class="flex-1 min-w-0"><div class="font-semibold truncate">{{ p.title }}</div>
+      <div class="text-xs text-slate-500">{{ p.kind }} · {{ p.price|toman }}</div></div>
+    <span class="text-xs rounded-full px-2 py-0.5 {{ 'bg-emerald-400/15 text-emerald-300' if p.is_active else 'bg-slate-400/15 text-slate-400' }}">{{ 'فعال' if p.is_active else 'غیرفعال' }}</span>
+    <a href="/admin/product/{{ p.id }}" class="glass rounded-lg px-3 py-1.5 text-xs">ویرایش</a>
+    <form method="post" action="/admin/product/{{ p.id }}/toggle"><button class="glass rounded-lg px-3 py-1.5 text-xs">{{ 'خاموش' if p.is_active else 'روشن' }}</button></form>
+  </div>
+  {% else %}<div class="px-5 py-10 text-center text-slate-500">محصولی نیست.</div>{% endfor %}
+</div>
+{% endblock %}

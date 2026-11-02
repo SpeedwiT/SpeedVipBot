@@ -1,0 +1,20 @@
+<a href="/product/{{ p.id }}" class="card-hover glass rounded-3xl p-5 flex flex-col" data-tilt>
+  <div class="flex items-start justify-between mb-3">
+    <div class="font-bold text-lg leading-tight">{{ p.title }}</div>
+    {% if p.kind == 'vpn' %}<span class="text-xs glass rounded-full px-2 py-0.5 text-accent">{{ p.data_gb|gb }}</span>{% endif %}
+  </div>
+  {% if p.description %}<p class="text-muted text-sm mb-4 line-clamp-2">{{ p.description }}</p>{% endif %}
+  <div class="mt-auto space-y-1 text-sm text-muted">
+    {% if p.kind == 'vpn' %}
+      <div class="flex justify-between"><span>{{ t('duration') }}</span><span>{{ p.days|days }}</span></div>
+      {% if p.user_limit %}<div class="flex justify-between"><span>{{ t('concurrent') }}</span><span>{{ p.user_limit|fa }}</span></div>{% endif %}
+    {% elif p.kind == 'vps' %}
+      {% if p.specs.get('cpu') %}<div class="flex justify-between"><span>CPU</span><span>{{ p.specs.get('cpu')|fa }}</span></div>{% endif %}
+      {% if p.specs.get('ram') %}<div class="flex justify-between"><span>RAM</span><span>{{ p.specs.get('ram')|fa }} GB</span></div>{% endif %}
+    {% endif %}
+  </div>
+  <div class="flex items-center justify-between mt-4 pt-4" style="border-top:1px solid var(--line)">
+    <span class="font-black text-lg gradient-text">{{ p.price|toman }}</span>
+    <span class="text-sm rounded-xl px-4 py-2 btn-grad btn-glow">{{ t('buy') }}</span>
+  </div>
+</a>

@@ -75,3 +75,4 @@ class IssuedBotLicense(TimestampMixin, Base):
     downloads: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     revoked: Mapped[bool] = bool_column(False)
     revoke_reason: Mapped[str | None] = mapped_column(Text)
+    site_enabled: Mapped[bool] = bool_column(False)  # seller lets this customer run the SpeedShop website

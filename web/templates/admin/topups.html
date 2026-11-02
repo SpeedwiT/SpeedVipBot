@@ -1,0 +1,15 @@
+{% extends "admin/_layout.html" %}{% block title %}شارژها{% endblock %}{% block admin %}
+<h1 class="text-xl font-black mb-4">شارژهای در انتظار تأیید</h1>
+<div class="grid gap-3">
+  {% for inv,u in rows %}
+  <div class="glass rounded-2xl p-4 flex flex-wrap items-center gap-3">
+    <div class="flex-1 min-w-0">
+      <div class="font-semibold">{{ (u.full_name if u else '') or ('کاربر '~(inv.user_id|fa)) }} — {{ inv.amount|toman }}</div>
+      <div class="text-xs text-slate-500">{{ inv.code }}</div></div>
+    {% if inv.gateway_data and inv.gateway_data.get('receipt_url') %}<a href="{{ inv.gateway_data.receipt_url }}" target="_blank" class="glass rounded-lg px-3 py-1.5 text-xs">رسید</a>{% endif %}
+    <form method="post" action="/admin/topup/{{ inv.id }}/approve"><button class="rounded-lg px-4 py-1.5 text-xs font-semibold text-white" style="background:linear-gradient(135deg,var(--b),var(--a))">تأیید و شارژ</button></form>
+    <form method="post" action="/admin/topup/{{ inv.id }}/reject"><button class="rounded-lg px-4 py-1.5 text-xs bg-rose-500/20 text-rose-300">رد</button></form>
+  </div>
+  {% else %}<div class="glass rounded-2xl p-10 text-center text-slate-500">درخواستی نیست.</div>{% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% from "partials/logos.html" import kind_icon, shield, bolt, google, telegram, ubuntu, domain, server, sim %}
+{% block content %}
+<!-- Hero -->
+<section class="relative mx-auto max-w-7xl px-4 pt-10 pb-16">
+  <div class="grid lg:grid-cols-2 gap-10 items-center">
+    <div class="text-center {{ 'lg:text-right' if dir=='rtl' else 'lg:text-left' }}">
+      <span class="inline-flex items-center gap-2 glass rounded-full px-4 py-1.5 text-xs text-muted mb-5">
+        <span class="h-2 w-2 rounded-full bg-emerald-400 animate-pulse"></span> {{ brand.site_hero_note or t('hero_note') }}
+      </span>
+      <h1 class="text-4xl md:text-6xl font-black leading-tight mb-5">
+        <span class="gradient-text">{{ brand.site_brand }}</span><br>{{ t('hero_title2') }}
+      </h1>
+      <p class="text-muted text-lg mb-8 max-w-xl mx-auto {{ 'lg:mx-0' }}">{{ brand.site_tagline or t('tagline') }}</p>
+      <div class="flex flex-wrap gap-3 justify-center {{ 'lg:justify-start' }}">
+        <a href="#shop" class="rounded-2xl px-6 py-3.5 font-bold btn-grad btn-glow">{{ t('start_buying') }}</a>
+        {% if shop_kinds %}<a href="/shop/{{ shop_kinds[0] }}" class="rounded-2xl px-6 py-3.5 font-semibold glass hover:bg-white/10">{{ t('view_products') }}</a>{% endif %}
+      </div>
+      <div class="grid grid-cols-3 gap-3 mt-10 max-w-md mx-auto {{ 'lg:mx-0' }}">
+        {% for ic,label in [(shield,t('f_secure')),(bolt,t('f_instant')),(server,t('f_support'))] %}
+        <div class="glass rounded-2xl p-4 text-center" data-reveal><div class="grid place-items-center mb-1 text-[color:var(--a)]">{{ ic("h-6 w-6 mx-auto") }}</div><div class="text-xs text-muted">{{ label }}</div></div>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="relative hidden lg:block" data-tilt>
+      <div class="animate-float glass rounded-3xl p-6 max-w-sm mx-auto btn-glow">
+        <div class="flex items-center justify-between mb-4">
+          <div class="text-sm text-muted">{{ t('my_order') }}</div>
+          <span class="text-xs rounded-full px-2 py-0.5 bg-emerald-400/15 text-emerald-300">{{ t('active') }}</span>
+        </div>
+        <div class="h-28 rounded-2xl mb-4 grid place-items-center btn-grad">{{ shield("h-12 w-12") }}</div>
+        <div class="space-y-2 text-sm text-muted">
+          <div class="flex justify-between"><span>{{ t('volume') }}</span><span>{{ t('unlimited') }}</span></div>
+          <div class="flex justify-between"><span>{{ t('duration') }}</span><span>{{ 30|days }}</span></div>
+          <div class="flex justify-between"><span>{{ t('status') }}</span><span class="text-emerald-300">{{ t('delivered') }}</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Trust logos strip -->
+<section class="mx-auto max-w-5xl px-4 pb-8">
+  <div class="glass rounded-2xl px-6 py-4 flex flex-wrap items-center justify-center gap-x-8 gap-y-3 opacity-80" data-reveal>
+    {% for ic in [google, telegram, ubuntu, domain, server, sim] %}<span class="grayscale hover:grayscale-0 transition">{{ ic("h-6 w-6") }}</span>{% endfor %}
+  </div>
+</section>
+
+<!-- Stats -->
+<section class="mx-auto max-w-7xl px-4 py-8">
+  <div class="grid grid-cols-3 gap-4 text-center">
+    {% for num,label in [(12000,t('stats_users')),(48000,t('stats_orders')),(999,t('stats_uptime'))] %}
+    <div class="glass rounded-3xl p-6" data-reveal>
+      <div class="text-3xl font-black gradient-text"><span data-count="{{ num }}">0</span>{{ '٪' if loop.last and lang=='fa' else ('%' if loop.last else '+') }}</div>
+      <div class="text-sm text-muted mt-1">{{ label }}</div></div>
+    {% endfor %}
+  </div>
+</section>
+
+<!-- Shop categories -->
+<section id="shop" class="mx-auto max-w-7xl px-4 py-10">
+  <div class="text-center mb-10" data-reveal>
+    <h2 class="text-3xl font-black mb-2">{{ t('categories') }}</h2>
+    <p class="text-muted">{{ t('categories_d') }}</p>
+  </div>
+  <div class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+    {% for k in shop_kinds %}
+    <a href="/shop/{{ k }}" class="card-hover glass rounded-3xl p-6 group" data-reveal data-tilt>
+      <div class="h-14 w-14 grid place-items-center rounded-2xl mb-4 btn-grad btn-glow">{{ kind_icon(k, "h-7 w-7") }}</div>
+      <div class="text-xl font-bold mb-1">{{ t('kind_'~k) }}</div>
+      <p class="text-muted text-sm mb-4">{{ t('kind_'~k~'_d') }}</p>
+      <span class="inline-flex items-center gap-1 text-sm text-accent group-hover:gap-2 transition-all">{{ t('view_buy') }}</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% if not shop_kinds %}<div class="glass rounded-3xl p-10 text-center text-muted">{{ t('no_products') }}</div>{% endif %}
+</section>
+
+<!-- Steps -->
+<section class="mx-auto max-w-7xl px-4 py-14">
+  <div class="grid gap-5 md:grid-cols-4">
+    {% for i, s in [(1,t('step1')),(2,t('step2')),(3,t('step3')),(4,t('step4'))] %}
+    <div class="glass rounded-3xl p-6 text-center" data-reveal>
+      <div class="text-3xl font-black gradient-text mb-2">{{ i if lang=='en' else (i|fa) }}</div>
+      <div>{{ s }}</div></div>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

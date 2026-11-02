@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% block title %}{{ t('my_services') }} #{{ service.id|fa }}{% endblock %}{% block content %}
+<section class="mx-auto max-w-xl px-4 pt-8 pb-16" x-data="{copied:false}">
+  {% if is_new %}<div class="mb-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 px-4 py-3 text-center">{{ t('order_done') }}</div>{% endif %}
+  <div class="glass rounded-3xl p-7" data-reveal>
+    <div class="flex items-center justify-between mb-4"><h1 class="text-xl font-black">{{ service.title }}</h1>
+      {% set st={'active':[t('status_active'),'emerald'],'pending':[t('status_pending'),'amber'],'failed':[t('status_failed'),'rose']} %}
+      {% set m=st.get(service.status,[service.status,'slate']) %}<span class="text-xs rounded-full px-3 py-1 bg-{{m[1]}}-400/15 text-{{m[1]}}-300">{{ m[0] }}</span></div>
+    {% if account and account.sub_url %}
+      <div class="text-sm text-muted mb-2">{{ t('sub_link') }}</div>
+      <div class="flex gap-2 mb-5">
+        <input readonly value="{{ account.sub_url }}" dir="ltr" class="flex-1 rounded-xl px-3 py-2.5 text-sm ltr text-left glass">
+        <button @click="navigator.clipboard.writeText('{{ account.sub_url }}');copied=true;setTimeout(()=>copied=false,1500)" class="rounded-xl px-4 text-sm font-semibold btn-grad btn-glow"><span x-text="copied?'{{ t('copied') }}':'{{ t('copy') }}'"></span></button>
+      </div>
+      <div class="glass rounded-2xl p-4 grid place-items-center mb-5">
+        <img src="/account/service/{{ service.id }}/qr.png" alt="QR" class="w-48 h-48 rounded-xl bg-white p-2">
+        <div class="text-xs text-muted mt-2">{{ t('scan_qr') }}</div></div>
+      {% if account.links %}<div class="text-sm text-muted mb-2">{{ t('configs') }}</div>
+      <div class="grid gap-2">{% for l in account.links %}<input readonly value="{{ l }}" dir="ltr" class="rounded-xl px-3 py-2 text-xs ltr text-left glass">{% endfor %}</div>{% endif %}
+    {% elif service.status == 'pending' %}
+      <div class="text-center py-8 text-muted">{{ t('preparing') }} <br><a href="" class="text-accent">{{ t('refresh') }}</a></div>
+    {% endif %}
+    {% if service.expires_at %}<div class="text-sm text-muted mt-4 text-center">{{ t('expiry') }}: {{ service.expires_at.strftime('%Y/%m/%d')|fa }}</div>{% endif %}
+  </div>
+</section>{% endblock %}
