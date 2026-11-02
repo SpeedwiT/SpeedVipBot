@@ -46,25 +46,37 @@ async def dashboard(request: Request, session: AsyncSession = Depends(get_sessio
 
 # ------------------------------------------------------------------- branding
 
-BRAND_FIELDS = ("site_brand", "site_tagline", "site_primary", "site_accent", "site_logo",
-                "site_hero_note", "site_support", "shop_name")
+BRAND_FIELDS = ("site_brand", "site_brand_fa", "site_tagline", "site_primary", "site_accent", "site_logo",
+                "site_hero_note", "site_support", "shop_name", "site_font", "site_logo_preset", "site_enamad")
+CONTACT_FIELDS = ("email", "channel", "shop_bot", "admin")
 
 
 @router.get("/branding", response_class=HTMLResponse)
 async def branding(request: Request, saved: int = 0, session: AsyncSession = Depends(get_session)):
     if (r := await _guard(request, session)):
         return r
+    from web.services import branding as br
     values = {k: await store.get_setting(session, k, "") for k in BRAND_FIELDS}
-    return page(request, "admin/branding.html", values=values, saved=bool(saved), admin=True)
+    contact = await store.get_setting(session, "site_contact", {}) or {}
+    sections = await store.get_setting(session, "site_sections", {}) or {}
+    return page(request, "admin/branding.html", values=values, contact=contact,
+                sections={s: bool(sections.get(s, True)) for s in br.SECTIONS},
+                fonts=br.FONTS, presets=br.LOGO_PRESETS, all_sections=br.SECTIONS,
+                saved=bool(saved), admin=True)
 
 
 @router.post("/branding", response_class=HTMLResponse)
 async def save_branding(request: Request, session: AsyncSession = Depends(get_session)):
     if (r := await _guard(request, session)):
         return r
+    from web.services import branding as br
     form = await request.form()
     for key in BRAND_FIELDS:
         await adm.set_setting(session, key, (form.get(key) or "").strip() or None)
+    contact = {k: (form.get(f"contact_{k}") or "").strip() for k in CONTACT_FIELDS}
+    await adm.set_setting(session, "site_contact", {k: v for k, v in contact.items() if v})
+    sections = {s: (form.get(f"section_{s}") == "on") for s in br.SECTIONS}
+    await adm.set_setting(session, "site_sections", sections)
     await session.commit()
     return RedirectResponse("/admin/branding?saved=1", status_code=303)
 

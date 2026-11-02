@@ -12,11 +12,11 @@
   <script src="/static/js/gsap.min.js"></script>
   <script src="/static/js/scrolltrigger.min.js"></script>
   <style>
-    :root{--b:{{ brand.site_primary }};--a:{{ brand.site_accent }}}
+    :root{--b:{{ brand.site_primary }};--a:{{ brand.site_accent }};--font:'{{ brand.font_family or "Vazirmatn" }}'}
     html[data-theme="dark"]{--bg:#0b0b14;--bg2:#12121f;--fg:#e9eaf2;--muted:#9aa0b4;--line:rgba(255,255,255,.08);--glass:rgba(255,255,255,.04);color-scheme:dark}
     html[data-theme="light"]{--bg:#f3f4fb;--bg2:#ffffff;--fg:#121327;--muted:#5b6176;--line:rgba(10,12,40,.10);--glass:rgba(255,255,255,.72);color-scheme:light}
-    body{font-family:'Vazirmatn',ui-sans-serif,system-ui,sans-serif;background:var(--bg);color:var(--fg);transition:background .4s,color .3s}
-    html[dir="ltr"] body{font-family:'Inter','Vazirmatn',ui-sans-serif,system-ui,sans-serif}
+    body{font-family:var(--font),'Vazirmatn',ui-sans-serif,system-ui,sans-serif;background:var(--bg);color:var(--fg);transition:background .4s,color .3s}
+    html[dir="ltr"] body{font-family:var(--font),'Inter','Vazirmatn',ui-sans-serif,system-ui,sans-serif}
     .glass{background:var(--glass);backdrop-filter:blur(14px);border:1px solid var(--line)}
     .text-muted{color:var(--muted)}
     .gradient-text{background:linear-gradient(120deg,var(--b),var(--a));-webkit-background-clip:text;background-clip:text;color:transparent}

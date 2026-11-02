@@ -1,18 +1,61 @@
-{% extends "admin/_layout.html" %}{% block title %}برندینگ{% endblock %}{% block admin %}
+{% extends "admin/_layout.html" %}
+{% from "partials/logos.html" import preset_logo %}
+{% block title %}برندینگ{% endblock %}{% block admin %}
 {% if saved %}<div class="mb-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 px-4 py-3">ذخیره شد.</div>{% endif %}
 <form method="post" action="/admin/branding" class="glass rounded-3xl p-7 grid gap-4 max-w-2xl">
-  {% set fields=[('site_brand','نام سایت'),('shop_name','نام فروشگاه (ربات)'),('site_tagline','شعار / توضیح کوتاه'),
-     ('site_hero_note','نوار بالای هیرو'),('site_logo','آدرس لوگو (URL)'),('site_support','آیدی پشتیبانی')] %}
+  {% set fields=[('site_brand','نام سایت (انگلیسی)'),('site_brand_fa','نام سایت (فارسی)'),('shop_name','نام فروشگاه (ربات)'),
+     ('site_tagline','شعار / توضیح کوتاه'),('site_hero_note','نوار بالای هیرو'),('site_logo','آدرس لوگو سفارشی (URL)'),('site_support','آیدی پشتیبانی')] %}
   {% for key,label in fields %}
   <label class="text-sm text-slate-300">{{ label }}
     <input name="{{ key }}" value="{{ values[key] or '' }}" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3 focus:border-brand outline-none"></label>
   {% endfor %}
+
   <div class="grid grid-cols-2 gap-4">
     <label class="text-sm text-slate-300">رنگ اصلی
       <input name="site_primary" type="color" value="{{ values.site_primary or '#6d5efc' }}" class="mt-1 w-full h-11 rounded-xl bg-white/5 border border-white/10"></label>
     <label class="text-sm text-slate-300">رنگ دوم
       <input name="site_accent" type="color" value="{{ values.site_accent or '#22d3ee' }}" class="mt-1 w-full h-11 rounded-xl bg-white/5 border border-white/10"></label>
   </div>
+
+  <label class="text-sm text-slate-300">فونت فارسی
+    <select name="site_font" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3 focus:border-brand outline-none">
+      {% for key,f in fonts.items() %}<option value="{{ key }}" {{ 'selected' if values.site_font==key }}>{{ f.label }}</option>{% endfor %}
+    </select></label>
+
+  <div class="text-sm text-slate-300">لوگوی آماده (انیمیشنی) — یا خالی بگذارید تا از لوگوی سفارشی/پیش‌فرض استفاده شود
+    <div class="mt-2 grid grid-cols-3 sm:grid-cols-6 gap-2">
+      <label class="glass rounded-xl p-2 grid place-items-center cursor-pointer {{ 'ring-2 ring-[color:var(--a)]' if not values.site_logo_preset }}">
+        <input type="radio" name="site_logo_preset" value="" class="sr-only" {{ 'checked' if not values.site_logo_preset }}>
+        <span class="text-xs text-muted">بدون</span></label>
+      {% for p in presets %}
+      <label class="glass rounded-xl p-2 grid place-items-center cursor-pointer feat-pop {{ 'ring-2 ring-[color:var(--a)]' if values.site_logo_preset==p }}">
+        <input type="radio" name="site_logo_preset" value="{{ p }}" class="sr-only" {{ 'checked' if values.site_logo_preset==p }}>
+        {{ preset_logo(p, "h-8 w-8") }}</label>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="text-sm text-slate-300">راه‌های ارتباطی
+    <div class="mt-2 grid sm:grid-cols-2 gap-3">
+      <input name="contact_email" value="{{ contact.email or '' }}" placeholder="ایمیل" class="rounded-xl bg-white/5 border border-white/10 px-4 py-3 outline-none ltr">
+      <input name="contact_channel" value="{{ contact.channel or '' }}" placeholder="آیدی کانال تلگرام" class="rounded-xl bg-white/5 border border-white/10 px-4 py-3 outline-none ltr">
+      <input name="contact_shop_bot" value="{{ contact.shop_bot or '' }}" placeholder="آیدی ربات فروشگاهی" class="rounded-xl bg-white/5 border border-white/10 px-4 py-3 outline-none ltr">
+      <input name="contact_admin" value="{{ contact.admin or '' }}" placeholder="آیدی تلگرام ادمین" class="rounded-xl bg-white/5 border border-white/10 px-4 py-3 outline-none ltr">
+    </div>
+  </div>
+
+  <label class="text-sm text-slate-300">کد نماد اعتماد / احراز هویت (HTML)
+    <textarea name="site_enamad" rows="3" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3 focus:border-brand outline-none ltr">{{ values.site_enamad or '' }}</textarea></label>
+
+  <div class="text-sm text-slate-300">بخش‌های صفحه اصلی
+    <div class="mt-2 flex flex-wrap gap-4">
+      {% set labels={'trust':'نوار اعتماد','stats':'آمار','steps':'مراحل خرید'} %}
+      {% for s in all_sections %}
+      <label class="flex items-center gap-2"><input type="checkbox" name="section_{{ s }}" {{ 'checked' if sections[s] }} class="h-4 w-4"> {{ labels[s] }}</label>
+      {% endfor %}
+    </div>
+  </div>
+
   <button class="rounded-2xl px-6 py-3 font-bold text-white btn-glow justify-self-start" style="background:linear-gradient(135deg,var(--b),var(--a))">ذخیره تغییرات</button>
 </form>
 {% endblock %}

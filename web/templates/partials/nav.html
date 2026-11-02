@@ -1,10 +1,10 @@
-{% from "partials/logos.html" import brand_icon, sun, moon, wallet, menu %}
+{% from "partials/logos.html" import brand_icon, brand_logo, sun, moon, wallet, menu %}
 <header x-data="{open:false, scrolled:false}" @scroll.window="scrolled = window.scrollY>20"
         class="sticky top-0 z-40 transition-all" :class="scrolled ? 'py-2' : 'py-4'">
   <div class="mx-auto max-w-7xl px-4">
     <nav class="glass rounded-2xl px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2">
       <a href="/" class="flex items-center gap-2 font-bold text-lg shrink-0">
-        {% if brand.site_logo %}<img src="{{ brand.site_logo }}" class="h-8 w-8 rounded-xl" alt="">{% else %}{{ brand_icon() }}{% endif %}
+        <span class="icon-tile">{{ brand_logo(brand, "h-8 w-8") }}</span>
         <span class="gradient-text">{{ brand.site_brand }}</span>
       </a>
       <div class="hidden lg:flex items-center gap-1 text-sm text-muted">

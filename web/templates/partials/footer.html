@@ -1,8 +1,19 @@
+{% from "partials/logos.html" import telegram, email as email_ic, headset %}
 <footer class="mt-24 border-t" style="border-color:var(--line)">
   <div class="mx-auto max-w-7xl px-4 py-10 grid gap-8 md:grid-cols-3 text-sm text-muted">
     <div>
       <div class="flex items-center gap-2 font-bold text-base mb-2"><span class="gradient-text">{{ brand.site_brand }}</span></div>
       <p>{{ brand.site_tagline or t('tagline') }}</p>
+      {% set ct = brand.contact or {} %}
+      {% if ct.email or ct.channel or ct.shop_bot or ct.admin %}
+      <div class="flex items-center gap-3 mt-4 text-[color:var(--a)]">
+        {% if ct.email %}<a href="mailto:{{ ct.email }}" title="{{ ct.email }}" class="icon-tile hover:opacity-80">{{ email_ic("h-5 w-5") }}</a>{% endif %}
+        {% if ct.channel %}<a href="https://t.me/{{ ct.channel|replace('@','') }}" title="{{ ct.channel }}" class="icon-tile hover:opacity-80">{{ telegram("h-5 w-5") }}</a>{% endif %}
+        {% if ct.shop_bot %}<a href="https://t.me/{{ ct.shop_bot|replace('@','') }}" title="{{ ct.shop_bot }}" class="icon-tile hover:opacity-80">{{ telegram("h-5 w-5") }}</a>{% endif %}
+        {% if ct.admin %}<a href="https://t.me/{{ ct.admin|replace('@','') }}" title="{{ ct.admin }}" class="icon-tile hover:opacity-80">{{ headset("h-5 w-5") }}</a>{% endif %}
+      </div>
+      {% endif %}
+      {% if brand.enamad %}<div class="mt-4">{{ brand.enamad|safe }}</div>{% endif %}
     </div>
     <div class="grid gap-1">
       <div class="font-semibold mb-1" style="color:var(--fg)">{{ t('products') }}</div>

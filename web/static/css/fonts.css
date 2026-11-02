@@ -4,3 +4,11 @@
  src:url('/static/fonts/vazirmatn-arabic-700-normal.woff2') format('woff2'),url('/static/fonts/vazirmatn-latin-700-normal.woff2') format('woff2')}
 @font-face{font-family:'Vazirmatn';font-style:normal;font-weight:900;font-display:swap;
  src:url('/static/fonts/vazirmatn-arabic-900-normal.woff2') format('woff2'),url('/static/fonts/vazirmatn-latin-900-normal.woff2') format('woff2')}
+@font-face{font-family:'Estedad';font-style:normal;font-weight:400;font-display:swap;
+ src:url('/static/fonts/estedad-arabic-400-normal.woff2') format('woff2'),url('/static/fonts/estedad-latin-400-normal.woff2') format('woff2')}
+@font-face{font-family:'Estedad';font-style:normal;font-weight:700;font-display:swap;
+ src:url('/static/fonts/estedad-arabic-700-normal.woff2') format('woff2'),url('/static/fonts/estedad-latin-700-normal.woff2') format('woff2')}
+@font-face{font-family:'Estedad';font-style:normal;font-weight:900;font-display:swap;
+ src:url('/static/fonts/estedad-arabic-900-normal.woff2') format('woff2')}
+@font-face{font-family:'Lalezar';font-style:normal;font-weight:400;font-display:swap;
+ src:url('/static/fonts/lalezar-arabic-400-normal.woff2') format('woff2'),url('/static/fonts/lalezar-latin-400-normal.woff2') format('woff2')}
