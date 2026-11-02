@@ -1,0 +1,27 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONPATH=/app
+
+WORKDIR /app
+
+# The website imports the bot package, so it needs both dependency sets.
+COPY requirements.txt ./bot-requirements.txt
+COPY web/requirements.txt ./web-requirements.txt
+RUN pip install -r bot-requirements.txt -r web-requirements.txt
+
+COPY app ./app
+COPY web ./web
+COPY migrations ./migrations
+COPY alembic.ini ./
+
+RUN useradd --create-home --uid 1000 speedshop \
+    && mkdir -p /app/web/static/uploads \
+    && chown -R speedshop:speedshop /app/web/static/uploads
+USER speedshop
+
+EXPOSE 8080
+CMD ["uvicorn", "web.main:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers", "--forwarded-allow-ips", "*"]

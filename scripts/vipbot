@@ -2520,6 +2520,145 @@ main_menu() {
   done
 }
 
+# ----------------------------------------------------------------- website (SpeedShop)
+
+WEB_SERVICES="web caddy cloudflared"
+
+# web_compose [--profile ...] -- docker compose with the website overlay added.
+web_compose() {
+  local files=(-f "$DIR/docker-compose.yml")
+  [[ -f $DIR/docker-compose.license.yml ]] && files+=(-f "$DIR/docker-compose.license.yml")
+  [[ -f $DIR/docker-compose.override.yml ]] && files+=(-f "$DIR/docker-compose.override.yml")
+  files+=(-f "$DIR/docker-compose.web.yml")
+  local profiles=() mode
+  mode=$(env_get WEB_TLS_MODE none)
+  case $mode in
+    tls) profiles=(--profile tls) ;;
+    tunnel) profiles=(--profile tunnel) ;;
+  esac
+  docker compose --project-directory "$DIR" "${files[@]}" "${profiles[@]}" "$@"
+}
+
+web_url() {
+  local url
+  url=$(env_get SITE_URL "")
+  if [[ -n $url ]]; then
+    printf '%s\n' "$url"
+    return
+  fi
+  local domain port
+  domain=$(env_get SITE_DOMAIN "")
+  port=$(env_get WEB_PORT 8080)
+  if [[ -n $domain ]]; then
+    printf 'https://%s\n' "$domain"
+  else
+    local ip
+    ip=$(curl -fsS --max-time 8 https://api.ipify.org 2>/dev/null </dev/null) || ip=""
+    printf 'http://%s:%s\n' "${ip:-SERVER-IP}" "$port"
+  fi
+}
+
+web_up() {
+  require_docker
+  info "Building the website image (first time can take a couple of minutes)..."
+  web_compose build web || die "Could not build the website image."
+  web_compose up -d web || die "Could not start the website."
+  local mode
+  mode=$(env_get WEB_TLS_MODE none)
+  case $mode in
+    tls) web_compose up -d caddy || warn "Caddy (HTTPS) did not start." ;;
+    tunnel) web_compose up -d cloudflared || warn "Cloudflare tunnel did not start." ;;
+  esac
+  ok "Website is up. Address: $(web_url)"
+  info "Manage it from the bot: admin panel -> «وب‌سایت»."
+}
+
+web_down() {
+  require_docker
+  # Stop only the website services; the bot stack keeps running.
+  web_compose stop $WEB_SERVICES 2>/dev/null || true
+  web_compose rm -f $WEB_SERVICES 2>/dev/null || true
+  ok "Website stopped (the bot keeps running)."
+}
+
+web_status() {
+  require_docker
+  web_compose ps web caddy cloudflared 2>/dev/null || true
+  info ""
+  info "Address: $(web_url)"
+  info "TLS mode: $(env_get WEB_TLS_MODE none)   port: $(env_get WEB_PORT 8080)"
+}
+
+web_set_domain() {
+  local domain=${1:-} email=${2:-}
+  [[ -n $domain ]] || die "Usage: vipbot web domain <domain> [acme-email]"
+  domain=${domain#http://}
+  domain=${domain#https://}
+  domain=${domain%%/*}
+  env_set SITE_DOMAIN "$domain" || die "Could not write SITE_DOMAIN to .env"
+  env_set SITE_URL "https://$domain" || true
+  env_set WEB_TLS_MODE tls || true
+  [[ -n $email ]] && env_set ACME_EMAIL "$email"
+  ok "Domain set to $domain (HTTPS via automatic certificate)."
+  info "Point an A record of $domain to this server, then run: vipbot web up"
+  info "The certificate is obtained automatically; if port 80 is busy Caddy falls back to the TLS-ALPN method on 443."
+}
+
+web_set_tunnel() {
+  local token=${1:-}
+  [[ -n $token ]] || die "Usage: vipbot web tunnel <cloudflare-tunnel-token>"
+  env_set CF_TUNNEL_TOKEN "$token" || die "Could not write CF_TUNNEL_TOKEN to .env"
+  env_set WEB_TLS_MODE tunnel || true
+  ok "Cloudflare tunnel configured (no open ports, no local certificate)."
+  info "Set the tunnel's public hostname in the Cloudflare dashboard, then run: vipbot web up"
+  info "Also set the site address: vipbot web url https://your-domain"
+}
+
+web_set_port() {
+  local port=${1:-}
+  [[ $port =~ ^[0-9]+$ ]] || die "Usage: vipbot web port <number>"
+  env_set WEB_PORT "$port" || die "Could not write WEB_PORT to .env"
+  env_set WEB_TLS_MODE none || true
+  ok "Website port set to $port. Apply it with: vipbot web up"
+}
+
+action_web() {
+  local sub=${1:-status}
+  shift || true
+  case $sub in
+    install | up | start)
+      # optional flags: --tls / --tunnel pick the exposure mode for this bring-up
+      case ${1:-} in
+        --tls) env_set WEB_TLS_MODE tls ;;
+        --tunnel) env_set WEB_TLS_MODE tunnel ;;
+        --plain | --port) env_set WEB_TLS_MODE none ;;
+      esac
+      web_up
+      ;;
+    down | stop) web_down ;;
+    restart)
+      web_down
+      web_up
+      ;;
+    status) web_status ;;
+    logs)
+      require_docker
+      web_compose logs -f --tail=200 "${1:-web}"
+      ;;
+    domain) web_set_domain "$@" ;;
+    tunnel) web_set_tunnel "$@" ;;
+    port) web_set_port "$@" ;;
+    url)
+      if [[ -n ${1:-} ]]; then
+        env_set SITE_URL "$1" && ok "Site address set to $1"
+      else
+        web_url
+      fi
+      ;;
+    *) die "Unknown web command: $sub (use: install|up|down|restart|status|logs|domain|tunnel|port|url)" ;;
+  esac
+}
+
 usage() {
   cat <<EOF
 SpeedVipBot control panel (v$(bot_version))
@@ -2537,6 +2676,13 @@ Commands:
   agent [setup]           Process a request of the bot's in-bot updater (setup: install the agent)
   logs [service]          Follow the logs of bot, worker, postgres, redis, migrate or all (default)
   restart                 Recreate the bot and worker containers (applies .env changes)
+  web <cmd>               Manage the SpeedShop website:
+                            up [--tls|--tunnel]  build & start (optionally with HTTPS or a Cloudflare tunnel)
+                            down | restart | status | logs [service]
+                            domain <domain> [email]   use a domain with an automatic certificate
+                            tunnel <token>            use a Cloudflare tunnel (no open ports)
+                            port <number>             change the exposed port
+                            url [address]             show or set the public site address
   version                 Show the installed version
   help                    Show this help
 
@@ -2622,6 +2768,10 @@ main() {
       preflight
       require_docker
       action_restart || exit 1
+      ;;
+    web)
+      preflight
+      action_web "$@"
       ;;
     version | -v | --version)
       info "SpeedVipBot v$(bot_version) (build $(current_build), $(install_mode) install)"
