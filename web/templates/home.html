@@ -1,86 +1,61 @@
 {% extends "base.html" %}
-{% from "partials/logos.html" import kind_icon, shield, bolt, headset, server, sim, domain, gem, google, telegram, ubuntu, email as email_ic, check %}
+{% from "partials/logos.html" import kind_icon, shield, bolt, headset, server, sim, domain, gem, google, telegram, ubuntu, email as email_ic %}
 {% from "partials/flags.html" import flag %}
 {% block content %}
 
-<!-- ===== Hero ===== -->
-<section class="relative mx-auto max-w-7xl px-4 pt-10 pb-14">
-  <div class="grid lg:grid-cols-12 gap-8 items-center">
-    <div class="lg:col-span-7 text-center {{ 'lg:text-right' if dir=='rtl' else 'lg:text-left' }}">
-      <span class="inline-flex items-center gap-2 glass rounded-full px-4 py-1.5 text-xs text-muted mb-6">
-        <span class="h-2 w-2 rounded-full bg-emerald-400 pulse-dot"></span>{{ brand.site_hero_note or t('hero_note') }}
-      </span>
-      <h1 class="text-4xl md:text-6xl font-black leading-[1.15] mb-5">
-        <span class="gradient-text">{{ brand.site_brand }}</span><br>{{ t('hero_title2') }}
-      </h1>
-      <p class="text-muted text-lg mb-8 max-w-xl mx-auto {{ 'lg:mx-0' }}">{{ brand.site_tagline or t('tagline') }}</p>
-      <div class="flex flex-wrap gap-3 justify-center {{ 'lg:justify-start' }}">
-        <a href="#shop" class="rounded-2xl px-7 py-3.5 btn-grad btn-glow">{{ t('start_buying') }}</a>
-        {% if shop_kinds %}<a href="/shop/{{ shop_kinds[0] }}" class="rounded-2xl px-7 py-3.5 font-bold btn-ghost">{{ t('view_products') }}</a>{% endif %}
-      </div>
-      <div class="flex flex-wrap gap-5 mt-8 justify-center {{ 'lg:justify-start' }} text-sm text-muted">
-        <span class="inline-flex items-center gap-2">{{ shield("h-5 w-5 text-[color:var(--a)]") }}{{ t('f_secure') }}</span>
-        <span class="inline-flex items-center gap-2">{{ bolt("h-5 w-5 text-[color:var(--a)]") }}{{ t('f_instant') }}</span>
-        <span class="inline-flex items-center gap-2">{{ headset("h-5 w-5 text-[color:var(--a)]") }}{{ t('f_support') }}</span>
-      </div>
+<!-- ===== Hero (centered) ===== -->
+<section class="relative mx-auto max-w-4xl px-4 pt-16 pb-10 text-center">
+  <span class="inline-flex items-center gap-2 glass rounded-full px-4 py-1.5 text-xs text-muted mb-7" data-reveal>
+    <span class="h-2 w-2 rounded-full bg-emerald-400 pulse-dot"></span>{{ brand.site_hero_note or t('hero_note') }}
+  </span>
+  <h1 class="text-4xl md:text-6xl font-black leading-[1.15] mb-5" data-reveal>
+    <span class="gradient-text">{{ brand.site_brand }}</span><br>{{ t('hero_title2') }}
+  </h1>
+  <p class="text-muted text-lg mb-8 max-w-2xl mx-auto" data-reveal>{{ brand.site_tagline or t('tagline') }}</p>
+  <div class="flex flex-wrap gap-3 justify-center mb-10" data-reveal>
+    <a href="#shop" class="rounded-2xl px-8 py-4 btn-grad btn-glow text-lg">{{ t('start_buying') }}</a>
+    {% if shop_kinds %}<a href="/shop/{{ shop_kinds[0] }}" class="rounded-2xl px-8 py-4 font-bold btn-ghost text-lg">{{ t('view_products') }}</a>{% endif %}
+  </div>
+  <div class="grid grid-cols-3 gap-3 max-w-2xl mx-auto" data-reveal-group>
+    {% for ic,val,lbl in [(shield,'999',t('stats_uptime')),(bolt,'48000',t('stats_orders')),(headset,'12000',t('stats_users'))] %}
+    <div class="panel rounded-2xl p-5 card-hover" data-reveal>
+      <div class="h-11 w-11 mx-auto grid place-items-center rounded-xl glass text-[color:var(--a)] icon-tile mb-3">{{ ic("h-6 w-6") }}</div>
+      <div class="text-2xl font-black gradient-text"><span data-count="{{ val }}">0</span>{{ '٪' if loop.first and lang=='fa' else ('%' if loop.first else '+') }}</div>
+      <div class="text-xs text-muted mt-1">{{ lbl }}</div>
     </div>
-    <!-- bento stat cluster (replaces the old order card) -->
-    <div class="lg:col-span-5 grid grid-cols-2 gap-3" data-tilt>
-      <div class="panel neon-edge rounded-3xl p-5 col-span-2 flex items-center gap-4 card-hover" data-reveal>
-        <div class="h-12 w-12 grid place-items-center rounded-2xl btn-grad btn-glow shrink-0">{{ shield("h-6 w-6") }}</div>
-        <div><div class="text-2xl font-black gradient-text"><span data-count="999">0</span>{{ '٪' if lang=='fa' else '%' }}</div>
-          <div class="text-xs text-muted">{{ t('stats_uptime') }}</div></div>
-      </div>
-      <div class="panel rounded-3xl p-5 card-hover" data-reveal>
-        <div class="mb-2 text-[color:var(--a)]">{{ bolt("h-6 w-6") }}</div>
-        <div class="text-xl font-black"><span data-count="48000">0</span>+</div>
-        <div class="text-xs text-muted">{{ t('stats_orders') }}</div>
-      </div>
-      <div class="panel rounded-3xl p-5 card-hover" data-reveal>
-        <div class="mb-2 text-[color:var(--a)]">{{ headset("h-6 w-6") }}</div>
-        <div class="text-xl font-black"><span data-count="12000">0</span>+</div>
-        <div class="text-xs text-muted">{{ t('stats_users') }}</div>
-      </div>
-    </div>
+    {% endfor %}
   </div>
 </section>
 
 <!-- ===== Trust logos ===== -->
 {% if brand.sections.trust %}
-<section class="mx-auto max-w-5xl px-4 pb-6">
-  <div class="glass rounded-2xl px-6 py-4 flex flex-wrap items-center justify-center gap-x-8 gap-y-3 opacity-80" data-reveal>
-    {% for ic in [google, telegram, ubuntu, domain, server, sim] %}<span class="grayscale hover:grayscale-0 transition icon-tile">{{ ic("h-6 w-6") }}</span>{% endfor %}
+<section class="mx-auto max-w-5xl px-4 pb-6" data-reveal>
+  <div class="glass rounded-2xl px-6 py-4 flex flex-wrap items-center justify-center gap-x-8 gap-y-3 opacity-80">
+    {% for ic in [google, telegram, ubuntu, domain, server, sim] %}<span class="grayscale hover:grayscale-0 transition icon-tile text-muted">{{ ic("h-6 w-6") }}</span>{% endfor %}
   </div>
 </section>
 {% endif %}
 
 <!-- ===== Featured products ===== -->
 {% if featured %}
-<section class="mx-auto max-w-7xl px-4 py-12">
-  <div class="flex items-end justify-between mb-8" data-reveal>
-    <div><h2 class="text-3xl font-black">{{ t('featured_title') }}</h2><p class="text-muted mt-1">{{ t('featured_sub') }}</p></div>
-    {% if shop_kinds %}<a href="/shop/{{ shop_kinds[0] }}" class="text-sm text-accent link-underline hidden sm:inline">{{ t('all') }}</a>{% endif %}
-  </div>
-  <div class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+<section class="mx-auto max-w-7xl px-4 py-14 text-center">
+  <h2 class="text-3xl font-black mb-2" data-reveal>{{ t('featured_title') }}</h2>
+  <p class="text-muted mb-10" data-reveal>{{ t('featured_sub') }}</p>
+  <div class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3" data-reveal-group>
     {% for p in featured %}
     {% set loc = p.specs.get('country') or p.specs.get('location') or p.specs.get('datacenter') %}
-    <div class="panel neon-edge rounded-3xl p-6 card-hover flex flex-col" data-reveal data-tilt>
-      <div class="flex items-center justify-between mb-4">
-        <div class="h-12 w-12 grid place-items-center rounded-2xl btn-grad btn-glow">{{ kind_icon(p.kind, "h-6 w-6") }}</div>
-        {% if loc %}<span class="inline-flex items-center gap-2 text-xs text-muted glass rounded-full ps-1 pe-3 py-1">{{ flag(loc, "h-4") }}<span>{{ loc }}</span></span>
-        {% else %}<span class="text-xs text-muted glass rounded-full px-3 py-1">{{ t('kind_'~p.kind) }}</span>{% endif %}
+    <div class="panel neon-edge rounded-3xl p-7 card-hover flex flex-col items-center text-center" data-reveal data-tilt>
+      <div class="h-16 w-16 grid place-items-center rounded-2xl glass text-[color:var(--a)] icon-tile mb-4">{{ kind_icon(p.kind, "h-8 w-8") }}</div>
+      {% if loc %}<span class="inline-flex items-center gap-2 text-xs text-muted glass rounded-full ps-1 pe-3 py-1 mb-3">{{ flag(loc, "h-4") }}<span>{{ loc }}</span></span>{% endif %}
+      <div class="font-bold text-lg mb-2">{{ p.title }}</div>
+      <div class="flex flex-wrap gap-2 justify-center text-xs text-muted mb-5">
+        {% if p.kind=='vpn' and p.data_gb %}<span class="glass rounded-lg px-2.5 py-1">{{ p.data_gb|gb }}</span>{% endif %}
+        {% if p.days %}<span class="glass rounded-lg px-2.5 py-1">{{ p.days|days }}</span>{% endif %}
+        {% if p.specs.get('cpu') %}<span class="glass rounded-lg px-2.5 py-1">CPU {{ p.specs.get('cpu')|fa }}</span>{% endif %}
+        {% if p.specs.get('ram') %}<span class="glass rounded-lg px-2.5 py-1">RAM {{ p.specs.get('ram')|fa }}</span>{% endif %}
       </div>
-      <div class="font-bold text-lg mb-1">{{ p.title }}</div>
-      <div class="flex flex-wrap gap-2 text-xs text-muted mb-5">
-        {% if p.kind=='vpn' and p.data_gb %}<span class="glass rounded-lg px-2 py-1">{{ p.data_gb|gb }}</span>{% endif %}
-        {% if p.days %}<span class="glass rounded-lg px-2 py-1">{{ p.days|days }}</span>{% endif %}
-        {% if p.specs.get('cpu') %}<span class="glass rounded-lg px-2 py-1">CPU {{ p.specs.get('cpu')|fa }}</span>{% endif %}
-        {% if p.specs.get('ram') %}<span class="glass rounded-lg px-2 py-1">RAM {{ p.specs.get('ram')|fa }}</span>{% endif %}
-      </div>
-      <div class="mt-auto flex items-center justify-between">
-        <div class="text-xl font-black gold">{{ p.price|toman }}</div>
-        <a href="/checkout/{{ p.id }}" class="rounded-xl px-5 py-2.5 btn-grad text-sm">{{ t('buy') }}</a>
-      </div>
+      <div class="text-2xl font-black gold mb-4">{{ p.price|toman }}</div>
+      <a href="/checkout/{{ p.id }}" class="w-full rounded-2xl px-5 py-3 btn-grad">{{ t('buy') }}</a>
     </div>
     {% endfor %}
   </div>
@@ -88,15 +63,13 @@
 {% endif %}
 
 <!-- ===== Categories ===== -->
-<section id="shop" class="mx-auto max-w-7xl px-4 py-10">
-  <div class="text-center mb-10" data-reveal>
-    <h2 class="text-3xl font-black mb-2">{{ t('categories') }}</h2>
-    <p class="text-muted">{{ t('categories_d') }}</p>
-  </div>
-  <div class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+<section id="shop" class="mx-auto max-w-7xl px-4 py-12 text-center">
+  <h2 class="text-3xl font-black mb-2" data-reveal>{{ t('categories') }}</h2>
+  <p class="text-muted mb-10" data-reveal>{{ t('categories_d') }}</p>
+  <div class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3" data-reveal-group>
     {% for k in shop_kinds %}
-    <a href="/shop/{{ k }}" class="card-hover panel rounded-3xl p-6 group neon-edge" data-reveal data-tilt>
-      <div class="h-14 w-14 grid place-items-center rounded-2xl mb-4 btn-grad btn-glow">{{ kind_icon(k, "h-7 w-7") }}</div>
+    <a href="/shop/{{ k }}" class="card-hover panel neon-edge rounded-3xl p-7 group flex flex-col items-center text-center" data-reveal data-tilt>
+      <div class="h-16 w-16 grid place-items-center rounded-2xl glass text-[color:var(--a)] icon-tile mb-4">{{ kind_icon(k, "h-8 w-8") }}</div>
       <div class="text-xl font-bold mb-1">{{ t('kind_'~k) }}</div>
       <p class="text-muted text-sm mb-4">{{ t('kind_'~k~'_d') }}</p>
       <span class="inline-flex items-center gap-1 text-sm text-accent link-underline">{{ t('view_buy') }}</span>
@@ -109,7 +82,7 @@
 <!-- ===== Steps ===== -->
 {% if brand.sections.steps %}
 <section class="mx-auto max-w-7xl px-4 py-12">
-  <div class="grid gap-5 md:grid-cols-4">
+  <div class="grid gap-5 md:grid-cols-4" data-reveal-group>
     {% for i, s in [(1,t('step1')),(2,t('step2')),(3,t('step3')),(4,t('step4'))] %}
     <div class="panel rounded-3xl p-6 text-center card-hover" data-reveal>
       <div class="text-3xl font-black gradient-text mb-2">{{ i if lang=='en' else (i|fa) }}</div>
@@ -119,7 +92,7 @@
 </section>
 {% endif %}
 
-<!-- ===== Contact / support ===== -->
+<!-- ===== Contact ===== -->
 {% set ct = brand.contact or {} %}
 {% if ct.email or ct.channel or ct.shop_bot or ct.admin or brand.site_support %}
 <section class="mx-auto max-w-5xl px-4 py-12">
