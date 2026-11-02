@@ -10,12 +10,48 @@
     <input name="{{ key }}" value="{{ values[key] or '' }}" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3 focus:border-brand outline-none"></label>
   {% endfor %}
 
+  <div class="text-sm text-slate-300">پالت رنگی سایت — یک رنگ را انتخاب کن (یا پایین دستی بساز)
+    <div class="mt-2 grid grid-cols-2 sm:grid-cols-5 gap-2">
+      {% for p in palettes %}
+      <button type="button" onclick="pickPalette('{{ p.primary }}','{{ p.accent }}',this)"
+        data-primary="{{ p.primary }}" data-accent="{{ p.accent }}"
+        class="palette-swatch rounded-xl p-2 border border-white/10 hover:border-white/40 transition text-center
+               {{ 'ring-2 ring-white/70' if (values.site_primary|lower)==p.primary }}">
+        <span class="block h-8 rounded-lg mb-1" style="background:linear-gradient(135deg,{{ p.primary }},{{ p.accent }})"></span>
+        <span class="text-[11px] text-slate-300">{{ p.label }}</span>
+      </button>
+      {% endfor %}
+    </div>
+  </div>
   <div class="grid grid-cols-2 gap-4">
     <label class="text-sm text-slate-300">رنگ اصلی
-      <input name="site_primary" type="color" value="{{ values.site_primary or '#6d5efc' }}" class="mt-1 w-full h-11 rounded-xl bg-white/5 border border-white/10"></label>
+      <input name="site_primary" type="color" value="{{ values.site_primary or '#10b981' }}" class="mt-1 w-full h-11 rounded-xl bg-white/5 border border-white/10"></label>
     <label class="text-sm text-slate-300">رنگ دوم
-      <input name="site_accent" type="color" value="{{ values.site_accent or '#22d3ee' }}" class="mt-1 w-full h-11 rounded-xl bg-white/5 border border-white/10"></label>
+      <input name="site_accent" type="color" value="{{ values.site_accent or '#e8b85c' }}" class="mt-1 w-full h-11 rounded-xl bg-white/5 border border-white/10"></label>
   </div>
+  <div class="rounded-xl p-4 border border-white/10 text-sm" id="palette-preview">
+    <span class="inline-block rounded-lg px-4 py-2 font-bold" id="pp-btn" style="color:#fff">نمونهٔ دکمه</span>
+    <span class="mx-2 font-black" id="pp-price">۱۲۰,۰۰۰ تومان</span>
+  </div>
+  <script>
+    function applyPreview(){
+      var pr=document.querySelector('[name=site_primary]').value, ac=document.querySelector('[name=site_accent]').value;
+      var b=document.getElementById('pp-btn'); if(b) b.style.background='linear-gradient(135deg,'+pr+','+ac+')';
+      var p=document.getElementById('pp-price'); if(p) p.style.color=ac;
+    }
+    function pickPalette(pr,ac,el){
+      document.querySelector('[name=site_primary]').value=pr;
+      document.querySelector('[name=site_accent]').value=ac;
+      document.querySelectorAll('.palette-swatch').forEach(function(s){s.classList.remove('ring-2','ring-white/70');});
+      if(el){el.classList.add('ring-2','ring-white/70');}
+      applyPreview();
+    }
+    document.addEventListener('DOMContentLoaded',function(){
+      applyPreview();
+      document.querySelector('[name=site_primary]').addEventListener('input',applyPreview);
+      document.querySelector('[name=site_accent]').addEventListener('input',applyPreview);
+    });
+  </script>
 
   <label class="text-sm text-slate-300">فونت فارسی
     <select name="site_font" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3 focus:border-brand outline-none">

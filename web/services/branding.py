@@ -26,6 +26,20 @@ SECTIONS = ("trust", "stats", "steps")
 # Preset animated logo keys (rendered by the `preset_logo` macro in partials/logos.html).
 LOGO_PRESETS = ("spark", "orbit", "shield", "hexa", "wave", "pulse", "cube", "bolt", "globe")
 
+# Ready-made colour palettes the owner can switch between in the admin (primary + accent).
+PALETTES: list[dict[str, str]] = [
+    {"key": "emerald", "label": "زمرّدی", "primary": "#10b981", "accent": "#e8b85c"},
+    {"key": "azure", "label": "آبی اقیانوسی", "primary": "#2563eb", "accent": "#38bdf8"},
+    {"key": "royal", "label": "بنفش سلطنتی", "primary": "#7c3aed", "accent": "#22d3ee"},
+    {"key": "aurora", "label": "شفق قطبی", "primary": "#a855f7", "accent": "#ec4899"},
+    {"key": "sunset", "label": "غروب", "primary": "#f43f5e", "accent": "#fb923c"},
+    {"key": "gold", "label": "اونیکس طلایی", "primary": "#f59e0b", "accent": "#fcd34d"},
+    {"key": "teal", "label": "فیروزه‌ای", "primary": "#0d9488", "accent": "#2dd4bf"},
+    {"key": "crimson", "label": "یاقوتی", "primary": "#e11d48", "accent": "#f59e0b"},
+    {"key": "cyber", "label": "سایبری", "primary": "#06b6d4", "accent": "#a3e635"},
+    {"key": "midnight", "label": "نیلی", "primary": "#6366f1", "accent": "#818cf8"},
+]
+
 
 def font_family(key: str) -> str:
     return FONTS.get(key, FONTS[DEFAULT_FONT])["family"]
