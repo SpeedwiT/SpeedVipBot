@@ -2522,7 +2522,7 @@ main_menu() {
 
 # ----------------------------------------------------------------- website (SpeedShop)
 
-WEB_SERVICES="web caddy cloudflared"
+WEB_SERVICES=(web caddy cloudflared)
 
 # web_compose [--profile ...] -- docker compose with the website overlay added.
 web_compose() {
@@ -2570,14 +2570,14 @@ web_up() {
     tunnel) web_compose up -d cloudflared || warn "Cloudflare tunnel did not start." ;;
   esac
   ok "Website is up. Address: $(web_url)"
-  info "Manage it from the bot: admin panel -> «وب‌سایت»."
+  info "Manage it from the bot: admin panel -> Website."
 }
 
 web_down() {
   require_docker
   # Stop only the website services; the bot stack keeps running.
-  web_compose stop $WEB_SERVICES 2>/dev/null || true
-  web_compose rm -f $WEB_SERVICES 2>/dev/null || true
+  web_compose stop "${WEB_SERVICES[@]}" 2>/dev/null || true
+  web_compose rm -f "${WEB_SERVICES[@]}" 2>/dev/null || true
   ok "Website stopped (the bot keeps running)."
 }
 

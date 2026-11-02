@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "partials/logos.html" import brand_icon, email %}
+{% block title %}{{ t('forgot_password') }} — {{ brand.site_brand }}{% endblock %}
+{% block content %}
+<section class="mx-auto max-w-md px-4 py-16">
+  <div class="glass rounded-3xl p-7" data-reveal>
+    <div class="text-center mb-6">
+      <div class="h-14 w-14 mx-auto grid place-items-center rounded-2xl btn-grad btn-glow mb-3">{{ email("h-7 w-7") }}</div>
+      <h1 class="text-2xl font-black">{{ t('forgot_password') }}</h1>
+      <p class="text-muted text-sm mt-1">{{ t('forgot_intro') }}</p>
+    </div>
+    {% if sent %}
+    <div class="mb-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-sm px-4 py-3">{{ t('forgot_sent') }}</div>
+    {% elif not smtp %}
+    <div class="mb-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-sm px-4 py-3">{{ t('forgot_no_smtp') }}</div>
+    {% endif %}
+    <form method="post" action="/forgot" class="grid gap-3">
+      <input name="email" type="email" required placeholder="{{ t('email') }}" class="w-full rounded-xl px-4 py-3 outline-none glass focus:border-brand ltr">
+      <button class="rounded-2xl px-4 py-3 font-bold btn-grad btn-glow">{{ t('send_reset_link') }}</button>
+    </form>
+    <div class="text-center text-sm text-muted mt-4"><a href="/login" class="text-accent">{{ t('back_to_login') }}</a></div>
+  </div>
+</section>
+{% endblock %}

@@ -18,6 +18,9 @@ router = APIRouter(prefix="/admin")
 
 
 async def _guard(request: Request, session: AsyncSession) -> RedirectResponse | None:
+    # The secret /panel/<code> entry grants admin for the session without a linked user.
+    if getattr(request.state, "is_admin", False):
+        return None
     user = getattr(request.state, "user", None)
     if user is None:
         request.session["next"] = str(request.url.path)

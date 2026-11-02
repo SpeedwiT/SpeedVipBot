@@ -54,6 +54,75 @@ async def logout(request: Request):
     return RedirectResponse("/", status_code=303)
 
 
+# ------------------------------------------------------------------ forgot / reset password
+
+@router.get("/forgot", response_class=HTMLResponse)
+async def forgot_page(request: Request, sent: int = 0):
+    return page(request, "auth/forgot.html", sent=bool(sent), smtp=settings.smtp_enabled)
+
+
+@router.post("/forgot")
+async def forgot_submit(request: Request, email: str = Form(...), session: AsyncSession = Depends(get_session)):
+    from web.services import mail, reset
+    made = await reset.create(session, email)
+    if made is not None:
+        token, identity = made
+        base = settings.site_url or str(request.base_url).rstrip("/")
+        link = f"{base}/reset?token={token}"
+        brand = getattr(request.state, "brand", {}).get("site_brand", "SpeedShop")
+        html = (f"<p>برای بازنشانی رمز عبور حساب خود در {brand} روی لینک زیر بزنید:</p>"
+                f"<p><a href=\"{link}\">{link}</a></p><p>این لینک تا یک ساعت معتبر است.</p>")
+        text = f"Reset your {brand} password: {link} (valid for one hour)"
+        await mail.send(identity.email or email, f"{brand} — بازنشانی رمز عبور", html, text)
+    # Always show the same neutral confirmation (do not reveal whether the email exists).
+    return RedirectResponse("/forgot?sent=1", status_code=303)
+
+
+@router.get("/reset", response_class=HTMLResponse)
+async def reset_page(request: Request, token: str = ""):
+    from web.services import reset
+    ok = bool(await reset.identity_id(token)) if token else False
+    return page(request, "auth/reset.html", token=token, valid=ok)
+
+
+@router.post("/reset")
+async def reset_submit(request: Request, token: str = Form(...), password: str = Form(...),
+                       session: AsyncSession = Depends(get_session)):
+    from web.services import reset
+    if len(password) < 6:
+        return RedirectResponse(f"/reset?token={token}&error=short", status_code=303)
+    ident_id = await reset.identity_id(token)
+    if not ident_id:
+        return RedirectResponse("/login?error=reset_expired", status_code=303)
+    identity = await session.get(svc.WebIdentity, ident_id)
+    if identity is None:
+        return RedirectResponse("/login?error=reset_expired", status_code=303)
+    identity.password_hash = svc.hash_password(password)
+    await session.commit()
+    await reset.consume(token)
+    _login_user(request, identity.user_id)
+    return RedirectResponse("/account", status_code=303)
+
+
+# ------------------------------------------------------------------ admin secret-code entry
+
+@router.get("/panel/{code}")
+async def admin_code_entry(code: str, request: Request):
+    """A private entry the owner/creator can use to reach the web admin with a code set in the bot."""
+    from app.services.settings import K
+    from web.runtime import get_app
+    stored = str(await get_app().settings.get(K.SITE_ADMIN_CODE) or "")
+    if stored and secrets_compare(code, stored):
+        request.session["web_admin"] = True
+        return RedirectResponse("/admin", status_code=303)
+    return RedirectResponse("/login?error=bad_code", status_code=303)
+
+
+def secrets_compare(a: str, b: str) -> bool:
+    import hmac
+    return hmac.compare_digest(a, b)
+
+
 # ------------------------------------------------------------------ Google
 
 @router.get("/auth/google")

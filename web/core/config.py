@@ -40,6 +40,14 @@ class WebSettings(BaseSettings):
     # comma-separated emails or shared user-ids that are web admins (in addition to bot admins)
     site_admins: str = Field(default="", validation_alias="SITE_ADMINS")
 
+    # ---- outgoing email (password reset, notifications); optional ----
+    smtp_host: str = Field(default="", validation_alias="SMTP_HOST")
+    smtp_port: int = Field(default=587, validation_alias="SMTP_PORT")
+    smtp_user: str = Field(default="", validation_alias="SMTP_USER")
+    smtp_password: str = Field(default="", validation_alias="SMTP_PASSWORD")
+    smtp_from: str = Field(default="", validation_alias="SMTP_FROM")
+    smtp_tls: bool = Field(default=True, validation_alias="SMTP_TLS")
+
     # ---- bot (shared) settings, loaded once ----
     @property
     def bot(self) -> BotSettings:
@@ -81,6 +89,10 @@ class WebSettings(BaseSettings):
     @property
     def telegram_enabled(self) -> bool:
         return bool(self.telegram_bot_token and self.telegram_bot_username)
+
+    @property
+    def smtp_enabled(self) -> bool:
+        return bool(self.smtp_host and self.smtp_from)
 
 
 @lru_cache(maxsize=1)

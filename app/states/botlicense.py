@@ -28,3 +28,12 @@ class VendorForm(StatesGroup):
     shop_info = State()
     address = State()  # license server domain / address
 
+
+class WebsiteForm(StatesGroup):
+    """Admin «وب‌سایت» section."""
+
+    price = State()  # website license price (seller)
+    info = State()   # website license description / install guide (seller)
+    admin_code = State()  # secret code for the web admin entry route
+    url = State()  # public website address
+

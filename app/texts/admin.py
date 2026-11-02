@@ -48,6 +48,7 @@ BTN_ADMINS = "ادمین‌ها 🛡"
 BTN_DATA = "مرکز داده 📂"
 BTN_MENU_TOGGLE = "مدیریت دکمه‌های منو 🎛"
 BTN_RESTART = "ریستارت کامل ربات ♻️"
+BTN_WEBSITE = "وب‌سایت 🛍"
 BTN_BACKUP = "پشتیبان‌گیری 💾"
 BTN_BOT_MENU = "بازگشت به منوی ربات ⏮"
 
