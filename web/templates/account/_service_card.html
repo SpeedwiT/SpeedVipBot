@@ -1,0 +1,10 @@
+{% set st={'active':[t('status_active'),'emerald'],'pending':[t('status_pending'),'amber'],'expired':[t('status_expired'),'slate'],'failed':[t('status_failed'),'rose'],'suspended':[t('status_pending'),'slate'],'cancelled':[t('status_expired'),'slate']} %}
+<div class="glass rounded-3xl p-5 card-hover">
+  <div class="flex items-start justify-between mb-3"><div class="font-bold">{{ s.title }}</div>
+    {% set m=st.get(s.status,[s.status,'slate']) %}<span class="text-xs rounded-full px-2 py-0.5 bg-{{m[1]}}-400/15 text-{{m[1]}}-300">{{ m[0] }}</span></div>
+  <div class="text-sm text-muted space-y-1">
+    <div class="flex justify-between"><span>{{ t('type') }}</span><span>{{ t('kind_'~s.kind) }}</span></div>
+    {% if s.expires_at %}<div class="flex justify-between"><span>{{ t('expiry') }}</span><span>{{ s.expires_at.strftime('%Y/%m/%d')|fa }}</span></div>{% endif %}
+  </div>
+  {% if s.kind=='vpn' and s.vpn and s.vpn.sub_url %}<a href="/account/order/{{ s.id }}" class="mt-4 block text-center rounded-xl px-4 py-2 text-sm font-semibold btn-grad btn-glow">{{ t('connect_qr') }}</a>{% endif %}
+</div>

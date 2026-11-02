@@ -22,8 +22,10 @@ from app.db.models.service import (
 from app.db.models.support import AiChat, AiMessage, Broadcast, Ticket, TicketLink, TicketMessage
 from app.db.models.system import EmojiReplacement, ForceJoinChannel, Setting, Tutorial
 from app.db.models.user import Admin, User
+from app.db.models.web import WebIdentity
 
 __all__ = [
+    "WebIdentity",
     "Admin",
     "AiChat",
     "AiMessage",

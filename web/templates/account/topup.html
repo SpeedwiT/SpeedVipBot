@@ -1,0 +1,21 @@
+{% extends "base.html" %}{% block title %}{{ t('topup_title') }}{% endblock %}{% block content %}
+<section class="mx-auto max-w-lg px-4 pt-8 pb-16">
+  <div class="glass rounded-3xl p-7" data-reveal>
+    <h1 class="text-xl font-black mb-1">{{ t('topup_title') }}</h1>
+    <p class="text-muted text-sm mb-5">{{ t('topup_desc') }}</p>
+    {% if need %}<div class="mb-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-sm px-4 py-3">{{ need|toman }}</div>{% endif %}
+    {% for c in cards %}
+    <div class="glass rounded-2xl p-4 mb-3 flex items-center justify-between">
+      <div><div class="font-bold ltr text-left" dir="ltr">{{ c.card_number }}</div><div class="text-xs text-muted">{{ c.holder_name }}{% if c.bank_name %} — {{ c.bank_name }}{% endif %}</div></div>
+      <button onclick="navigator.clipboard.writeText('{{ c.card_number }}')" class="text-xs glass rounded-lg px-3 py-1.5">{{ t('copy') }}</button>
+    </div>
+    {% else %}<div class="text-muted text-sm mb-3">{{ t('no_cards') }}</div>{% endfor %}
+    <form method="post" action="/wallet/topup" enctype="multipart/form-data" class="grid gap-3 mt-5">
+      <input name="amount" inputmode="numeric" value="{{ need or '' }}" placeholder="{{ t('amount_toman') }}" class="w-full rounded-xl px-4 py-3 outline-none glass">
+      {% if cards %}<select name="card_id" class="w-full rounded-xl px-4 py-3 glass">{% for c in cards %}<option value="{{ c.id }}">{{ c.card_number }} — {{ c.holder_name }}</option>{% endfor %}</select>{% endif %}
+      <label class="text-sm text-muted">{{ t('receipt_img') }}</label>
+      <input type="file" name="receipt" accept="image/*" class="text-sm text-muted">
+      <button class="rounded-2xl px-4 py-3.5 font-bold btn-grad btn-glow">{{ t('submit_topup') }}</button>
+    </form>
+  </div>
+</section>{% endblock %}

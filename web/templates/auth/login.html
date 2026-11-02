@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% from "partials/logos.html" import google, telegram, brand_icon, shield, server, sim, domain, gem, bolt, lock, headset %}
+{% block title %}{{ t('login_register') }} — {{ brand.site_brand }}{% endblock %}
+{% block content %}
+<section class="mx-auto max-w-5xl px-4 py-10">
+  <div class="grid lg:grid-cols-2 gap-6 items-stretch">
+    <!-- left: animated showcase -->
+    <div class="relative hidden lg:block rounded-3xl overflow-hidden glass">
+      <canvas id="auth-net" class="absolute inset-0 w-full h-full"></canvas>
+      <div class="relative z-10 h-full p-10 flex flex-col justify-between">
+        <div class="flex items-center gap-2 font-bold text-lg">{{ brand_icon() }}<span class="gradient-text">{{ brand.site_brand }}</span></div>
+        <div>
+          <h2 class="text-3xl font-black leading-snug mb-3">{{ t('hero_title2') }}</h2>
+          <p class="text-muted">{{ brand.site_tagline or t('tagline') }}</p>
+          <div class="flex gap-3 mt-6 text-[color:var(--a)]">
+            {{ shield("h-7 w-7") }}{{ server("h-7 w-7") }}{{ domain("h-7 w-7") }}{{ gem("h-7 w-7") }}{{ sim("h-7 w-7") }}
+          </div>
+        </div>
+        <div class="grid grid-cols-3 gap-3 text-center text-xs text-muted">
+          <div class="glass rounded-xl py-3 feat-pop"><span class="grid place-items-center mb-1 text-[color:var(--a)]">{{ bolt("h-5 w-5 mx-auto") }}</span>{{ t('f_instant') }}</div>
+          <div class="glass rounded-xl py-3 feat-pop"><span class="grid place-items-center mb-1 text-[color:var(--a)]">{{ lock("h-5 w-5 mx-auto") }}</span>{{ t('f_secure') }}</div>
+          <div class="glass rounded-xl py-3 feat-pop"><span class="grid place-items-center mb-1 text-[color:var(--a)]">{{ headset("h-5 w-5 mx-auto") }}</span>{{ t('f_support') }}</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- right: form -->
+    <div class="glass rounded-3xl p-7" x-data="{mode:'login'}" data-reveal>
+      <div class="text-center mb-6">
+        <div class="h-14 w-14 mx-auto grid place-items-center rounded-2xl btn-grad btn-glow mb-3">{{ brand_icon("h-7 w-7") }}</div>
+        <h1 class="text-2xl font-black">{{ t('welcome_to') }} <span class="gradient-text">{{ brand.site_brand }}</span></h1>
+        <p class="text-muted text-sm mt-1">{{ t('login_sub') }}</p>
+      </div>
+      {% if error %}
+      <div class="mb-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm px-4 py-3">
+        {{ {'google_failed':t('continue_google'),'telegram_failed':t('continue_telegram'),
+            'bad_credentials':'ایمیل یا رمز اشتباه است / Wrong email or password',
+            'email_taken':'این ایمیل قبلاً ثبت شده / Email already used',
+            'bad_input':'ورودی نامعتبر / Invalid input'}.get(error,'خطا / Error') }}
+      </div>{% endif %}
+      <div class="grid gap-3">
+        {% if google %}<a href="/auth/google" class="flex items-center justify-center gap-2 rounded-2xl px-4 py-3 font-semibold glass hover:bg-white/10">{{ google() }} {{ t('continue_google') }}</a>{% endif %}
+        {% if telegram and telegram_bot %}
+        <div class="flex justify-center"><script async src="https://telegram.org/js/telegram-widget.js?22"
+           data-telegram-login="{{ telegram_bot }}" data-size="large" data-radius="14"
+           data-auth-url="{{ site_url }}/auth/telegram/callback" data-request-access="write"></script></div>
+        <noscript><a href="#" class="flex items-center justify-center gap-2 rounded-2xl px-4 py-3 font-semibold glass">{{ telegram() }} {{ t('continue_telegram') }}</a></noscript>
+        {% endif %}
+      </div>
+      {% if google or telegram %}<div class="flex items-center gap-3 my-5 text-muted text-xs"><span class="h-px flex-1" style="background:var(--line)"></span>{{ t('or_email') }}<span class="h-px flex-1" style="background:var(--line)"></span></div>{% endif %}
+      <form method="post" action="/auth/email" class="grid gap-3">
+        <input type="hidden" name="mode" :value="mode">
+        <div x-show="mode==='register'" x-cloak><input name="name" placeholder="{{ t('name') }}" class="w-full rounded-xl px-4 py-3 outline-none glass focus:border-brand"></div>
+        <input name="email" type="email" required placeholder="{{ t('email') }}" class="w-full rounded-xl px-4 py-3 outline-none glass focus:border-brand ltr">
+        <input name="password" type="password" required minlength="6" placeholder="{{ t('password') }}" class="w-full rounded-xl px-4 py-3 outline-none glass focus:border-brand ltr">
+        <button class="rounded-2xl px-4 py-3 font-bold btn-grad btn-glow"><span x-show="mode==='login'">{{ t('sign_in') }}</span><span x-show="mode==='register'" x-cloak>{{ t('sign_up') }}</span></button>
+      </form>
+      <div class="text-center text-sm text-muted mt-4">
+        <span x-show="mode==='login'">{{ t('no_account') }} <a href="#" @click.prevent="mode='register'" class="text-accent">{{ t('sign_up') }}</a></span>
+        <span x-show="mode==='register'" x-cloak>{{ t('have_account') }} <a href="#" @click.prevent="mode='login'" class="text-accent">{{ t('sign_in') }}</a></span>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+(function(){const c=document.getElementById('auth-net');if(!c)return;const x=c.getContext('2d');let w,h,pts;
+ const col=getComputedStyle(document.documentElement).getPropertyValue('--a').trim()||'#22d3ee';
+ function hex(s){s=s.replace('#','');return[parseInt(s.slice(0,2),16),parseInt(s.slice(2,4),16),parseInt(s.slice(4,6),16)];}const r=hex(col);
+ function sz(){const b=c.getBoundingClientRect();w=c.width=b.width;h=c.height=b.height;}
+ function ini(){pts=Array.from({length:46},()=>({x:Math.random()*w,y:Math.random()*h,vx:(Math.random()-.5)*.5,vy:(Math.random()-.5)*.5}));}
+ function st(){x.clearRect(0,0,w,h);for(const p of pts){p.x=(p.x+p.vx+w)%w;p.y=(p.y+p.vy+h)%h;}
+  for(let i=0;i<pts.length;i++)for(let j=i+1;j<pts.length;j++){const a=pts[i],b=pts[j],d=Math.hypot(a.x-b.x,a.y-b.y);
+   if(d<110){x.strokeStyle='rgba('+r[0]+','+r[1]+','+r[2]+','+(1-d/110)*.35+')';x.beginPath();x.moveTo(a.x,a.y);x.lineTo(b.x,b.y);x.stroke();}}
+  for(const p of pts){x.fillStyle='rgba('+r[0]+','+r[1]+','+r[2]+',.8)';x.beginPath();x.arc(p.x,p.y,1.8,0,7);x.fill();}requestAnimationFrame(st);}
+ sz();ini();st();addEventListener('resize',()=>{sz();ini();});})();
+</script>
+{% endblock %}

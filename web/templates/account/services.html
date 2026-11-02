@@ -1,0 +1,5 @@
+{% extends "base.html" %}{% block title %}{{ t('my_services') }}{% endblock %}{% block content %}
+<section class="mx-auto max-w-5xl px-4 pt-8 pb-16"><h1 class="text-2xl font-black mb-6">{{ t('my_services') }}</h1>
+{% if not services %}<div class="glass rounded-3xl p-10 text-center text-muted">{{ t('no_services') }}</div>
+{% else %}<div class="grid gap-4 sm:grid-cols-2">{% for s in services %}{% include "account/_service_card.html" %}{% endfor %}</div>{% endif %}
+</section>{% endblock %}

@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% block title %}{{ t('wallet') }}{% endblock %}{% block content %}
+<section class="mx-auto max-w-3xl px-4 pt-8 pb-16">
+  <div class="glass rounded-3xl p-7 mb-6 text-center" data-reveal>
+    <div class="text-sm text-muted">{{ t('wallet_balance') }}</div>
+    <div class="text-4xl font-black gradient-text my-2">{{ current_user.balance|toman }}</div>
+    <a href="/wallet/topup" class="inline-block rounded-2xl px-6 py-3 font-bold btn-grad btn-glow">{{ t('topup_wallet') }}</a>
+  </div>
+  <h2 class="text-lg font-bold mb-3">{{ t('recent_txns') }}</h2>
+  <div class="glass rounded-3xl divide-y" style="border-color:var(--line)">
+    {% for tx in txns %}<div class="flex items-center justify-between px-5 py-3 text-sm"><span class="text-muted">{{ tx.reason }}</span>
+      <span class="{{ 'text-emerald-300' if tx.amount>0 else 'text-rose-300' }}">{{ (tx.amount if tx.amount>0 else -tx.amount)|toman }}{{ ' +' if tx.amount>0 else ' −' }}</span></div>
+    {% else %}<div class="px-5 py-8 text-center text-muted text-sm">{{ t('no_txns') }}</div>{% endfor %}
+  </div>
+</section>{% endblock %}

@@ -1,0 +1,19 @@
+<footer class="mt-24 border-t" style="border-color:var(--line)">
+  <div class="mx-auto max-w-7xl px-4 py-10 grid gap-8 md:grid-cols-3 text-sm text-muted">
+    <div>
+      <div class="flex items-center gap-2 font-bold text-base mb-2"><span class="gradient-text">{{ brand.site_brand }}</span></div>
+      <p>{{ brand.site_tagline or t('tagline') }}</p>
+    </div>
+    <div class="grid gap-1">
+      <div class="font-semibold mb-1" style="color:var(--fg)">{{ t('products') }}</div>
+      {% for k in shop_kinds %}<a href="/shop/{{ k }}" class="hover:opacity-80">{{ t('kind_'~k) }}</a>{% endfor %}
+    </div>
+    <div class="grid gap-1">
+      <div class="font-semibold mb-1" style="color:var(--fg)">{{ t('access') }}</div>
+      <a href="/account" class="hover:opacity-80">{{ t('my_account') }}</a>
+      <a href="/wallet" class="hover:opacity-80">{{ t('wallet') }}</a>
+      {% if brand.site_support %}<a href="https://t.me/{{ brand.site_support | replace('@','') }}" class="hover:opacity-80">{{ t('support') }}</a>{% endif %}
+    </div>
+  </div>
+  <div class="text-center text-xs text-muted pb-8">© {{ brand.site_brand }} — {{ t('rights') }}</div>
+</footer>
