@@ -39,15 +39,15 @@
             'bad_input':'ورودی نامعتبر / Invalid input'}.get(error,'خطا / Error') }}
       </div>{% endif %}
       <div class="grid gap-3">
-        {% if google %}<a href="/auth/google" class="flex items-center justify-center gap-2 rounded-2xl px-4 py-3 font-semibold glass hover:bg-white/10">{{ google() }} {{ t('continue_google') }}</a>{% endif %}
-        {% if telegram and telegram_bot %}
+        {% if google_on %}<a href="/auth/google" class="flex items-center justify-center gap-2 rounded-2xl px-4 py-3 font-semibold glass hover:bg-white/10">{{ google() }} {{ t('continue_google') }}</a>{% endif %}
+        {% if telegram_on and telegram_bot %}
         <div class="flex justify-center"><script async src="https://telegram.org/js/telegram-widget.js?22"
            data-telegram-login="{{ telegram_bot }}" data-size="large" data-radius="14"
            data-auth-url="{{ site_url }}/auth/telegram/callback" data-request-access="write"></script></div>
         <noscript><a href="#" class="flex items-center justify-center gap-2 rounded-2xl px-4 py-3 font-semibold glass">{{ telegram() }} {{ t('continue_telegram') }}</a></noscript>
         {% endif %}
       </div>
-      {% if google or telegram %}<div class="flex items-center gap-3 my-5 text-muted text-xs"><span class="h-px flex-1" style="background:var(--line)"></span>{{ t('or_email') }}<span class="h-px flex-1" style="background:var(--line)"></span></div>{% endif %}
+      {% if google_on or telegram_on %}<div class="flex items-center gap-3 my-5 text-muted text-xs"><span class="h-px flex-1" style="background:var(--line)"></span>{{ t('or_email') }}<span class="h-px flex-1" style="background:var(--line)"></span></div>{% endif %}
       <form method="post" action="/auth/email" class="grid gap-3">
         <input type="hidden" name="mode" :value="mode">
         <div x-show="mode==='register'" x-cloak><input name="name" placeholder="{{ t('name') }}" class="w-full rounded-xl px-4 py-3 outline-none glass focus:border-brand"></div>

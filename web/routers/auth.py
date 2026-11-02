@@ -44,7 +44,7 @@ async def login_page(request: Request, next: str = "/account", error: str = ""):
     if next and next.startswith("/"):
         request.session["next"] = next
     return page(request, "auth/login.html", error=error,
-                google=settings.google_enabled, telegram=settings.telegram_enabled,
+                google_on=settings.google_enabled, telegram_on=settings.telegram_enabled,
                 telegram_bot=settings.telegram_bot_username, site_url=settings.site_url)
 
 
@@ -125,20 +125,41 @@ def secrets_compare(a: str, b: str) -> bool:
 
 # ------------------------------------------------------------------ Google
 
+def _google_redirect_uri(request: Request) -> str:
+    # Prefer the configured public site URL; fall back to the forwarded host (behind Caddy/tunnel).
+    base = (settings.site_url or "").rstrip("/")
+    if not base:
+        proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+        host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+        base = f"{proto}://{host}"
+    return base + "/auth/google/callback"
+
+
 @router.get("/auth/google")
 async def google_start(request: Request):
     if not settings.google_enabled:
         return RedirectResponse("/login?error=google_off", status_code=303)
-    redirect_uri = (settings.site_url or str(request.base_url).rstrip("/")) + "/auth/google/callback"
-    return await oauth.google.authorize_redirect(request, redirect_uri)
+    try:
+        return await oauth.google.authorize_redirect(request, _google_redirect_uri(request))
+    except Exception:
+        import logging
+        logging.getLogger("speedshop.auth").exception("google authorize_redirect failed")
+        return RedirectResponse("/login?error=google_failed", status_code=303)
 
 
 @router.get("/auth/google/callback")
 async def google_callback(request: Request, session: AsyncSession = Depends(get_session)):
+    err = request.query_params.get("error")
+    if err:  # Google returned an error (user cancelled, or app not approved)
+        import logging
+        logging.getLogger("speedshop.auth").warning("google oauth returned error=%s", err)
+        return RedirectResponse("/login?error=google_failed", status_code=303)
     try:
         token = await oauth.google.authorize_access_token(request)
         info = token.get("userinfo") or await oauth.google.userinfo(token=token)
     except Exception:
+        import logging
+        logging.getLogger("speedshop.auth").exception("google callback failed (check redirect URI in Google console)")
         return RedirectResponse("/login?error=google_failed", status_code=303)
     sub = str(info.get("sub") or "")
     if not sub:

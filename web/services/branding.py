@@ -24,7 +24,7 @@ DEFAULT_FONT = "vazirmatn"
 SECTIONS = ("trust", "stats", "steps")
 
 # Preset animated logo keys (rendered by the `preset_logo` macro in partials/logos.html).
-LOGO_PRESETS = ("spark", "orbit", "shield", "hexa", "wave")
+LOGO_PRESETS = ("spark", "orbit", "shield", "hexa", "wave", "pulse", "cube", "bolt", "globe")
 
 
 def font_family(key: str) -> str:

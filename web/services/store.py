@@ -14,8 +14,8 @@ from app.db.models import Category, PaymentCard, Product, Service, Setting, User
 SITE_DEFAULTS: dict[str, Any] = {
     "site_brand": None,            # falls back to shop_name
     "site_tagline": None,   # falls back to the translated tagline
-    "site_primary": "#6d5efc",     # brand color
-    "site_accent": "#22d3ee",
+    "site_primary": "#7c3aed",     # brand color (vivid violet)
+    "site_accent": "#22d3ee",      # cyan
     "site_logo": None,             # URL
     "site_hero_note": None, # falls back to the translated note
     "site_support": None,          # support link/username; falls back to the bot's support_username
