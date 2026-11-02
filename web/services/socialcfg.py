@@ -28,3 +28,15 @@ async def google_creds() -> tuple[str, str]:
 async def google_enabled() -> bool:
     cid, sec = await google_creds()
     return bool(cid and sec)
+
+
+async def telegram_bot_username() -> str:
+    """The bot @username for the Telegram login widget: env override, else the one the bot cached at startup."""
+    s = get_settings()
+    if s.telegram_bot_username_override:
+        return s.telegram_bot_username_override.lstrip("@")
+    try:
+        app = get_app()
+        return str(await app.settings.get(K.BOT_USERNAME) or "").lstrip("@")
+    except Exception:
+        return ""

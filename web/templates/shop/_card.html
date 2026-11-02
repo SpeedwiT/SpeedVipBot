@@ -1,8 +1,14 @@
 {% from "partials/flags.html" import flag %}
+{% from "partials/logos.html" import kind_icon %}
+{% set loc = p.specs.get('country') or p.specs.get('location') or p.specs.get('datacenter') %}
 <a href="/product/{{ p.id }}" class="card-hover panel neon-edge rounded-3xl p-6 flex flex-col text-center items-center" data-reveal data-tilt>
-  {% set loc = p.specs.get('country') or p.specs.get('location') or p.specs.get('datacenter') %}
-  {% if loc %}<span class="inline-flex items-center gap-2 text-xs text-muted glass rounded-full ps-1 pe-3 py-1 mb-3">{{ flag(loc, "h-4") }}<span>{{ loc }}</span></span>{% endif %}
-  <div class="font-bold text-lg leading-tight mb-1">{{ p.title }}</div>
+  {% if loc %}
+  <div class="flag-xl mb-3">{{ flag(loc, "h-14 w-auto") }}</div>
+  <span class="inline-flex items-center gap-1.5 text-xs text-muted glass rounded-full px-3 py-1 mb-3">{{ loc }}</span>
+  {% else %}
+  <div class="h-14 w-14 grid place-items-center rounded-2xl glass text-[color:var(--a)] icon-tile mb-3">{{ kind_icon(p.kind, "h-7 w-7") }}</div>
+  {% endif %}
+  <div class="font-bold text-lg leading-tight mb-2">{{ p.title }}</div>
   {% if p.description %}<p class="text-muted text-sm mb-4 line-clamp-2">{{ p.description }}</p>{% endif %}
   <div class="flex flex-wrap gap-2 justify-center text-xs text-muted mb-5">
     {% if p.kind == 'vpn' %}
@@ -12,6 +18,7 @@
     {% elif p.kind == 'vps' %}
       {% if p.specs.get('cpu') %}<span class="glass rounded-lg px-2.5 py-1">CPU {{ p.specs.get('cpu')|fa }}</span>{% endif %}
       {% if p.specs.get('ram') %}<span class="glass rounded-lg px-2.5 py-1">RAM {{ p.specs.get('ram')|fa }}</span>{% endif %}
+      {% if p.specs.get('disk') %}<span class="glass rounded-lg px-2.5 py-1">{{ p.specs.get('disk')|fa }}</span>{% endif %}
       {% if p.days %}<span class="glass rounded-lg px-2.5 py-1">{{ p.days|days }}</span>{% endif %}
     {% elif p.days %}<span class="glass rounded-lg px-2.5 py-1">{{ p.days|days }}</span>{% endif %}
   </div>

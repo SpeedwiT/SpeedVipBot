@@ -107,4 +107,10 @@ async def do_topup(request: Request, amount: str = Form(...), card_id: str = For
     await co.topup_request(session, user_id=request.state.user.id, amount=value,
                            card_id=int(card_id) if card_id.isdigit() else None, receipt_url=receipt_url)
     await session.commit()
+    # Tell the bot owner so they can approve/reject it from «پرداخت‌ها ← رسیدهای در انتظار».
+    with __import__("contextlib").suppress(Exception):
+        from web.services.orders import notify_topup
+        user = request.state.user
+        await notify_topup(amount=toman(value), user_name=user.full_name or str(user.id),
+                           user_id=user.id, has_receipt=bool(receipt_url))
     return page(request, "account/topup_done.html", amount=toman(value))

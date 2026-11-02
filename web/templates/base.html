@@ -23,22 +23,34 @@
       transition:background .4s,color .3s;position:relative;min-height:100vh}
     html[dir="ltr"] body{font-family:var(--font),'Inter','Vazirmatn',ui-sans-serif,system-ui,sans-serif}
 
-    /* ---- background: soft drifting mesh + faint grid (GPU-cheap) ---- */
-    .bg-mesh{position:fixed;inset:-20%;z-index:-3;pointer-events:none;filter:blur(90px);opacity:.4;
+    /* ---- background: drifting aurora + soft mesh + faint grid (GPU-cheap) ---- */
+    .bg-mesh{position:fixed;inset:-25%;z-index:-3;pointer-events:none;filter:blur(90px);opacity:.42;
       background:
         radial-gradient(30% 32% at 20% 18%, var(--b), transparent 60%),
         radial-gradient(28% 30% at 82% 22%, var(--a), transparent 60%),
         radial-gradient(34% 36% at 60% 90%, color-mix(in srgb,var(--b) 70%,var(--a)), transparent 60%);
-      animation:mesh 22s ease-in-out infinite;will-change:transform}
-    html[data-theme="light"] .bg-mesh{opacity:.32}
-    @keyframes mesh{0%,100%{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(0,-3%,0) scale(1.06)}}
+      animation:mesh 26s ease-in-out infinite;will-change:transform}
+    html[data-theme="light"] .bg-mesh{opacity:.3}
+    @keyframes mesh{0%,100%{transform:translate3d(0,0,0) scale(1) rotate(0)}33%{transform:translate3d(2%,-3%,0) scale(1.08) rotate(2deg)}66%{transform:translate3d(-2%,2%,0) scale(1.05) rotate(-2deg)}}
+    /* slowly rotating aurora ribbon, very soft */
+    .bg-aurora{position:fixed;inset:-40%;z-index:-3;pointer-events:none;filter:blur(120px);opacity:.33;will-change:transform;
+      background:conic-gradient(from 0deg at 50% 50%,
+        color-mix(in srgb,var(--b) 70%,transparent),
+        color-mix(in srgb,var(--a) 60%,transparent),
+        transparent 40%,
+        color-mix(in srgb,var(--b) 55%,transparent) 70%,
+        color-mix(in srgb,var(--a) 65%,transparent));
+      -webkit-mask:radial-gradient(60% 60% at 50% 42%,#000,transparent 72%);mask:radial-gradient(60% 60% at 50% 42%,#000,transparent 72%);
+      animation:aurora 40s linear infinite}
+    html[data-theme="light"] .bg-aurora{opacity:.22}
+    @keyframes aurora{to{transform:rotate(360deg)}}
     .bg-grid{position:fixed;inset:0 0 -30% 0;z-index:-4;pointer-events:none;opacity:.5;
       background-image:linear-gradient(color-mix(in srgb,var(--a) 10%,transparent) 1px,transparent 1px),
         linear-gradient(90deg,color-mix(in srgb,var(--b) 10%,transparent) 1px,transparent 1px);
       background-size:54px 54px;
       -webkit-mask:radial-gradient(120% 80% at 50% 0,#000,transparent 75%);mask:radial-gradient(120% 80% at 50% 0,#000,transparent 75%)}
     html[data-theme="light"] .bg-grid{opacity:.5}
-    #net{position:fixed;inset:0;z-index:-2;opacity:.85;pointer-events:none}
+    #net{position:fixed;inset:0;z-index:-2;opacity:.9;pointer-events:none}
 
     /* ---- surfaces ---- */
     .glass{background:var(--card);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:var(--r)}
@@ -83,6 +95,7 @@
     /* ---- waving flag ---- */
     .flag{display:inline-block;border-radius:5px;overflow:hidden;box-shadow:0 4px 14px -6px rgba(0,0,0,.6);transform-origin:left center}
     .flag svg{display:block;animation:wave 3.2s ease-in-out infinite}
+    .flag-xl .flag{box-shadow:0 10px 26px -10px rgba(0,0,0,.65);outline:1px solid var(--line)}
     @keyframes wave{0%,100%{transform:perspective(220px) rotateY(0) skewY(0)}25%{transform:perspective(220px) rotateY(-6deg) skewY(1.2deg)}75%{transform:perspective(220px) rotateY(6deg) skewY(-1.2deg)}}
 
     @keyframes floaty{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
@@ -97,6 +110,7 @@
 </head>
 <body class="overflow-x-hidden">
   <div class="bg-grid"></div>
+  <div class="bg-aurora"></div>
   <div class="bg-mesh"></div>
   <canvas id="net"></canvas>
 

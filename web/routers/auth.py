@@ -55,9 +55,12 @@ async def login_page(request: Request, next: str = "/account", error: str = ""):
     from web.services import socialcfg
     if next and next.startswith("/"):
         request.session["next"] = next
+    tg_bot = await socialcfg.telegram_bot_username()
+    site_url = settings.site_url or str(request.base_url).rstrip("/")
     return page(request, "auth/login.html", error=error,
-                google_on=await socialcfg.google_enabled(), telegram_on=settings.telegram_enabled,
-                telegram_bot=settings.telegram_bot_username, site_url=settings.site_url)
+                google_on=await socialcfg.google_enabled(),
+                telegram_on=bool(settings.telegram_bot_token and tg_bot),
+                telegram_bot=tg_bot, site_url=site_url)
 
 
 @router.get("/logout")

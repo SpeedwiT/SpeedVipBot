@@ -12,15 +12,18 @@
     <span class="gradient-text">{{ brand.site_brand }}</span><br>{{ t('hero_title2') }}
   </h1>
   <p class="text-muted text-lg mb-8 max-w-2xl mx-auto" data-reveal>{{ brand.site_tagline or t('tagline') }}</p>
-  <div class="flex flex-wrap gap-3 justify-center mb-10" data-reveal>
-    <a href="#shop" class="rounded-2xl px-8 py-4 btn-grad btn-glow text-lg">{{ t('start_buying') }}</a>
-    {% if shop_kinds %}<a href="/shop/{{ shop_kinds[0] }}" class="rounded-2xl px-8 py-4 font-bold btn-ghost text-lg">{{ t('view_products') }}</a>{% endif %}
+  <div class="flex flex-col sm:flex-row flex-wrap gap-4 justify-center items-center mb-12" data-reveal>
+    <a href="#shop" class="w-full sm:w-auto rounded-2xl px-10 py-4 btn-grad btn-glow text-lg text-center">{{ t('start_buying') }}</a>
+    {% if shop_kinds %}<a href="/shop/{{ shop_kinds[0] }}" class="w-full sm:w-auto rounded-2xl px-10 py-4 font-bold btn-ghost text-lg text-center">{{ t('view_products') }}</a>{% endif %}
   </div>
-  <div class="grid grid-cols-3 gap-3 max-w-2xl mx-auto" data-reveal-group>
-    {% for ic,val,lbl in [(shield,'999',t('stats_uptime')),(bolt,'48000',t('stats_orders')),(headset,'12000',t('stats_users'))] %}
-    <div class="panel rounded-2xl p-5 card-hover" data-reveal>
-      <div class="h-11 w-11 mx-auto grid place-items-center rounded-xl glass text-[color:var(--a)] icon-tile mb-3">{{ ic("h-6 w-6") }}</div>
-      <div class="text-2xl font-black gradient-text"><span data-count="{{ val }}">0</span>{{ '٪' if loop.first and lang=='fa' else ('%' if loop.first else '+') }}</div>
+  <div class="grid grid-cols-3 gap-3 sm:gap-5 max-w-2xl mx-auto" data-reveal-group>
+    {% set tiles = [(shield, stats.uptime, t('stats_uptime'), '%'), (bolt, stats.orders, t('stats_orders'), '+'), (headset, stats.users, t('stats_users'), '+')] %}
+    {% for ic,val,lbl,suffix in tiles %}
+    <div class="panel rounded-2xl p-5 card-hover flex flex-col items-center justify-center text-center" data-reveal>
+      <div class="h-11 w-11 grid place-items-center rounded-xl glass text-[color:var(--a)] icon-tile mb-3">{{ ic("h-6 w-6") }}</div>
+      <div class="text-2xl font-black gradient-text">
+        {% if loop.first %}<span class="ltr">{{ val }}</span>{{ '٪' if lang=='fa' else '%' }}{% else %}<span data-count="{{ val }}">0</span>{{ suffix }}{% endif %}
+      </div>
       <div class="text-xs text-muted mt-1">{{ lbl }}</div>
     </div>
     {% endfor %}
@@ -45,8 +48,12 @@
     {% for p in featured %}
     {% set loc = p.specs.get('country') or p.specs.get('location') or p.specs.get('datacenter') %}
     <div class="panel neon-edge rounded-3xl p-7 card-hover flex flex-col items-center text-center" data-reveal data-tilt>
+      {% if loc %}
+      <div class="flag-xl mb-3">{{ flag(loc, "h-14 w-auto") }}</div>
+      <span class="inline-flex items-center gap-1.5 text-xs text-muted glass rounded-full px-3 py-1 mb-3">{{ loc }}</span>
+      {% else %}
       <div class="h-16 w-16 grid place-items-center rounded-2xl glass text-[color:var(--a)] icon-tile mb-4">{{ kind_icon(p.kind, "h-8 w-8") }}</div>
-      {% if loc %}<span class="inline-flex items-center gap-2 text-xs text-muted glass rounded-full ps-1 pe-3 py-1 mb-3">{{ flag(loc, "h-4") }}<span>{{ loc }}</span></span>{% endif %}
+      {% endif %}
       <div class="font-bold text-lg mb-2">{{ p.title }}</div>
       <div class="flex flex-wrap gap-2 justify-center text-xs text-muted mb-5">
         {% if p.kind=='vpn' and p.data_gb %}<span class="glass rounded-lg px-2.5 py-1">{{ p.data_gb|gb }}</span>{% endif %}
@@ -95,15 +102,22 @@
 <!-- ===== Contact ===== -->
 {% set ct = brand.contact or {} %}
 {% if ct.email or ct.channel or ct.shop_bot or ct.admin or brand.site_support %}
-<section class="mx-auto max-w-3xl px-4 py-12">
-  <div class="panel neon-edge rounded-3xl p-8 text-center" data-reveal>
-    <h2 class="text-2xl font-black mb-2">{{ t('contact_title') }}</h2>
-    <p class="text-muted mb-6">{{ t('contact_sub') }}</p>
-    <div class="grid grid-cols-2 sm:grid-cols-2 gap-3 max-w-md mx-auto">
-      {% if ct.admin or brand.site_support %}<a href="https://t.me/{{ (ct.admin or brand.site_support)|replace('@','') }}" class="flex items-center justify-center gap-2 glass rounded-2xl px-4 py-3 feat-pop text-sm">{{ telegram("h-5 w-5 shrink-0") }}<span class="truncate">{{ t('support_online') }}</span></a>{% endif %}
-      {% if ct.channel %}<a href="https://t.me/{{ ct.channel|replace('@','') }}" class="flex items-center justify-center gap-2 glass rounded-2xl px-4 py-3 feat-pop text-sm">{{ telegram("h-5 w-5 shrink-0") }}<span class="truncate">{{ t('channel') }}</span></a>{% endif %}
-      {% if ct.shop_bot %}<a href="https://t.me/{{ ct.shop_bot|replace('@','') }}" class="flex items-center justify-center gap-2 glass rounded-2xl px-4 py-3 feat-pop text-sm">{{ telegram("h-5 w-5 shrink-0") }}<span class="truncate">{{ t('shop_bot') }}</span></a>{% endif %}
-      {% if ct.email %}<a href="mailto:{{ ct.email }}" class="flex items-center justify-center gap-2 glass rounded-2xl px-4 py-3 feat-pop text-sm">{{ email_ic("h-5 w-5 shrink-0") }}<span class="truncate ltr">{{ ct.email }}</span></a>{% endif %}
+<section class="mx-auto max-w-4xl px-4 pt-16 pb-20">
+  <div class="panel neon-edge rounded-3xl p-8 sm:p-10 text-center" data-reveal>
+    <h2 class="text-2xl sm:text-3xl font-black mb-3">{{ t('contact_title') }}</h2>
+    <p class="text-muted mb-8 max-w-xl mx-auto">{{ t('contact_sub') }}</p>
+    {% set links = [] %}
+    {% if ct.admin or brand.site_support %}{% set _ = links.append(('https://t.me/' ~ (ct.admin or brand.site_support)|replace('@',''), telegram, t('support_online'), False)) %}{% endif %}
+    {% if ct.channel %}{% set _ = links.append(('https://t.me/' ~ ct.channel|replace('@',''), telegram, t('channel'), False)) %}{% endif %}
+    {% if ct.shop_bot %}{% set _ = links.append(('https://t.me/' ~ ct.shop_bot|replace('@',''), telegram, t('shop_bot'), False)) %}{% endif %}
+    {% if ct.email %}{% set _ = links.append(('mailto:' ~ ct.email, email_ic, ct.email, True)) %}{% endif %}
+    <div class="grid gap-4 sm:grid-cols-2 max-w-2xl mx-auto">
+      {% for href,ic,label,is_ltr in links %}
+      <a href="{{ href }}" class="flex items-center justify-center gap-3 glass rounded-2xl px-5 py-4 feat-pop min-h-[3.75rem]">
+        <span class="h-9 w-9 grid place-items-center rounded-xl glass text-[color:var(--a)] shrink-0">{{ ic("h-5 w-5") }}</span>
+        <span class="font-semibold {{ 'ltr' if is_ltr else '' }} break-all">{{ label }}</span>
+      </a>
+      {% endfor %}
     </div>
   </div>
 </section>
