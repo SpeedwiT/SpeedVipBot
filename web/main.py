@@ -45,14 +45,15 @@ async def load_context(request: Request) -> None:
         request.state.theme = request.cookies.get("theme", "dark")
         from web.core.money import set_lang
         set_lang(request.state.lang)
-        request.state.is_admin = False
+        # A visitor who entered via the secret /panel/<code> link is an admin for this session.
+        request.state.is_admin = bool(request.session.get("web_admin"))
         uid = request.session.get("uid")
         if uid:
             from app.db.models import User
             from web.services import admin as adm
             with contextlib.suppress(Exception):
                 request.state.user = await session.get(User, int(uid))
-                if request.state.user is not None:
+                if request.state.user is not None and not request.state.is_admin:
                     request.state.is_admin = await adm.is_admin(session, request.state.user.id)
 
 

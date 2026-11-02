@@ -167,6 +167,7 @@ def admin_home(*, vendor: bool = False, creator: bool = False) -> InlineKeyboard
         .row(b(t.BTN_FORCE_JOIN, "force_join"), b(t.BTN_EMOJI, "emoji"))
         .row(b(t.BTN_THEME, "theme"), b(t.BTN_SETTINGS, "settings"))
         .row(b(t.BTN_ADMINS, "admins"), b(bl.BTN_BL_STATUS, "botlicense"))
+        .row(b(t.BTN_WEBSITE, "website"))
         .row(b(t.BTN_MENU_TOGGLE, "menu"), b(t.BTN_RESTART, "restart"))
         .row(red(t.BTN_BOT_MENU, MenuCB(action="home")))
         .markup()

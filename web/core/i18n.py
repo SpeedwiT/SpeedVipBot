@@ -144,6 +144,21 @@ STR: dict[str, dict[str, str]] = {
     "license_step_enable": {"fa": "فعال‌سازی آنی توسط فروشنده", "en": "Instant activation by the seller"},
     "license_step_live": {"fa": "فروشگاه شما آماده بهره‌برداری", "en": "Your store goes live"},
     "contact_support": {"fa": "ارتباط با پشتیبانی", "en": "Contact support"},
+    # forgot / reset password
+    "forgot_password": {"fa": "فراموشی رمز عبور", "en": "Forgot password"},
+    "forgot_q": {"fa": "رمز را فراموش کرده‌اید؟", "en": "Forgot your password?"},
+    "forgot_intro": {"fa": "ایمیل حساب خود را وارد کنید تا لینک بازنشانی رمز برایتان ارسال شود.",
+                     "en": "Enter your account email and we'll send you a reset link."},
+    "forgot_sent": {"fa": "اگر این ایمیل ثبت شده باشد، لینک بازنشانی ارسال شد. صندوق ورودی خود را بررسی کنید.",
+                    "en": "If that email exists, a reset link has been sent. Check your inbox."},
+    "forgot_no_smtp": {"fa": "ارسال ایمیل روی این سرور پیکربندی نشده است؛ لطفاً با پشتیبانی در تماس باشید.",
+                       "en": "Email sending is not configured on this server; please contact support."},
+    "send_reset_link": {"fa": "ارسال لینک بازنشانی", "en": "Send reset link"},
+    "reset_password": {"fa": "تعیین رمز جدید", "en": "Set a new password"},
+    "new_password": {"fa": "رمز عبور جدید", "en": "New password"},
+    "reset_cta": {"fa": "ثبت رمز جدید", "en": "Save new password"},
+    "reset_invalid": {"fa": "این لینک نامعتبر یا منقضی شده است.", "en": "This link is invalid or has expired."},
+    "back_to_login": {"fa": "بازگشت به ورود", "en": "Back to sign in"},
 }
 
 
