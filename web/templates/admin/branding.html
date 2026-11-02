@@ -2,7 +2,7 @@
 {% from "partials/logos.html" import preset_logo %}
 {% block title %}برندینگ{% endblock %}{% block admin %}
 {% if saved %}<div class="mb-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 px-4 py-3">ذخیره شد.</div>{% endif %}
-<form method="post" action="/admin/branding" class="glass rounded-3xl p-7 grid gap-4 max-w-2xl">
+<form method="post" action="/admin/branding" enctype="multipart/form-data" class="glass rounded-3xl p-7 grid gap-4 max-w-2xl">
   {% set fields=[('site_brand','نام سایت (انگلیسی)'),('site_brand_fa','نام سایت (فارسی)'),('shop_name','نام فروشگاه (ربات)'),
      ('site_tagline','شعار / توضیح کوتاه'),('site_hero_note','نوار بالای هیرو'),('site_logo','آدرس لوگو سفارشی (URL)'),('site_support','آیدی پشتیبانی')] %}
   {% for key,label in fields %}
@@ -22,7 +22,12 @@
       {% for key,f in fonts.items() %}<option value="{{ key }}" {{ 'selected' if values.site_font==key }}>{{ f.label }}</option>{% endfor %}
     </select></label>
 
-  <div class="text-sm text-slate-300">لوگوی آماده (انیمیشنی) — یا خالی بگذارید تا از لوگوی سفارشی/پیش‌فرض استفاده شود
+  <label class="text-sm text-slate-300">بارگذاری لوگوی اختصاصی (PNG/SVG/JPG)
+    <input type="file" name="logo_file" accept=".png,.jpg,.jpeg,.webp,.svg,.gif" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-2.5 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-white/10 file:px-3 file:py-1.5 file:text-white">
+    {% if values.site_logo %}<span class="text-xs text-muted">لوگوی فعلی: <a href="{{ values.site_logo }}" class="text-accent" target="_blank">مشاهده</a></span>{% endif %}
+  </label>
+
+  <div class="text-sm text-slate-300">یا یکی از لوگوهای آمادهٔ انیمیشنی — خالی = استفاده از لوگوی اختصاصی/پیش‌فرض
     <div class="mt-2 grid grid-cols-3 sm:grid-cols-6 gap-2">
       <label class="glass rounded-xl p-2 grid place-items-center cursor-pointer {{ 'ring-2 ring-[color:var(--a)]' if not values.site_logo_preset }}">
         <input type="radio" name="site_logo_preset" value="" class="sr-only" {{ 'checked' if not values.site_logo_preset }}>

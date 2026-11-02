@@ -73,6 +73,19 @@ async def save_branding(request: Request, session: AsyncSession = Depends(get_se
     form = await request.form()
     for key in BRAND_FIELDS:
         await adm.set_setting(session, key, (form.get(key) or "").strip() or None)
+    # Optional logo file upload -> saved under /static/uploads and used as site_logo.
+    upload = form.get("logo_file")
+    if upload is not None and getattr(upload, "filename", ""):
+        import time as _t
+        from pathlib import Path as _P
+        ext = _P(upload.filename).suffix.lower()[:6] or ".png"
+        if ext in (".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"):
+            updir = _P("web/static/uploads")
+            updir.mkdir(parents=True, exist_ok=True)
+            fname = f"logo-{int(_t.time())}{ext}"
+            (updir / fname).write_bytes(await upload.read())
+            await adm.set_setting(session, "site_logo", f"/static/uploads/{fname}")
+            await adm.set_setting(session, "site_logo_preset", None)  # a custom logo overrides a preset
     contact = {k: (form.get(f"contact_{k}") or "").strip() for k in CONTACT_FIELDS}
     await adm.set_setting(session, "site_contact", {k: v for k, v in contact.items() if v})
     sections = {s: (form.get(f"section_{s}") == "on") for s in br.SECTIONS}
