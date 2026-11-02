@@ -25,6 +25,7 @@ from app.filters import IsAdmin
 from app.keyboards.common import AdminCB
 from app.services import botlicense as bl
 from app.services import licserver
+from app.services import updater
 from app.services.settings import K
 from app.states.botlicense import WebsiteForm
 from app.texts import website as t
@@ -41,7 +42,7 @@ Event = Message | CallbackQuery
 
 
 class WebCB(CallbackData, prefix="web"):
-    action: str  # home | price | info | code | gencode | url | buy
+    action: str  # home | price | info | code | gencode | url | buy | up | down | setdomain | setport | settunnel
 
 
 async def _site_url(app: App) -> str:
@@ -80,6 +81,11 @@ async def show_home(event: Event, app: App, note: str = "") -> None:
         text = t.HOME_CUSTOMER_OFF.format(info=info, vendor=f"@{vendor_bot}" if vendor_bot else t.NONE)
         if vendor_bot:
             kb.row(green(t.BTN_BUY, url=f"https://t.me/{vendor_bot}"))
+    # Deploy controls (bring the site up / domain / port / tunnel) when the website is available here.
+    if (vendor or enabled) and updater.agent_installed(app):
+        kb.row(green(t.BTN_DEPLOY_UP, WebCB(action="up")), blue(t.BTN_DEPLOY_DOWN, WebCB(action="down")))
+        kb.row(blue(t.BTN_DOMAIN, WebCB(action="setdomain")), blue(t.BTN_PORT, WebCB(action="setport")))
+        kb.row(blue(t.BTN_TUNNEL, WebCB(action="settunnel")))
     kb.row(blue(t.BTN_REFRESH, WebCB(action="home")))
     kb.back(AdminCB(section="home"))
     body = f"{note}\n\n{text}" if note else text
@@ -166,6 +172,91 @@ async def msg_code(message: Message, app: App, state: FSMContext) -> None:
 async def cb_url(call: CallbackQuery, app: App, state: FSMContext) -> None:
     await state.set_state(WebsiteForm.url)
     await render(call, app, t.ASK_URL, Kb().back(WebCB(action="home")).markup())
+
+
+# -------------------------------------------------- deploy controls (run `vipbot web` on the host)
+
+def _web_send(app: App, cmd: str, arg: str = "") -> bool:
+    if not updater.agent_installed(app):
+        return False
+    try:
+        updater.send_web(app, cmd, arg)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+@router.callback_query(WebCB.filter(F.action.in_({"up", "down"})))
+async def cb_deploy(call: CallbackQuery, callback_data: WebCB, app: App, state: FSMContext) -> None:
+    await state.clear()
+    if not updater.agent_installed(app):
+        await render(call, app, t.NO_AGENT, Kb().back(WebCB(action="home")).markup())
+        return
+    if updater.request_pending(app):
+        await call.answer(t.DEPLOY_BUSY, show_alert=True)
+        return
+    _web_send(app, callback_data.action)
+    await show_home(call, app, t.DEPLOY_SENT)
+
+
+@router.callback_query(WebCB.filter(F.action == "setdomain"))
+async def cb_setdomain(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    if not updater.agent_installed(app):
+        await render(call, app, t.NO_AGENT, Kb().back(WebCB(action="home")).markup())
+        return
+    await state.set_state(WebsiteForm.domain)
+    await render(call, app, t.ASK_DOMAIN, Kb().back(WebCB(action="home")).markup())
+
+
+@router.message(WebsiteForm.domain, F.text, NOT_COMMAND)
+async def msg_domain(message: Message, app: App, state: FSMContext) -> None:
+    domain = (message.text or "").strip().lower().removeprefix("http://").removeprefix("https://").split("/")[0]
+    if not domain or " " in domain or "." not in domain:
+        await message.answer(t.BAD_DOMAIN)
+        return
+    await state.clear()
+    _web_send(app, "domain", domain)
+    await show_home(message, app, t.DEPLOY_SENT)
+
+
+@router.callback_query(WebCB.filter(F.action == "setport"))
+async def cb_setport(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    if not updater.agent_installed(app):
+        await render(call, app, t.NO_AGENT, Kb().back(WebCB(action="home")).markup())
+        return
+    await state.set_state(WebsiteForm.port)
+    await render(call, app, t.ASK_PORT, Kb().back(WebCB(action="home")).markup())
+
+
+@router.message(WebsiteForm.port, F.text, NOT_COMMAND)
+async def msg_port(message: Message, app: App, state: FSMContext) -> None:
+    value = parse_int(message.text or "")
+    if value is None or not (1 <= value <= 65535):
+        await message.answer(t.BAD_PORT)
+        return
+    await state.clear()
+    _web_send(app, "port", str(value))
+    await show_home(message, app, t.DEPLOY_SENT)
+
+
+@router.callback_query(WebCB.filter(F.action == "settunnel"))
+async def cb_settunnel(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    if not updater.agent_installed(app):
+        await render(call, app, t.NO_AGENT, Kb().back(WebCB(action="home")).markup())
+        return
+    await state.set_state(WebsiteForm.tunnel)
+    await render(call, app, t.ASK_TUNNEL, Kb().back(WebCB(action="home")).markup())
+
+
+@router.message(WebsiteForm.tunnel, F.text, NOT_COMMAND)
+async def msg_tunnel(message: Message, app: App, state: FSMContext) -> None:
+    token = (message.text or "").strip()
+    if len(token) < 10:
+        await message.answer(t.BAD_TUNNEL)
+        return
+    await state.clear()
+    _web_send(app, "tunnel", token)
+    await show_home(message, app, t.DEPLOY_SENT)
 
 
 @router.message(WebsiteForm.url, F.text, NOT_COMMAND)

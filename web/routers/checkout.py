@@ -67,6 +67,12 @@ async def do_checkout(product_id: int, request: Request, username: str = Form(""
     # Provision the panel user right now, in-process, so the config is ready even if the bot is down.
     with __import__("contextlib").suppress(Exception):
         await provision.provision_service(session, service.id)
+    # Tell the bot owner about the website order (user details + Jalali date/time).
+    with __import__("contextlib").suppress(Exception):
+        from web.core.money import toman
+        from web.services.orders import notify_purchase
+        await notify_purchase(kind="vpn", title=product.title, price=toman(product.price),
+                              user_name=user.full_name or str(user.id), user_id=user.id, service_id=service.id)
     return RedirectResponse(f"/account/order/{service.id}?new=1", status_code=303)
 
 

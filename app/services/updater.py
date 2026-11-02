@@ -147,6 +147,23 @@ def send_restart(app: App, target: str) -> str:
     return request_id
 
 
+def send_web(app: App, cmd: str, arg: str = "") -> str:
+    """Ask `vipbot agent` to run a `vipbot web` command on the host (install/manage the website).
+
+    `cmd` is one of up|down|restart|status|domain|port|tunnel; `arg` carries the domain/port/token.
+    Returns the request id. Raises OSError when the control directory is not writable."""
+    if cmd not in ("up", "down", "restart", "status", "domain", "port", "tunnel"):
+        raise ValueError(cmd)
+    request_id = secrets.token_hex(6)
+    directory = control_dir(app)
+    directory.mkdir(parents=True, exist_ok=True)
+    tmp = directory / f".{REQUEST}.{request_id}"
+    tmp.write_text(json.dumps({"id": request_id, "action": "web", "webcmd": cmd, "webarg": arg,
+                               "at": datetime.now(timezone.utc).isoformat()}))
+    os.replace(tmp, directory / REQUEST)
+    return request_id
+
+
 async def pending(app: App) -> dict[str, Any] | None:
     value = await app.settings.get(K.UPDATE_PENDING)
     return value if isinstance(value, dict) and value.get("id") else None

@@ -685,7 +685,38 @@ action_agent() {
       [[ $target == all ]] || target=worker
       agent_restart "$id" "$target"
       ;;
+    web)
+      local webcmd webarg
+      webcmd=$(json_string webcmd "$body")
+      webarg=$(json_string webarg "$body")
+      agent_web "$id" "$webcmd" "$webarg"
+      ;;
   esac
+}
+
+# agent_web ID CMD ARG -- run a `vipbot web` command requested from the bot admin panel.
+# Only a safe allowlist of subcommands is accepted, and ARG is validated per command.
+agent_web() {
+  local id=$1 cmd=$2 arg=$3 out
+  agent_status "$id" web running
+  case $cmd in
+    up | down | restart | status) out=$(action_web "$cmd" 2>&1) ;;
+    domain)
+      [[ $arg =~ ^[A-Za-z0-9.-]{3,253}$ ]] || { agent_status "$id" web failed "" "" "" "bad domain"; return 0; }
+      out=$(web_set_domain "$arg" 2>&1 && web_up 2>&1) ;;
+    port)
+      [[ $arg =~ ^[0-9]{2,5}$ ]] || { agent_status "$id" web failed "" "" "" "bad port"; return 0; }
+      out=$(web_set_port "$arg" 2>&1 && web_up 2>&1) ;;
+    tunnel)
+      [[ -n $arg ]] || { agent_status "$id" web failed "" "" "" "no token"; return 0; }
+      out=$(web_set_tunnel "$arg" 2>&1 && web_up 2>&1) ;;
+    *) agent_status "$id" web failed "" "" "" "unknown web command"; return 0 ;;
+  esac
+  if [[ $? -ne 0 ]]; then
+    agent_status "$id" web failed "" "" "" "$(printf '%s' "$out" | tail -n 8)"
+  else
+    agent_status "$id" web done "" "" "" "$(web_url)"
+  fi
 }
 
 agent_setup() {

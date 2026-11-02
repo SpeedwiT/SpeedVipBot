@@ -90,6 +90,12 @@ async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> I
         select(BotLicensePlan.id).where(BotLicensePlan.is_active.is_(True)).limit(1)
     ):
         kb.row(green(botlicense_texts.BTN_SHOP_MENU, MenuCB(action="botlic")))
+    # Elegant deep link to the storefront, when the website add-on is on and its address is known.
+    site_url = str(await app.settings.get(K.SITE_URL) or "").strip()
+    site_on = botlicense.is_vendor(app) or bool(await app.settings.get(K.BOT_SITE_ENABLED))
+    if site_url and site_on:
+        from app.ui.buttons import button
+        kb.row(button(common.BTN_OPEN_SITE, url=site_url))
     if is_admin:
         kb.row(blue(common.BTN_ADMIN, AdminCB(section="home")))
     return kb.markup()
