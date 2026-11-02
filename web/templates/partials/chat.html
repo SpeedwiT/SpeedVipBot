@@ -1,0 +1,62 @@
+{# Floating AI support chat. No emoji: inline SVG + GSAP-friendly transitions. #}
+<div x-data="chatWidget()" class="fixed bottom-5 z-50" :class="dirEnd" dir="{{ dir }}">
+  <!-- panel -->
+  <div x-show="open" x-cloak x-transition.scale.origin.bottom
+       class="glass rounded-3xl w-[22rem] max-w-[calc(100vw-2.5rem)] mb-3 overflow-hidden shadow-2xl"
+       style="box-shadow:0 30px 80px -30px var(--b)">
+    <div class="px-4 py-3 flex items-center justify-between btn-grad">
+      <div class="flex items-center gap-2 font-bold text-white">
+        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M4 13v-1a8 8 0 0 1 16 0v1"/><rect x="3" y="13" width="4" height="6" rx="1.5"/><rect x="17" y="13" width="4" height="6" rx="1.5"/><path d="M20 19a4 4 0 0 1-4 3h-2"/></svg>
+        <span>{{ t('chat_title') }}</span>
+      </div>
+      <button @click="open=false" class="text-white/80 hover:text-white"><svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div x-ref="log" class="p-3 space-y-2 max-h-80 overflow-y-auto text-sm">
+      <template x-for="(m,i) in messages" :key="i">
+        <div :class="m.role==='user' ? 'text-end' : 'text-start'">
+          <span class="inline-block rounded-2xl px-3 py-2 max-w-[85%] glass"
+                :class="m.role==='user' ? 'btn-grad text-white' : ''" x-text="m.content"></span>
+        </div>
+      </template>
+      <div x-show="busy" class="text-start"><span class="inline-block rounded-2xl px-3 py-2 glass animate-pulse">…</span></div>
+    </div>
+    <form @submit.prevent="send()" class="p-3 pt-0 flex items-center gap-2">
+      <input x-model="draft" :placeholder="placeholder" class="flex-1 rounded-xl px-3 py-2.5 outline-none glass text-sm">
+      <button class="h-10 w-10 grid place-items-center rounded-xl btn-grad btn-glow shrink-0" :disabled="busy">
+        <svg class="h-5 w-5 text-white" viewBox="0 0 24 24" fill="currentColor"><path d="M3 11l18-8-8 18-2-7-8-3z"/></svg>
+      </button>
+    </form>
+    <a href="/support" class="block text-center text-xs text-muted pb-3 hover:text-accent">{{ t('chat_to_ticket') }}</a>
+  </div>
+  <!-- launcher -->
+  <button @click="toggle()" class="h-14 w-14 grid place-items-center rounded-full btn-grad btn-glow animate-float"
+          :title="label" aria-label="chat">
+    <svg x-show="!open" class="h-6 w-6 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z"/></svg>
+    <svg x-show="open" x-cloak class="h-6 w-6 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+  </button>
+</div>
+<script>
+function chatWidget(){
+  const rtl = document.documentElement.dir === 'rtl';
+  return {
+    open:false, busy:false, draft:'',
+    label:{{ t('need_help')|tojson }},
+    placeholder:{{ t('chat_placeholder')|tojson }},
+    dirEnd: rtl ? 'left-5' : 'right-5',
+    messages:[{role:'assistant', content:{{ t('chat_hi')|tojson }}}],
+    toggle(){ this.open=!this.open; this.$nextTick(()=>this.scroll()); },
+    scroll(){ const l=this.$refs.log; if(l) l.scrollTop=l.scrollHeight; },
+    async send(){
+      const q=this.draft.trim(); if(!q||this.busy) return;
+      this.messages.push({role:'user',content:q}); this.draft=''; this.busy=true; this.$nextTick(()=>this.scroll());
+      try{
+        const hist=this.messages.filter(m=>m.role==='user'||m.role==='assistant').slice(-8);
+        const r=await fetch('/support/ai',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:q,history:hist})});
+        const d=await r.json();
+        this.messages.push({role:'assistant',content: d.off ? {{ t('chat_off')|tojson }} : (d.reply||'…')});
+      }catch(e){ this.messages.push({role:'assistant',content:{{ t('chat_off')|tojson }}}); }
+      this.busy=false; this.$nextTick(()=>this.scroll());
+    }
+  };
+}
+</script>

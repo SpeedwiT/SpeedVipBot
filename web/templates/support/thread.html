@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{{ ticket.subject }} — {{ brand.site_brand }}{% endblock %}
+{% block content %}
+<section class="mx-auto max-w-3xl px-4 pt-8 pb-20">
+  <a href="/support" class="text-sm text-muted hover:opacity-80">← {{ t('support_center') }}</a>
+  <div class="flex items-center justify-between gap-2 mt-3 mb-6" data-reveal>
+    <h1 class="text-2xl font-black">{{ ticket.subject }}</h1>
+    <span class="text-xs rounded-full px-3 py-1 shrink-0
+      {{ 'bg-amber-400/15 text-amber-300' if ticket.status=='open' else ('bg-emerald-400/15 text-emerald-300' if ticket.status=='answered' else 'bg-slate-400/15 text-slate-400') }}">
+      {{ t('ticket_'~ticket.status) }}</span>
+  </div>
+
+  <div class="space-y-3 mb-6">
+    {% for m in messages %}
+    {% set mine = m.sender == 'user' %}
+    <div class="{{ 'text-end' if mine else 'text-start' }}" data-reveal>
+      <div class="inline-block max-w-[85%] text-start">
+        <div class="text-[11px] text-muted mb-1 {{ 'text-end' if mine else '' }}">
+          {{ t('sender_you') if mine else (t('sender_ai') if m.sender=='ai' else t('sender_support')) }}
+        </div>
+        <div class="rounded-2xl px-4 py-2.5 glass whitespace-pre-line {{ 'btn-grad text-white' if mine else '' }}">{{ m.text }}</div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  {% if is_open %}
+  <form method="post" action="/support/{{ ticket.id }}" class="glass rounded-2xl p-3 flex items-end gap-2" data-reveal>
+    <textarea name="message" required rows="2" placeholder="{{ t('reply_here') }}" class="flex-1 rounded-xl px-4 py-2.5 outline-none glass focus:border-brand"></textarea>
+    <button class="rounded-xl px-5 py-2.5 font-bold btn-grad btn-glow shrink-0">{{ t('send') }}</button>
+  </form>
+  {% else %}
+  <div class="glass rounded-2xl p-4 text-center text-muted text-sm">{{ t('ticket_closed_note') }}</div>
+  {% endif %}
+</section>
+{% endblock %}

@@ -12,7 +12,7 @@ from web.core.config import get_settings
 from app.db.base import Base
 from web.db.session import Session, engine
 from app.db.models import WebIdentity
-from web.routers import account, admin, auth, checkout, pages, prefs
+from web.routers import account, admin, auth, checkout, pages, prefs, support
 from web.services import store
 
 settings = get_settings()
@@ -90,6 +90,7 @@ app.include_router(pages.router, dependencies=[Depends(load_context)])
 app.include_router(auth.router, dependencies=[Depends(load_context)])
 app.include_router(account.router, dependencies=[Depends(load_context)])
 app.include_router(checkout.router, dependencies=[Depends(load_context)])
+app.include_router(support.router, dependencies=[Depends(load_context)])
 app.include_router(admin.router, dependencies=[Depends(load_context)])
 
 
