@@ -85,6 +85,7 @@ async def show_home(event: Event, app: App, note: str = "") -> None:
     if (vendor or enabled) and updater.agent_installed(app):
         kb.row(green(t.BTN_DEPLOY_UP, WebCB(action="up")), blue(t.BTN_DEPLOY_DOWN, WebCB(action="down")))
         kb.row(blue(t.BTN_DOMAIN, WebCB(action="setdomain")), blue(t.BTN_PORT, WebCB(action="setport")))
+        kb.row(blue(t.BTN_CF, WebCB(action="setcf")))
         kb.row(blue(t.BTN_TUNNEL, WebCB(action="settunnel")))
     kb.row(blue(t.BTN_REFRESH, WebCB(action="home")))
     kb.back(AdminCB(section="home"))
@@ -236,6 +237,45 @@ async def msg_port(message: Message, app: App, state: FSMContext) -> None:
         return
     await state.clear()
     _web_send(app, "port", str(value))
+    await show_home(message, app, t.DEPLOY_SENT)
+
+
+@router.callback_query(WebCB.filter(F.action == "setcf"))
+async def cb_setcf(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    if not updater.agent_installed(app):
+        await render(call, app, t.NO_AGENT, Kb().back(WebCB(action="home")).markup())
+        return
+    await state.set_state(WebsiteForm.cf_domain)
+    await render(call, app, t.ASK_CF_DOMAIN, Kb().back(WebCB(action="home")).markup())
+
+
+@router.message(WebsiteForm.cf_domain, F.text, NOT_COMMAND)
+async def msg_cf_domain(message: Message, app: App, state: FSMContext) -> None:
+    domain = (message.text or "").strip().lower().removeprefix("http://").removeprefix("https://").split("/")[0]
+    if not domain or " " in domain or "." not in domain:
+        await message.answer(t.BAD_CF_DOMAIN)
+        return
+    await state.update_data(cf_domain=domain)
+    await state.set_state(WebsiteForm.cf_token)
+    await render(message, app, t.ASK_CF_TOKEN, Kb().back(WebCB(action="home")).markup())
+
+
+@router.message(WebsiteForm.cf_token, F.text, NOT_COMMAND)
+async def msg_cf_token(message: Message, app: App, state: FSMContext) -> None:
+    token = (message.text or "").strip()
+    if len(token) < 20:
+        await message.answer(t.BAD_CF_TOKEN)
+        return
+    domain = str((await state.get_data()).get("cf_domain") or "")
+    await state.clear()
+    # delete the message carrying the secret token, then run it on the host.
+    with __import__("contextlib").suppress(Exception):
+        await message.delete()
+    if updater.agent_installed(app):
+        try:
+            updater.send_web(app, "cf", domain, token)
+        except (OSError, ValueError):
+            pass
     await show_home(message, app, t.DEPLOY_SENT)
 
 
