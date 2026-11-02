@@ -70,6 +70,18 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+async def resolve_bot_username(app: App, bot: Bot | None) -> str:
+    """The bot @username for gateway callback deep-links. Uses getMe when a Bot is available
+    (inside the bot process), else the username the bot cached at startup (K.BOT_USERNAME) —
+    so the website, which has no aiogram Bot, can start the very same gateway payments."""
+    if bot is not None:
+        try:
+            return (await bot.me()).username or ""
+        except TelegramAPIError:
+            pass
+    return str(await app.settings.get(K.BOT_USERNAME) or "")
+
+
 def round_up(amount: int, step: int = AMOUNT_STEP) -> int:
     return -(-amount // step) * step
 
@@ -427,18 +439,18 @@ async def tell_user_reviewed(bot: Bot, session: AsyncSession, invoice: Invoice) 
 # =====================================================================================
 
 
-async def start_cubepay(app: App, bot: Bot, session: AsyncSession, *, user_id: int, amount: int) -> Invoice:
+async def start_cubepay(app: App, bot: Bot | None, session: AsyncSession, *, user_id: int, amount: int) -> Invoice:
     """Create the invoice and the CubePay payment (card-to-card confirmed automatically from the bank SMS).
 
     The callback URL is the bot's own deep link (the bot polls verify-payment, the callback is only a hint).
+    `bot` may be None (website): the @username then comes from the cached setting.
     Raises GatewayUnavailable or CubePayError (the invoice is removed again on failure)."""
     if not await cubepay_ready(app):
         raise GatewayUnavailable("cubepay")
     token = str(await app.settings.get(K.CUBEPAY_TOKEN))
-    try:
-        bot_username = (await bot.me()).username
-    except TelegramAPIError as exc:
-        raise CubePayError(None, "could not resolve bot username") from exc
+    bot_username = await resolve_bot_username(app, bot)
+    if not bot_username:
+        raise CubePayError(None, "could not resolve bot username")
     user = await session.get(User, user_id)
     invoice = await wallet.create_invoice(
         session,
@@ -483,18 +495,18 @@ def cubepay_error_text(error: CubePayError) -> str:
     return "⚠️ " + texts.CUBEPAY_ERRORS.get(error.status or 0, texts.GATEWAY_ERROR.removeprefix("⚠️ "))
 
 
-async def start_zarinpal(app: App, bot: Bot, session: AsyncSession, *, user_id: int, amount: int) -> tuple[Invoice, str]:
+async def start_zarinpal(app: App, bot: Bot | None, session: AsyncSession, *, user_id: int, amount: int) -> tuple[Invoice, str]:
     """Create the invoice and the Zarinpal payment; returns (invoice, pay_url).
 
+    `bot` may be None (website): the @username then comes from the cached setting.
     Raises GatewayUnavailable or ZarinpalError (the invoice is removed again on failure)."""
     if not await zarinpal_ready(app):
         raise GatewayUnavailable("zarinpal")
     merchant = str(await app.settings.get(K.ZARINPAL_MERCHANT))
     sandbox = bool(await app.settings.get(K.ZARINPAL_SANDBOX))
-    try:
-        bot_username = (await bot.me()).username
-    except TelegramAPIError as exc:
-        raise ZarinpalError(None, "could not resolve bot username") from exc
+    bot_username = await resolve_bot_username(app, bot)
+    if not bot_username:
+        raise ZarinpalError(None, "could not resolve bot username")
     invoice = await wallet.create_invoice(
         session,
         user_id=user_id,

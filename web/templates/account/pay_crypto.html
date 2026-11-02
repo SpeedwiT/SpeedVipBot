@@ -1,0 +1,35 @@
+{% extends "base.html" %}{% block title %}پرداخت ارز دیجیتال{% endblock %}{% block content %}
+<section class="mx-auto max-w-lg px-4 pt-8 pb-16">
+  <div class="panel neon-edge rounded-3xl p-7 text-center" data-reveal>
+    <h1 class="text-xl font-black mb-1">پرداخت با ارز دیجیتال</h1>
+    <p class="text-muted text-sm mb-5">مبلغ دقیق زیر را به آدرس داده‌شده واریز کنید. پس از تایید شبکه، کیف پول شما به‌صورت خودکار شارژ می‌شود.</p>
+
+    <div class="grid gap-3 text-start">
+      <div class="glass rounded-2xl p-4">
+        <div class="text-xs text-muted mb-1">مبلغ معادل</div>
+        <div class="font-black gold">{{ amount }}</div>
+      </div>
+      {% if gd.pay_amount %}
+      <div class="glass rounded-2xl p-4">
+        <div class="text-xs text-muted mb-1">مقدار قابل پرداخت</div>
+        <div class="font-bold ltr text-left" dir="ltr">{{ gd.pay_amount }} {{ (gd.pay_currency or '')|upper }}{% if gd.network %} · {{ gd.network|upper }}{% endif %}</div>
+      </div>
+      {% endif %}
+      {% if gd.pay_address %}
+      <div class="glass rounded-2xl p-4">
+        <div class="text-xs text-muted mb-1">آدرس کیف پول مقصد</div>
+        <div class="font-mono text-sm break-all ltr text-left" dir="ltr" id="addr">{{ gd.pay_address }}</div>
+        {% if gd.extra_id %}<div class="text-xs text-muted mt-2">Memo/Tag: <span class="ltr">{{ gd.extra_id }}</span></div>{% endif %}
+        <button onclick="navigator.clipboard.writeText('{{ gd.pay_address }}')" class="mt-3 text-xs glass rounded-lg px-3 py-1.5 feat-pop">{{ t('copy') }}</button>
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="mt-5 flex items-center justify-center gap-2 text-sm text-muted">
+      <span class="h-2 w-2 rounded-full bg-amber-400 pulse-dot"></span>در انتظار دریافت پرداخت…
+    </div>
+    <a href="/account" class="mt-5 inline-block text-sm text-accent link-underline">بازگشت به حساب کاربری</a>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}<script>setTimeout(()=>location.reload(), 30000);</script>{% endblock %}
