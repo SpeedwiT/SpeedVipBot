@@ -79,11 +79,63 @@ async def do_checkout(product_id: int, request: Request, username: str = Form(""
 # --------------------------------------------------------------------- wallet top-up (card-to-card)
 
 @router.get("/wallet/topup", response_class=HTMLResponse)
-async def topup_page(request: Request, need: int = 0, session: AsyncSession = Depends(get_session)):
+async def topup_page(request: Request, need: int = 0, err: str = "", session: AsyncSession = Depends(get_session)):
     if (r := _require(request)):
         return r
+    from web.services import gateways
     cards = await store.active_cards(session)
-    return page(request, "account/topup.html", cards=cards, need=need)
+    methods = await gateways.methods(session)
+    coins = await gateways.coins() if "nowpayments" in methods else []
+    return page(request, "account/topup.html", cards=cards, need=need, methods=methods, coins=coins,
+                err={"amount": "مبلغ نامعتبر است.", "gateway": "درگاه پرداخت در دسترس نیست. بعداً تلاش کنید.",
+                     "coin": "ارز دیجیتال را انتخاب کنید."}.get(err, ""))
+
+
+# --------------------------------------------------------------------- online gateways (zarinpal / cubepay / crypto)
+
+@router.post("/wallet/pay")
+async def do_gateway_pay(request: Request, method: str = Form(...), amount: str = Form(...),
+                         coin: str = Form(""), session: AsyncSession = Depends(get_session)):
+    if (r := _require(request)):
+        return r
+    from web.services import gateways
+    try:
+        value = int("".join(ch for ch in amount if ch.isdigit()))
+    except ValueError:
+        value = 0
+    if value < 10000:
+        return RedirectResponse("/wallet/topup?err=amount", status_code=303)
+    if method == "nowpayments" and not coin:
+        return RedirectResponse("/wallet/topup?err=coin", status_code=303)
+    try:
+        res = await gateways.start(session, method=method, user_id=request.state.user.id, amount=value, coin=coin)
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        import logging
+        logging.getLogger("speedshop.gateways").warning("gateway start failed", exc_info=True)
+        return RedirectResponse("/wallet/topup?err=gateway", status_code=303)
+    if res.mode == "redirect" and res.pay_url:
+        return RedirectResponse(res.pay_url, status_code=303)
+    return RedirectResponse(f"/wallet/pay/{res.invoice_code}", status_code=303)
+
+
+@router.get("/wallet/pay/{code}", response_class=HTMLResponse)
+async def gateway_pending(code: str, request: Request, session: AsyncSession = Depends(get_session)):
+    """Crypto (NowPayments): show the pay address/amount; the bot's worker credits the wallet when paid."""
+    if (r := _require(request)):
+        return r
+    from sqlalchemy import select
+    from app.db.models import Invoice
+    inv = (await session.execute(
+        select(Invoice).where(Invoice.code == code, Invoice.user_id == request.state.user.id)
+    )).scalar_one_or_none()
+    if inv is None:
+        return RedirectResponse("/wallet/topup", status_code=303)
+    gd = inv.gateway_data or {}
+    if (gd.get("pay_url")):  # a redirect gateway reached here directly → just go pay
+        return RedirectResponse(gd["pay_url"], status_code=303)
+    return page(request, "account/pay_crypto.html", inv=inv, gd=gd, amount=toman(inv.amount))
 
 
 @router.post("/wallet/topup", response_class=HTMLResponse)

@@ -390,3 +390,24 @@ async def test_coin_screen_shows_rate_and_per_coin_amounts(tg, app, session, fak
     await tg.click("150,000 تومان")
     text = tg.screen().text
     assert "1.50$" in text and "نرخ دلار" in text
+
+
+async def test_zarinpal_start_without_bot_uses_cached_username(app, session, fake_zarinpal):
+    # The website has no aiogram Bot, so it starts the very same gateway payment with bot=None;
+    # the callback deep-link uses the @username the bot cached at startup (K.BOT_USERNAME).
+    await app.settings.set(K.BOT_USERNAME, "SpeedShopBot")
+    user = await make_user(session, user_id=7700)
+    invoice, pay_url = await topup.start_zarinpal(app, None, session, user_id=user.id, amount=100_000)
+    assert invoice.method == PaymentMethod.ZARINPAL
+    assert fake_zarinpal.requests[-1]["callback_url"] == f"https://t.me/SpeedShopBot?start=pay_{invoice.code}"
+    assert pay_url.endswith(f"/pg/StartPay/{fake_zarinpal.authority}")
+
+
+async def test_gateway_start_without_bot_or_username_fails(app, session, fake_zarinpal):
+    # With no cached username and no Bot, the web cannot build the callback: it must refuse cleanly.
+    await app.settings.set(K.BOT_USERNAME, "")
+    user = await make_user(session, user_id=7701)
+    from app.services.payments.zarinpal import ZarinpalError
+    import pytest
+    with pytest.raises(ZarinpalError):
+        await topup.start_zarinpal(app, None, session, user_id=user.id, amount=100_000)

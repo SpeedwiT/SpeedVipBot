@@ -4,6 +4,32 @@
     <h1 class="text-xl font-black mb-1">{{ t('topup_title') }}</h1>
     <p class="text-muted text-sm mb-5">{{ t('topup_desc') }}</p>
     {% if need %}<div class="mb-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-sm px-4 py-3">{{ need|toman }}</div>{% endif %}
+    {% if err %}<div class="mb-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm px-4 py-3">{{ err }}</div>{% endif %}
+
+    {% if methods %}
+    {# ---- online gateways: enter amount, pick a method, pay ---- #}
+    <div x-data="{method:'{{ methods[0] }}', coin:'{{ coins[0] if coins else '' }}'}" class="mb-6">
+      <form method="post" action="/wallet/pay" class="grid gap-3">
+        <input name="amount" inputmode="numeric" value="{{ need or '' }}" placeholder="{{ t('amount_toman') }}" class="w-full rounded-xl px-4 py-3 outline-none glass">
+        <input type="hidden" name="method" :value="method">
+        <div class="grid grid-cols-1 gap-2">
+          {% set labels={'zarinpal':'پرداخت آنلاین (زرین‌پال)','cubepay':'کارت‌به‌کارت خودکار','nowpayments':'ارز دیجیتال (کریپتو)'} %}
+          {% for m in methods %}
+          <button type="button" @click="method='{{ m }}'" :class="method==='{{ m }}' ? 'btn-grad text-white' : 'glass'"
+            class="rounded-xl px-4 py-3 text-sm font-semibold text-center feat-pop">{{ labels.get(m, m) }}</button>
+          {% endfor %}
+        </div>
+        {% if coins %}
+        <select name="coin" x-model="coin" x-show="method==='nowpayments'" class="w-full rounded-xl px-4 py-3 glass ltr">
+          {% for c in coins %}<option value="{{ c }}">{{ c|upper }}</option>{% endfor %}
+        </select>
+        {% endif %}
+        <button class="rounded-2xl px-4 py-3.5 font-bold btn-grad btn-glow">پرداخت و شارژ</button>
+      </form>
+      <div class="flex items-center gap-3 my-6 text-muted text-xs"><span class="h-px flex-1" style="background:var(--line)"></span>یا کارت‌به‌کارت دستی<span class="h-px flex-1" style="background:var(--line)"></span></div>
+    </div>
+    {% endif %}
+
     {% for c in cards %}
     <div class="glass rounded-2xl p-4 mb-3 flex items-center justify-between">
       <div><div class="font-bold ltr text-left" dir="ltr">{{ c.card_number }}</div><div class="text-xs text-muted">{{ c.holder_name }}{% if c.bank_name %} — {{ c.bank_name }}{% endif %}</div></div>
