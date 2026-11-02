@@ -38,7 +38,7 @@
       background-size:54px 54px;
       -webkit-mask:radial-gradient(120% 80% at 50% 0,#000,transparent 75%);mask:radial-gradient(120% 80% at 50% 0,#000,transparent 75%)}
     html[data-theme="light"] .bg-grid{opacity:.5}
-    #net{position:fixed;inset:0;z-index:-2;opacity:.6;pointer-events:none}
+    #net{position:fixed;inset:0;z-index:-2;opacity:.85;pointer-events:none}
 
     /* ---- surfaces ---- */
     .glass{background:var(--card);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:var(--r)}
@@ -137,15 +137,24 @@
     addEventListener('pointerleave',()=>{mouse.x=mouse.y=-999;});
     document.addEventListener('visibilitychange',()=>{run=!document.hidden;if(run){raf=requestAnimationFrame(step);}else cancelAnimationFrame(raf);});
   })();
-  // ---- reveal / counters / tilt ----
+  // ---- lively scroll reveals (elements slide + fade in as you scroll) ----
   addEventListener('load',()=>{try{
     if(window.gsap&&window.ScrollTrigger){gsap.registerPlugin(ScrollTrigger);
-      gsap.utils.toArray('[data-reveal]').forEach(el=>{gsap.from(el,{y:34,opacity:0,duration:.7,ease:'power3.out',scrollTrigger:{trigger:el,start:'top 95%',once:true}});});
+      // staggered groups (cards animate one after another)
+      gsap.utils.toArray('[data-reveal-group]').forEach(group=>{
+        const kids=group.querySelectorAll('[data-reveal]');
+        gsap.from(kids,{y:60,opacity:0,scale:.96,duration:.7,ease:'power3.out',stagger:.09,
+          scrollTrigger:{trigger:group,start:'top 88%',once:true}});
+        kids.forEach(k=>k.setAttribute('data-done','1'));
+      });
+      // standalone reveals
+      gsap.utils.toArray('[data-reveal]:not([data-done])').forEach(el=>{
+        gsap.from(el,{y:50,opacity:0,duration:.75,ease:'power3.out',scrollTrigger:{trigger:el,start:'top 92%',once:true}});});
       gsap.utils.toArray('[data-count]').forEach(el=>{const to=+el.dataset.count;const o={v:0};
-        gsap.to(o,{v:to,duration:1.5,ease:'power1.out',scrollTrigger:{trigger:el,start:'top 94%',once:true},onUpdate:()=>{el.textContent=Math.floor(o.v).toLocaleString(document.documentElement.lang==='fa'?'fa-IR':'en-US');}});});
+        gsap.to(o,{v:to,duration:1.6,ease:'power1.out',scrollTrigger:{trigger:el,start:'top 95%',once:true},onUpdate:()=>{el.textContent=Math.floor(o.v).toLocaleString(document.documentElement.lang==='fa'?'fa-IR':'en-US');}});});
       ScrollTrigger.refresh();}
     document.querySelectorAll('[data-tilt]').forEach(el=>{el.addEventListener('pointermove',e=>{const r=el.getBoundingClientRect();const px=(e.clientX-r.left)/r.width-.5,py=(e.clientY-r.top)/r.height-.5;el.style.transform=`perspective(800px) rotateX(${-py*6}deg) rotateY(${px*6}deg)`;},{passive:true});el.addEventListener('pointerleave',()=>el.style.transform='');});
-    setTimeout(()=>document.querySelectorAll('[data-reveal]').forEach(el=>{if(getComputedStyle(el).opacity==='0'){el.style.opacity=1;el.style.transform='none';}}),2200);
+    setTimeout(()=>document.querySelectorAll('[data-reveal]').forEach(el=>{if(getComputedStyle(el).opacity==='0'){el.style.opacity=1;el.style.transform='none';}}),2600);
   }catch(e){}});
   </script>
   {% block scripts %}{% endblock %}
