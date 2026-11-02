@@ -39,23 +39,27 @@
   </div>
 </section>
 
+{% if brand.sections.trust %}
 <!-- Trust logos strip -->
 <section class="mx-auto max-w-5xl px-4 pb-8">
   <div class="glass rounded-2xl px-6 py-4 flex flex-wrap items-center justify-center gap-x-8 gap-y-3 opacity-80" data-reveal>
     {% for ic in [google, telegram, ubuntu, domain, server, sim] %}<span class="grayscale hover:grayscale-0 transition">{{ ic("h-6 w-6") }}</span>{% endfor %}
   </div>
 </section>
+{% endif %}
 
+{% if brand.sections.stats %}
 <!-- Stats -->
 <section class="mx-auto max-w-7xl px-4 py-8">
   <div class="grid grid-cols-3 gap-4 text-center">
     {% for num,label in [(12000,t('stats_users')),(48000,t('stats_orders')),(999,t('stats_uptime'))] %}
-    <div class="glass rounded-3xl p-6" data-reveal>
+    <div class="glass rounded-3xl p-6 card-hover" data-reveal>
       <div class="text-3xl font-black gradient-text"><span data-count="{{ num }}">0</span>{{ '٪' if loop.last and lang=='fa' else ('%' if loop.last else '+') }}</div>
       <div class="text-sm text-muted mt-1">{{ label }}</div></div>
     {% endfor %}
   </div>
 </section>
+{% endif %}
 
 <!-- Shop categories -->
 <section id="shop" class="mx-auto max-w-7xl px-4 py-10">
@@ -76,14 +80,16 @@
   {% if not shop_kinds %}<div class="glass rounded-3xl p-10 text-center text-muted">{{ t('no_products') }}</div>{% endif %}
 </section>
 
+{% if brand.sections.steps %}
 <!-- Steps -->
 <section class="mx-auto max-w-7xl px-4 py-14">
   <div class="grid gap-5 md:grid-cols-4">
     {% for i, s in [(1,t('step1')),(2,t('step2')),(3,t('step3')),(4,t('step4'))] %}
-    <div class="glass rounded-3xl p-6 text-center" data-reveal>
+    <div class="glass rounded-3xl p-6 text-center card-hover" data-reveal>
       <div class="text-3xl font-black gradient-text mb-2">{{ i if lang=='en' else (i|fa) }}</div>
       <div>{{ s }}</div></div>
     {% endfor %}
   </div>
 </section>
+{% endif %}
 {% endblock %}

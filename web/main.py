@@ -39,10 +39,11 @@ async def load_context(request: Request) -> None:
     """Dependency: attach the brand and the signed-in user to request.state (runs inside the request, so
     request.session set by SessionMiddleware is available)."""
     async with Session() as session:
-        request.state.brand = await store.brand(session)
-        request.state.user = None
         request.state.lang = request.cookies.get("lang", "fa")
         request.state.theme = request.cookies.get("theme", "dark")
+        from web.services import branding
+        request.state.brand = await branding.resolve(session, request.state.lang)
+        request.state.user = None
         from web.core.money import set_lang
         set_lang(request.state.lang)
         # A visitor who entered via the secret /panel/<code> link is an admin for this session.
