@@ -1,5 +1,8 @@
-{% extends "admin/_layout.html" %}{% block title %}{{ 'ویرایش' if item else 'محصول جدید' }}{% endblock %}{% block admin %}
-<form method="post" action="/admin/product/save" class="glass rounded-3xl p-7 grid gap-4 max-w-2xl" x-data="{kind:'{{ item.kind if item else 'vpn' }}'}">
+{% extends "admin/_layout.html" %}
+{% from "partials/flags.html" import flag %}
+{% block title %}{{ 'ویرایش' if item else 'محصول جدید' }}{% endblock %}{% block admin %}
+{% set FLAGS=[('','—'),('de','آلمان'),('nl','هلند'),('fr','فرانسه'),('gb','انگلیس'),('us','آمریکا'),('fi','فنلاند'),('se','سوئد'),('ch','سوئیس'),('tr','ترکیه'),('ae','امارات'),('ir','ایران'),('ca','کانادا'),('ru','روسیه'),('sg','سنگاپور'),('jp','ژاپن'),('in','هند')] %}
+<form method="post" action="/admin/product/save" class="panel rounded-3xl p-7 grid gap-4 max-w-2xl" x-data="{kind:'{{ item.kind if item else 'vpn' }}'}">
   {% if item %}<input type="hidden" name="id" value="{{ item.id }}">{% endif %}
   <div class="grid sm:grid-cols-2 gap-4">
     <label class="text-sm text-slate-300">نوع
@@ -12,6 +15,15 @@
   </div>
   <label class="text-sm text-slate-300">عنوان<input name="title" required value="{{ item.title if item else '' }}" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3"></label>
   <label class="text-sm text-slate-300">توضیحات<textarea name="description" rows="2" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3">{{ item.description if item else '' }}</textarea></label>
+  {% set cur = (item.specs.get('country','') if item else '') %}
+  <label class="text-sm text-slate-300">کشور / پرچم زنده (روی کارت محصول نمایش داده می‌شود)
+    <div class="flex items-center gap-3 mt-1">
+      <select name="spec_country" class="flex-1 rounded-xl bg-white/5 border border-white/10 px-4 py-3">
+        {% for code,label in FLAGS %}<option value="{{ code }}" {{ 'selected' if cur==code }}>{{ label }}</option>{% endfor %}
+      </select>
+      {% if cur %}<span class="shrink-0">{{ flag(cur, "h-7") }}</span>{% endif %}
+    </div>
+  </label>
   <div class="grid sm:grid-cols-2 gap-4">
     <label class="text-sm text-slate-300">قیمت (تومان)<input name="price" inputmode="numeric" value="{{ item.price if item else '' }}" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3"></label>
     <label class="text-sm text-slate-300">قیمت دلاری (اختیاری)<input name="price_usd" value="{{ item.price_usd if item and item.price_usd else '' }}" class="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3"></label>
@@ -34,7 +46,7 @@
     <label class="flex items-center gap-2 text-sm text-slate-300 mt-6"><input type="checkbox" name="is_active" {{ 'checked' if (item.is_active if item else True) }}> فعال</label>
   </div>
   <div class="flex gap-3">
-    <button class="rounded-2xl px-6 py-3 font-bold text-white btn-glow" style="background:linear-gradient(135deg,var(--b),var(--a))">ذخیره</button>
+    <button class="rounded-2xl px-6 py-3 font-bold btn-grad btn-glow">ذخیره</button>
     <a href="/admin/products" class="rounded-2xl px-6 py-3 glass">انصراف</a>
   </div>
 </form>

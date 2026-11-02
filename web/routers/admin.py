@@ -132,7 +132,7 @@ async def product_save(request: Request, session: AsyncSession = Depends(get_ses
     item.stock = _int(f.get("stock", "-1"))
     item.stock = None if item.stock < 0 else item.stock
     specs: dict = dict(item.specs or {})
-    for key in ("cpu", "ram", "disk", "datacenter", "location", "bandwidth", "number_app"):
+    for key in ("cpu", "ram", "disk", "datacenter", "location", "bandwidth", "number_app", "country"):
         val = (f.get(f"spec_{key}") or "").strip()
         if val:
             specs[key] = val

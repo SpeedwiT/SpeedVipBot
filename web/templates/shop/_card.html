@@ -1,20 +1,22 @@
-<a href="/product/{{ p.id }}" class="card-hover glass rounded-3xl p-5 flex flex-col" data-tilt>
-  <div class="flex items-start justify-between mb-3">
-    <div class="font-bold text-lg leading-tight">{{ p.title }}</div>
-    {% if p.kind == 'vpn' %}<span class="text-xs glass rounded-full px-2 py-0.5 text-accent">{{ p.data_gb|gb }}</span>{% endif %}
-  </div>
+{% from "partials/flags.html" import flag %}
+<a href="/product/{{ p.id }}" class="card-hover panel neon-edge rounded-3xl p-6 flex flex-col text-center items-center" data-reveal data-tilt>
+  {% set loc = p.specs.get('country') or p.specs.get('location') or p.specs.get('datacenter') %}
+  {% if loc %}<span class="inline-flex items-center gap-2 text-xs text-muted glass rounded-full ps-1 pe-3 py-1 mb-3">{{ flag(loc, "h-4") }}<span>{{ loc }}</span></span>{% endif %}
+  <div class="font-bold text-lg leading-tight mb-1">{{ p.title }}</div>
   {% if p.description %}<p class="text-muted text-sm mb-4 line-clamp-2">{{ p.description }}</p>{% endif %}
-  <div class="mt-auto space-y-1 text-sm text-muted">
+  <div class="flex flex-wrap gap-2 justify-center text-xs text-muted mb-5">
     {% if p.kind == 'vpn' %}
-      <div class="flex justify-between"><span>{{ t('duration') }}</span><span>{{ p.days|days }}</span></div>
-      {% if p.user_limit %}<div class="flex justify-between"><span>{{ t('concurrent') }}</span><span>{{ p.user_limit|fa }}</span></div>{% endif %}
+      {% if p.data_gb %}<span class="glass rounded-lg px-2.5 py-1">{{ p.data_gb|gb }}</span>{% endif %}
+      {% if p.days %}<span class="glass rounded-lg px-2.5 py-1">{{ p.days|days }}</span>{% endif %}
+      {% if p.user_limit %}<span class="glass rounded-lg px-2.5 py-1">{{ t('concurrent') }}: {{ p.user_limit|fa }}</span>{% endif %}
     {% elif p.kind == 'vps' %}
-      {% if p.specs.get('cpu') %}<div class="flex justify-between"><span>CPU</span><span>{{ p.specs.get('cpu')|fa }}</span></div>{% endif %}
-      {% if p.specs.get('ram') %}<div class="flex justify-between"><span>RAM</span><span>{{ p.specs.get('ram')|fa }} GB</span></div>{% endif %}
-    {% endif %}
+      {% if p.specs.get('cpu') %}<span class="glass rounded-lg px-2.5 py-1">CPU {{ p.specs.get('cpu')|fa }}</span>{% endif %}
+      {% if p.specs.get('ram') %}<span class="glass rounded-lg px-2.5 py-1">RAM {{ p.specs.get('ram')|fa }}</span>{% endif %}
+      {% if p.days %}<span class="glass rounded-lg px-2.5 py-1">{{ p.days|days }}</span>{% endif %}
+    {% elif p.days %}<span class="glass rounded-lg px-2.5 py-1">{{ p.days|days }}</span>{% endif %}
   </div>
-  <div class="flex items-center justify-between mt-4 pt-4" style="border-top:1px solid var(--line)">
-    <span class="font-black text-lg gradient-text">{{ p.price|toman }}</span>
-    <span class="text-sm rounded-xl px-4 py-2 btn-grad btn-glow">{{ t('buy') }}</span>
+  <div class="mt-auto w-full flex items-center justify-between gap-3 pt-4" style="border-top:1px solid var(--line)">
+    <span class="font-black text-lg gold">{{ p.price|toman }}</span>
+    <span class="text-sm rounded-xl px-5 py-2 btn-grad">{{ t('buy') }}</span>
   </div>
 </a>

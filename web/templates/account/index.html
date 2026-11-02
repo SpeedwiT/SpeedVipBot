@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}{{ t('my_account') }}{% endblock %}{% block content %}
 <section class="mx-auto max-w-5xl px-4 pt-8 pb-16">
   <div class="grid md:grid-cols-3 gap-4 mb-8">
-    <div class="glass rounded-3xl p-6 md:col-span-2" data-reveal>
+    <div class="panel neon-edge rounded-3xl p-6 md:col-span-2" data-reveal>
       <div class="text-sm text-muted">{{ t('welcome') }}</div>
       <div class="text-2xl font-black">{{ current_user.full_name or (t('my_account')) }}</div>
       <div class="flex gap-3 mt-4">
@@ -9,9 +9,9 @@
         <a href="/logout" class="rounded-xl px-4 py-2 text-sm glass hover:bg-white/10">{{ t('logout') }}</a>
       </div>
     </div>
-    <a href="/wallet" class="glass rounded-3xl p-6 card-hover" data-reveal>
+    <a href="/wallet" class="panel neon-edge rounded-3xl p-6 card-hover" data-reveal>
       <div class="text-sm text-muted">{{ t('wallet_balance') }}</div>
-      <div class="text-2xl font-black gradient-text mt-1">{{ current_user.balance|toman }}</div>
+      <div class="text-2xl font-black gold mt-1">{{ current_user.balance|toman }}</div>
     </a>
   </div>
   <div class="flex items-center justify-between mb-4"><h2 class="text-xl font-black">{{ t('my_services') }}</h2><a href="/account/services" class="text-sm text-accent">{{ t('all') }}</a></div>

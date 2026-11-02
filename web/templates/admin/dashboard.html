@@ -3,15 +3,15 @@
 {% block title %}مدیریت{% endblock %}{% block admin %}
 <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
   {% for ic,label,val in [(users,'کاربران',stats.users),(bag,'سرویس‌ها',stats.services),(clock,'شارژ در انتظار',stats.pending_topups)] %}
-  <div class="glass rounded-3xl p-6 card-hover" data-reveal><div class="mb-2">{{ ic("h-8 w-8") }}</div>
-    <div class="text-2xl font-black">{{ val|fa }}</div><div class="text-sm text-slate-400">{{ label }}</div></div>
+  <div class="panel rounded-3xl p-6 card-hover" data-reveal><div class="mb-2 text-[color:var(--a)]">{{ ic("h-8 w-8") }}</div>
+    <div class="text-2xl font-black">{{ val|fa }}</div><div class="text-sm text-muted">{{ label }}</div></div>
   {% endfor %}
-  <div class="glass rounded-3xl p-6 card-hover" data-reveal><div class="mb-2">{{ cash("h-8 w-8") }}</div>
-    <div class="text-xl font-black gradient-text">{{ stats.revenue|toman }}</div><div class="text-sm text-slate-400">مجموع شارژ موفق</div></div>
+  <div class="panel rounded-3xl p-6 card-hover" data-reveal><div class="mb-2 text-[color:var(--a)]">{{ cash("h-8 w-8") }}</div>
+    <div class="text-xl font-black gold">{{ stats.revenue|toman }}</div><div class="text-sm text-muted">مجموع شارژ موفق</div></div>
 </div>
 <div class="mt-6 grid gap-4 sm:grid-cols-3">
-  <a href="/admin/products" class="glass rounded-3xl p-6 card-hover flex items-center gap-3" data-reveal>{{ plus("h-6 w-6") }} افزودن / مدیریت محصولات</a>
-  <a href="/admin/branding" class="glass rounded-3xl p-6 card-hover flex items-center gap-3" data-reveal>{{ palette("h-6 w-6") }} تغییر برند سایت</a>
-  <a href="/admin/topups" class="glass rounded-3xl p-6 card-hover flex items-center gap-3" data-reveal>{{ check("h-6 w-6") }} تأیید شارژها</a>
+  <a href="/admin/products" class="panel rounded-3xl p-6 card-hover flex items-center gap-3 text-[color:var(--a)]" data-reveal>{{ plus("h-6 w-6") }} افزودن / مدیریت محصولات</a>
+  <a href="/admin/branding" class="panel rounded-3xl p-6 card-hover flex items-center gap-3 text-[color:var(--a)]" data-reveal>{{ palette("h-6 w-6") }} تغییر برند سایت</a>
+  <a href="/admin/topups" class="panel rounded-3xl p-6 card-hover flex items-center gap-3 text-[color:var(--a)]" data-reveal>{{ check("h-6 w-6") }} تأیید شارژها</a>
 </div>
 {% endblock %}

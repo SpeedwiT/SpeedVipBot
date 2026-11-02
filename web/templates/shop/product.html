@@ -1,10 +1,15 @@
 {% extends "base.html" %}
 {% from "partials/logos.html" import shield, server, bolt %}
+{% from "partials/flags.html" import flag %}
 {% block title %}{{ product.title }} — {{ brand.site_brand }}{% endblock %}{% block content %}
 <section class="mx-auto max-w-5xl px-4 pt-8 pb-20">
-  <a href="/shop/{{ product.kind }}" class="text-sm text-muted hover:opacity-80">← {{ t('kind_'~product.kind) }}</a>
-  <div class="grid lg:grid-cols-5 gap-8 mt-4">
-    <div class="lg:col-span-3 glass rounded-3xl p-7" data-reveal>
+  <a href="/shop/{{ product.kind }}" class="text-sm text-muted hover:opacity-80 link-underline">← {{ t('kind_'~product.kind) }}</a>
+  {% set loc = product.specs.get('country') or product.specs.get('location') or product.specs.get('datacenter') %}
+  <div class="grid lg:grid-cols-5 gap-8 mt-5">
+    <div class="lg:col-span-3 panel neon-edge rounded-3xl p-7" data-reveal>
+      <div class="flex items-center gap-3 mb-3">
+        {% if loc %}<span class="inline-flex items-center gap-2 text-xs text-muted glass rounded-full ps-1 pe-3 py-1">{{ flag(loc, "h-4") }}<span>{{ loc }}</span></span>{% endif %}
+      </div>
       <h1 class="text-2xl font-black mb-2">{{ product.title }}</h1>
       {% if category %}<div class="text-sm text-muted mb-4">{{ category.title }}</div>{% endif %}
       {% if product.description %}<p class="text-muted leading-7 mb-6 whitespace-pre-line">{{ product.description }}</p>{% endif %}
@@ -20,9 +25,9 @@
       </div>
     </div>
     <div class="lg:col-span-2">
-      <div class="glass rounded-3xl p-7 sticky top-24" data-reveal>
+      <div class="panel neon-edge rounded-3xl p-7 sticky top-24" data-reveal>
         <div class="text-sm text-muted mb-1">{{ t('price') }}</div>
-        <div class="text-3xl font-black gradient-text mb-6">{{ product.price|toman }}</div>
+        <div class="text-3xl font-black gold mb-6">{{ product.price|toman }}</div>
         <form method="get" action="/checkout/{{ product.id }}">
           <button class="w-full rounded-2xl px-6 py-4 font-bold btn-grad btn-glow text-lg">{{ t('buy_now') if current_user else t('login_buy') }}</button>
         </form>
