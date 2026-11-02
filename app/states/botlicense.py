@@ -39,4 +39,6 @@ class WebsiteForm(StatesGroup):
     domain = State()  # website domain (HTTPS via automatic certificate)
     port = State()  # website exposed port
     tunnel = State()  # cloudflare tunnel token
+    cf_domain = State()  # automatic cloudflare: domain
+    cf_token = State()  # automatic cloudflare: API token
 
