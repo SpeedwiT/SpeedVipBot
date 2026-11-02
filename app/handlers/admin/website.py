@@ -31,7 +31,7 @@ from app.states.botlicense import WebsiteForm
 from app.texts import website as t
 from app.ui.buttons import Kb, blue, green
 from app.ui.screen import render
-from app.utils.text import money, parse_int
+from app.utils.text import esc, money, parse_int
 
 router = Router(name="admin.website")
 router.message.filter(IsAdmin())
@@ -66,14 +66,15 @@ async def show_home(event: Event, app: App, note: str = "") -> None:
     if vendor:
         price = int(await app.settings.get(K.SITE_LICENSE_PRICE) or 0)
         text = t.HOME_SELLER.format(
-            state=t.STATE_VENDOR, url=url or t.NONE,
+            state=t.STATE_VENDOR, url=esc(url) or t.NONE,
             price=money(price) if price else t.NOT_SET,
-            code=code or t.NOT_SET, install=licserver.install_command(app) or t.INSTALL_DEFAULT,
+            code=esc(code) or t.NOT_SET,
+            install=esc(licserver.install_command(app) or t.INSTALL_DEFAULT),
         )
         kb.row(blue(t.BTN_PRICE, WebCB(action="price")), blue(t.BTN_INFO, WebCB(action="info")))
         kb.row(blue(t.BTN_CODE, WebCB(action="code")), blue(t.BTN_URL, WebCB(action="url")))
     elif enabled:
-        text = t.HOME_CUSTOMER_ON.format(url=url or t.NONE, code=code or t.NOT_SET, install=t.INSTALL_DEFAULT)
+        text = t.HOME_CUSTOMER_ON.format(url=esc(url) or t.NONE, code=esc(code) or t.NOT_SET, install=t.INSTALL_DEFAULT)
         kb.row(blue(t.BTN_CODE, WebCB(action="code")), blue(t.BTN_URL, WebCB(action="url")))
     else:
         info = str(await app.settings.get(K.SITE_LICENSE_INFO) or "")
@@ -152,7 +153,7 @@ async def _save_code(event: Event, app: App, state: FSMContext, code: str) -> No
     await app.settings.set(K.SITE_ADMIN_CODE, code)
     await state.clear()
     url = await _site_url(app)
-    await show_home(event, app, t.CODE_SET.format(code=code, url=url or "https://<site>"))
+    await show_home(event, app, t.CODE_SET.format(code=esc(code), url=esc(url) or "https://..."))
 
 
 @router.callback_query(WebsiteForm.admin_code, WebCB.filter(F.action == "gencode"))
