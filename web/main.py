@@ -52,6 +52,26 @@ app.add_middleware(SessionMiddleware, secret_key=settings.effective_session_secr
                    max_age=settings.session_days * 86400, same_site="lax")
 app.mount("/static", StaticFiles(directory="web/static"), name="static")
 
+# Paths that stay reachable even when the website add-on is not licensed.
+_LICENSE_EXEMPT = ("/static", "/healthz", "/license", "/lang/", "/theme/")
+
+
+@app.middleware("http")
+async def license_gate(request: Request, call_next):
+    """Block the storefront when the seller has not enabled the website add-on for this bot."""
+    path = request.url.path
+    if any(path == p or path.startswith(p) for p in _LICENSE_EXEMPT):
+        return await call_next(request)
+    from web.services import license as lic
+    try:
+        ok = await lic.is_enabled()
+    except Exception:
+        ok = True  # never hard-fail the site because of a settings hiccup
+    if not ok:
+        from fastapi.responses import RedirectResponse as _RR
+        return _RR("/license", status_code=307)
+    return await call_next(request)
+
 
 from fastapi import Depends  # noqa: E402
 

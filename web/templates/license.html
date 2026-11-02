@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "partials/logos.html" import lock, rocket, headset %}
+{% block title %}{{ t('license_needed') }} — {{ brand.site_brand }}{% endblock %}
+{% block content %}
+<section class="mx-auto max-w-3xl px-4 py-24 text-center">
+  <div class="h-24 w-24 mx-auto grid place-items-center rounded-3xl glass btn-glow mb-6 animate-float">{{ lock("h-12 w-12 text-[color:var(--a)]") }}</div>
+  <h1 class="text-3xl md:text-4xl font-black mb-3">{{ t('license_needed') }}</h1>
+  <p class="text-muted text-lg max-w-xl mx-auto mb-8">{{ t('license_needed_d') }}</p>
+  <div class="grid sm:grid-cols-3 gap-4 text-sm">
+    {% for ic,label in [(rocket, t('license_step_buy')),(lock, t('license_step_enable')),(headset, t('license_step_live'))] %}
+    <div class="glass rounded-2xl p-6 feat-pop" data-reveal><div class="grid place-items-center mb-3 text-[color:var(--a)]">{{ ic("h-7 w-7") }}</div>{{ label }}</div>
+    {% endfor %}
+  </div>
+  {% if brand.site_support %}
+  <a href="https://t.me/{{ brand.site_support | replace('@','') }}" class="inline-block mt-10 rounded-2xl px-6 py-3.5 font-bold btn-grad btn-glow">{{ t('contact_support') }}</a>
+  {% endif %}
+</section>
+{% endblock %}

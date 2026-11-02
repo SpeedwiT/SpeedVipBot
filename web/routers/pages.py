@@ -19,6 +19,14 @@ async def home(request: Request, session: AsyncSession = Depends(get_session)):
     return page(request, "home.html", shop_kinds=kinds or list(store.SHOP_KINDS))
 
 
+@router.get("/license", response_class=HTMLResponse)
+async def license_required(request: Request):
+    """Shown when the website add-on is not licensed for this bot (gated in the middleware)."""
+    from web.services import license as lic
+    st = await lic.status()
+    return page(request, "license.html", st=st)
+
+
 @router.get("/shop/{kind}", response_class=HTMLResponse)
 async def shop(kind: str, request: Request, session: AsyncSession = Depends(get_session)):
     if kind not in store.SHOP_KINDS:

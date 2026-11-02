@@ -640,6 +640,9 @@ async def online_check(app: App) -> dict | None:
     await app.settings.set(K.BOT_LICENSE_STATE, void)
     await app.settings.set(K.BOT_LICENSE_VERIFIED_AT, int(time.time()))
     await app.settings.set(K.BOT_REMOTE_LOCK, str(data.get("lock") or ""))
+    # website add-on: the seller toggles it per license; the signed answer carries it to the website.
+    await app.settings.set(K.BOT_SITE_ENABLED, bool(data.get("site")))
+    await app.settings.set(K.BOT_SITE_VERIFIED_AT, int(time.time()))
     await app.settings.set(K.BOT_LICENSE_CHECK, {"at": now().isoformat(), "ok": True, "error": ""})
     await remember_vendor_bot(app, data)
     servers = [str(s) for s in data.get("servers") or [] if isinstance(s, str)]
