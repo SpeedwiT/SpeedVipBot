@@ -2717,6 +2717,10 @@ web_set_cf() {
   domain=${domain#http://}
   domain=${domain#https://}
   domain=${domain%%/*}
+  # trim spaces/quotes a copy-paste may add around the token
+  token=${token#"${token%%[![:space:]]*}"}
+  token=${token%"${token##*[![:space:]]}"}
+  token=${token#\"}; token=${token%\"}
   [[ -n $token ]] && env_set CLOUDFLARE_API_TOKEN "$token"
   token=$(env_get CLOUDFLARE_API_TOKEN "")
   [[ -n $token ]] || die "A Cloudflare API token is required (permissions: Account > Cloudflare Tunnel: Edit, and Zone > DNS: Edit)."
@@ -2727,22 +2731,36 @@ web_set_cf() {
   command -v jq >/dev/null 2>&1 || die "jq is required. Install it with: apt-get install -y jq"
 
   info "Verifying the Cloudflare token..."
-  cf_api GET /user/tokens/verify | jq -e '.success == true' >/dev/null 2>&1 || die "The Cloudflare API token is invalid."
+  local vresp verr
+  vresp=$(cf_api GET /user/tokens/verify)
+  if ! printf '%s' "$vresp" | jq -e '.success == true' >/dev/null 2>&1; then
+    verr=$(printf '%s' "$vresp" | jq -r '.errors[0].message // empty' 2>/dev/null)
+    # A token scoped only to a zone/account cannot read /user; don't fail on that - the zone lookup below
+    # is the real check. Only hard-fail on an explicit "invalid token" (code 1000).
+    if printf '%s' "$vresp" | jq -e '(.errors // [])[] | select(.code == 1000)' >/dev/null 2>&1; then
+      die "The Cloudflare API token is invalid or revoked. Create a new token (Account: Cloudflare Tunnel = Edit, Zone: DNS = Edit)."
+    fi
+    [[ -n $verr ]] && warn "Token self-check said: $verr (continuing)."
+  fi
 
   info "Finding the Cloudflare zone for $domain..."
-  local probe=$domain zone_id="" zone_name="" acct_id="" resp
-  while [[ $probe == *.*.* || $probe == *.* ]]; do
-    resp=$(cf_api GET "/zones?name=$probe&status=active")
+  local probe=$domain zone_id="" zone_name="" acct_id="" resp last=""
+  while [[ $probe == *.* ]]; do
+    resp=$(cf_api GET "/zones?name=$probe")
     zone_id=$(printf '%s' "$resp" | jq -r '.result[0].id // empty')
     if [[ -n $zone_id ]]; then
       zone_name=$probe
       acct_id=$(printf '%s' "$resp" | jq -r '.result[0].account.id // empty')
       break
     fi
+    last=$(printf '%s' "$resp" | jq -r '.errors[0].message // empty' 2>/dev/null)
     [[ $probe == *.*.* ]] || break
     probe=${probe#*.}
   done
-  [[ -n $zone_id && -n $acct_id ]] || die "Could not find the Cloudflare zone for $domain. Add the domain to this Cloudflare account first."
+  if [[ -z $zone_id || -z $acct_id ]]; then
+    [[ -n $last ]] && warn "Cloudflare said: $last"
+    die "Could not find the zone for $domain. Make sure the domain is on this Cloudflare account and the token covers that zone with Zone:DNS:Edit (and Zone:Zone:Read)."
+  fi
 
   info "Creating the tunnel..."
   local tname="speedvipbot-${domain//./-}" tresp tid ttoken
