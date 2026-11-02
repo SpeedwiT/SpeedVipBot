@@ -16,7 +16,13 @@ router = APIRouter()
 @router.get("/", response_class=HTMLResponse)
 async def home(request: Request, session: AsyncSession = Depends(get_session)):
     kinds = await store.kinds_in_stock(session)
-    return page(request, "home.html", shop_kinds=kinds or list(store.SHOP_KINDS))
+    # A handful of products to showcase on the home page (cheapest first across kinds).
+    featured = []
+    for k in (kinds or []):
+        items = await store.products(session, kind=k)
+        featured.extend(items[:2])
+    featured = sorted(featured, key=lambda p: p.price)[:6]
+    return page(request, "home.html", shop_kinds=kinds or list(store.SHOP_KINDS), featured=featured)
 
 
 @router.get("/license", response_class=HTMLResponse)

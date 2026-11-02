@@ -5,102 +5,100 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block title %}{{ brand.site_brand }}{% endblock %}</title>
   <meta name="description" content="{{ brand.site_tagline or t('tagline') }}">
-  <meta name="theme-color" content="#05060b">
+  <meta name="theme-color" content="#0a0710">
   <link rel="stylesheet" href="/static/css/fonts.css">
   <link rel="stylesheet" href="/static/css/app.css">
   <script defer src="/static/js/alpine.min.js"></script>
   <script src="/static/js/gsap.min.js"></script>
   <script src="/static/js/scrolltrigger.min.js"></script>
   <style>
-    :root{--b:{{ brand.site_primary }};--a:{{ brand.site_accent }};--font:'{{ brand.font_family or "Vazirmatn" }}'}
-    html[data-theme="dark"]{--bg:#06070d;--bg2:#0c0e1a;--fg:#eef0fb;--muted:#9aa2bd;
-      --line:color-mix(in srgb,var(--a) 18%,transparent);--glass:rgba(255,255,255,.045);color-scheme:dark}
-    html[data-theme="light"]{--bg:#eef1fb;--bg2:#ffffff;--fg:#0d1024;--muted:#555c74;
-      --line:rgba(12,16,50,.10);--glass:rgba(255,255,255,.72);color-scheme:light}
-    *{scrollbar-color:color-mix(in srgb,var(--a) 50%,transparent) transparent}
-    body{font-family:var(--font),'Vazirmatn',ui-sans-serif,system-ui,sans-serif;color:var(--fg);
-      background:
-        radial-gradient(1100px 760px at 78% -12%, color-mix(in srgb,var(--b) 26%, transparent), transparent 60%),
-        radial-gradient(900px 700px at 10% 8%, color-mix(in srgb,var(--a) 20%, transparent), transparent 55%),
-        var(--bg);
-      transition:background .4s,color .3s}
+    :root{--b:{{ brand.site_primary }};--a:{{ brand.site_accent }};--font:'{{ brand.font_family or "Vazirmatn" }}';--r:22px}
+    html[data-theme="dark"]{--bg:#0a0711;--bg2:#120b1f;--fg:#f1eef8;--muted:#a79fbe;
+      --line:color-mix(in srgb,var(--a) 16%,transparent);--card:rgba(24,18,38,.55);--card2:rgba(30,22,48,.72);color-scheme:dark}
+    html[data-theme="light"]{--bg:#f4f1fb;--bg2:#ffffff;--fg:#160f28;--muted:#5d5572;
+      --line:rgba(30,16,60,.12);--card:rgba(255,255,255,.72);--card2:#ffffff;color-scheme:light}
+    *{scrollbar-color:color-mix(in srgb,var(--b) 55%,transparent) transparent}
+    html{scroll-behavior:smooth}
+    body{font-family:var(--font),'Vazirmatn',ui-sans-serif,system-ui,sans-serif;color:var(--fg);background:var(--bg);
+      transition:background .4s,color .3s;position:relative;min-height:100vh}
     html[dir="ltr"] body{font-family:var(--font),'Inter','Vazirmatn',ui-sans-serif,system-ui,sans-serif}
 
+    /* ---- background: soft drifting mesh + faint grid (GPU-cheap) ---- */
+    .bg-mesh{position:fixed;inset:-20%;z-index:-3;pointer-events:none;filter:blur(90px);opacity:.5;
+      background:
+        radial-gradient(30% 32% at 20% 18%, var(--b), transparent 60%),
+        radial-gradient(28% 30% at 82% 22%, var(--a), transparent 60%),
+        radial-gradient(34% 36% at 60% 90%, color-mix(in srgb,var(--b) 70%,var(--a)), transparent 60%);
+      animation:mesh 22s ease-in-out infinite;will-change:transform}
+    html[data-theme="light"] .bg-mesh{opacity:.32}
+    @keyframes mesh{0%,100%{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(0,-3%,0) scale(1.06)}}
+    .bg-grid{position:fixed;inset:0 0 -30% 0;z-index:-4;pointer-events:none;opacity:.5;
+      background-image:linear-gradient(color-mix(in srgb,var(--a) 10%,transparent) 1px,transparent 1px),
+        linear-gradient(90deg,color-mix(in srgb,var(--b) 10%,transparent) 1px,transparent 1px);
+      background-size:54px 54px;
+      -webkit-mask:radial-gradient(120% 80% at 50% 0,#000,transparent 75%);mask:radial-gradient(120% 80% at 50% 0,#000,transparent 75%)}
+    html[data-theme="light"] .bg-grid{opacity:.5}
+    #net{position:fixed;inset:0;z-index:-2;opacity:.6;pointer-events:none}
+
     /* ---- surfaces ---- */
-    .glass{background:linear-gradient(180deg,color-mix(in srgb,var(--glass) 100%,transparent),transparent),var(--glass);
-      backdrop-filter:blur(16px) saturate(140%);border:1px solid var(--line);position:relative}
-    .glass::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;
-      background:linear-gradient(140deg,color-mix(in srgb,var(--a) 55%,transparent),transparent 40%,color-mix(in srgb,var(--b) 55%,transparent));
-      -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:.5}
+    .glass{background:var(--card);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:var(--r)}
+    .panel{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:var(--r)}
+    .neon-edge{position:relative}
+    .neon-edge::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;opacity:0;transition:opacity .4s;
+      background:linear-gradient(140deg,var(--a),transparent 45%,var(--b));
+      -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+    .neon-edge:hover::after{opacity:.9}
     .text-muted{color:var(--muted)}
     .text-accent{color:var(--a)}
-    .gradient-text{background:linear-gradient(120deg,var(--b),var(--a) 70%,#fff);-webkit-background-clip:text;background-clip:text;color:transparent}
+    .gold{color:var(--a)}
+    .gradient-text{background:linear-gradient(110deg,var(--b),var(--a));-webkit-background-clip:text;background-clip:text;color:transparent}
 
-    /* ---- buttons with a shine sweep + glow + press ---- */
-    .btn-grad{background:linear-gradient(135deg,var(--b),var(--a));color:#fff;position:relative;overflow:hidden;
+    /* ---- buttons ---- */
+    .btn-grad{background:linear-gradient(135deg,var(--b),var(--a));color:#160f28;font-weight:800;position:relative;overflow:hidden;
       transition:transform .18s cubic-bezier(.2,.8,.2,1),box-shadow .3s,filter .3s}
-    .btn-grad::before{content:"";position:absolute;top:0;left:-120%;width:60%;height:100%;
-      background:linear-gradient(100deg,transparent,rgba(255,255,255,.45),transparent);transform:skewX(-18deg);transition:left .6s ease}
-    .btn-grad:hover::before{left:140%}
-    .btn-grad:hover{transform:translateY(-2px) scale(1.015);filter:saturate(1.15)}
+    .btn-grad::before{content:"";position:absolute;top:0;left:-120%;width:55%;height:100%;
+      background:linear-gradient(100deg,transparent,rgba(255,255,255,.5),transparent);transform:skewX(-18deg);transition:left .6s ease}
+    .btn-grad:hover::before{left:150%}
+    .btn-grad:hover{transform:translateY(-2px);filter:brightness(1.06)}
     .btn-grad:active{transform:translateY(0) scale(.98)}
-    .btn-glow{box-shadow:0 12px 44px -14px var(--b)}
-    .btn-glow:hover{box-shadow:0 18px 60px -14px color-mix(in srgb,var(--a) 70%,var(--b))}
+    .btn-ghost{border:1px solid var(--line);background:var(--card);transition:transform .2s,border-color .3s,background .3s}
+    .btn-ghost:hover{transform:translateY(-2px);border-color:color-mix(in srgb,var(--a) 55%,transparent);background:var(--card2)}
+    .btn-glow{box-shadow:0 14px 46px -16px var(--a)}
 
-    /* ---- cards: lift + neon edge on hover ---- */
-    .card-hover{transition:transform .4s cubic-bezier(.2,.8,.2,1),box-shadow .4s}
-    .card-hover:hover{transform:translateY(-6px);box-shadow:0 30px 80px -30px color-mix(in srgb,var(--a) 65%,var(--b))}
-    .card-hover:hover::after{opacity:1}
-
-    /* ---- animated background layers ---- */
-    #bg-canvas{position:fixed;inset:0;z-index:-2;opacity:.85}
-    #matrix{position:fixed;inset:0;z-index:-3;opacity:.10;pointer-events:none}
-    html[data-theme="light"] #matrix{opacity:.06}
-    .grid3d{position:fixed;inset:-2px 0 -40% 0;z-index:-4;pointer-events:none;transform-origin:50% 0;
-      background-image:linear-gradient(color-mix(in srgb,var(--a) 22%,transparent) 1px,transparent 1px),
-        linear-gradient(90deg,color-mix(in srgb,var(--b) 22%,transparent) 1px,transparent 1px);
-      background-size:46px 46px;transform:perspective(420px) rotateX(62deg);
-      -webkit-mask:linear-gradient(to bottom,transparent,#000 18%,#000 60%,transparent);
-      mask:linear-gradient(to bottom,transparent,#000 18%,#000 60%,transparent);
-      animation:gridmove 7s linear infinite;opacity:.6}
-    html[data-theme="light"] .grid3d{opacity:.35}
-    @keyframes gridmove{from{background-position:0 0}to{background-position:0 46px}}
-    .aurora{position:fixed;inset:-25%;z-index:-1;filter:blur(110px);opacity:.42;pointer-events:none;
-      background:radial-gradient(36% 36% at 18% 18%,var(--b),transparent 60%),
-        radial-gradient(34% 34% at 84% 26%,var(--a),transparent 60%),
-        radial-gradient(42% 42% at 60% 92%,color-mix(in srgb,var(--b) 70%,var(--a)),transparent 60%);
-      animation:drift 18s ease-in-out infinite}
-    html[data-theme="light"] .aurora{opacity:.28}
-    @keyframes drift{0%,100%{transform:translate(0,0) scale(1)}33%{transform:translate(2%,-3%) scale(1.06)}66%{transform:translate(-2%,2%) scale(1.03)}}
-    @keyframes floaty{0%,100%{transform:translateY(0)}50%{transform:translateY(-12px)}}
-    .animate-float{animation:floaty 6s ease-in-out infinite}
-
-    /* ---- hover micro-interactions ---- */
-    .feat-pop{transition:transform .35s cubic-bezier(.2,.8,.2,1),box-shadow .35s}
-    .feat-pop:hover{transform:translateY(-5px) scale(1.035);box-shadow:0 22px 56px -26px var(--a)}
-    .feat-pop svg{transition:transform .45s cubic-bezier(.2,.8,.2,1)}
-    .feat-pop:hover svg{transform:scale(1.2) rotate(-5deg)}
-    .icon-tile{transition:transform .4s cubic-bezier(.2,.8,.2,1)}
-    .icon-tile:hover{transform:translateY(-3px) rotate(-4deg) scale(1.06)}
-    .card-hover svg{transition:transform .45s cubic-bezier(.2,.8,.2,1)}
-    .card-hover:hover svg{transform:scale(1.14)}
+    /* ---- cards & hover ---- */
+    .card-hover{transition:transform .35s cubic-bezier(.2,.8,.2,1),box-shadow .35s,border-color .35s}
+    .card-hover:hover{transform:translateY(-6px);box-shadow:0 30px 70px -34px color-mix(in srgb,var(--a) 60%,var(--b));border-color:color-mix(in srgb,var(--a) 40%,transparent)}
+    .card-hover svg{transition:transform .4s cubic-bezier(.2,.8,.2,1)}
+    .card-hover:hover svg{transform:scale(1.1)}
+    .feat-pop{transition:transform .32s cubic-bezier(.2,.8,.2,1),box-shadow .32s}
+    .feat-pop:hover{transform:translateY(-5px) scale(1.03);box-shadow:0 22px 50px -26px var(--a)}
+    .feat-pop svg{transition:transform .4s cubic-bezier(.2,.8,.2,1)}
+    .feat-pop:hover svg{transform:scale(1.18) rotate(-4deg)}
+    .icon-tile{transition:transform .35s cubic-bezier(.2,.8,.2,1)}
+    .icon-tile:hover{transform:translateY(-3px) rotate(-4deg) scale(1.05)}
     .link-underline{position:relative}
-    .link-underline::after{content:"";position:absolute;left:0;bottom:-3px;height:2px;width:0;
-      background:linear-gradient(90deg,var(--b),var(--a));transition:width .3s}
+    .link-underline::after{content:"";position:absolute;inset-inline-start:0;bottom:-3px;height:2px;width:0;background:linear-gradient(90deg,var(--b),var(--a));transition:width .3s}
     .link-underline:hover::after{width:100%}
 
-    ::-webkit-scrollbar{width:10px}::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--a) 45%,transparent);border-radius:9px}
-    [x-cloak]{display:none!important}
-    .ltr{direction:ltr}
+    /* ---- waving flag ---- */
+    .flag{display:inline-block;border-radius:5px;overflow:hidden;box-shadow:0 4px 14px -6px rgba(0,0,0,.6);transform-origin:left center}
+    .flag svg{display:block;animation:wave 3.2s ease-in-out infinite}
+    @keyframes wave{0%,100%{transform:perspective(220px) rotateY(0) skewY(0)}25%{transform:perspective(220px) rotateY(-6deg) skewY(1.2deg)}75%{transform:perspective(220px) rotateY(6deg) skewY(-1.2deg)}}
+
+    @keyframes floaty{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+    .animate-float{animation:floaty 6s ease-in-out infinite}
+    @keyframes pulse-dot{0%,100%{opacity:1}50%{opacity:.35}}
+    .pulse-dot{animation:pulse-dot 1.8s ease-in-out infinite}
+    ::-webkit-scrollbar{width:10px}::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--b) 50%,transparent);border-radius:9px}
+    [x-cloak]{display:none!important}.ltr{direction:ltr}
     a,button{-webkit-tap-highlight-color:transparent}
     @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
   </style>
 </head>
 <body class="overflow-x-hidden">
-  <div class="grid3d"></div>
-  <canvas id="matrix"></canvas>
-  <canvas id="bg-canvas"></canvas>
-  <div class="aurora"></div>
+  <div class="bg-grid"></div>
+  <div class="bg-mesh"></div>
+  <canvas id="net"></canvas>
 
   {% include "partials/nav.html" %}
   <main class="min-h-[70vh]">{% block content %}{% endblock %}</main>
@@ -108,54 +106,46 @@
   {% include "partials/chat.html" %}
 
   <script>
-  // ---- live network constellation (reacts to the pointer) ----
+  // ---- lightweight, pausable network (performance-first) ----
   (function(){
-    const c=document.getElementById('bg-canvas'); if(!c)return; const x=c.getContext('2d');
-    let w,h,pts,mouse={x:-999,y:-999}; const N=Math.min(120,Math.floor(innerWidth/13));
+    const c=document.getElementById('net'); if(!c)return;
+    const small=innerWidth<720, slow=(navigator.hardwareConcurrency||4)<=2,
+          reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if(reduce){return;}
+    const x=c.getContext('2d',{alpha:true});
+    const dpr=Math.min(devicePixelRatio||1,1.5);
+    let w,h,pts,mouse={x:-999,y:-999},raf=0,run=true;
+    const N=small?30:Math.min(70,Math.floor(innerWidth/22));
     const css=getComputedStyle(document.documentElement);
     function rgb(v,f){v=(v||f).trim().replace('#','');if(v.length===3)v=v.split('').map(c=>c+c).join('');return[parseInt(v.slice(0,2),16),parseInt(v.slice(2,4),16),parseInt(v.slice(4,6),16)];}
-    const b=rgb(css.getPropertyValue('--b'),'#7c3aed'), a=rgb(css.getPropertyValue('--a'),'#22d3ee');
-    function size(){w=c.width=innerWidth;h=c.height=innerHeight;}
-    function init(){pts=Array.from({length:N},()=>({x:Math.random()*w,y:Math.random()*h,vx:(Math.random()-.5)*.45,vy:(Math.random()-.5)*.45}));}
-    function step(){x.clearRect(0,0,w,h);
+    const b=rgb(css.getPropertyValue('--b'),'#8b5cf6'), a=rgb(css.getPropertyValue('--a'),'#e8c06a');
+    function size(){w=innerWidth;h=innerHeight;c.width=w*dpr;c.height=h*dpr;c.style.width=w+'px';c.style.height=h+'px';x.setTransform(dpr,0,0,dpr,0,0);}
+    function init(){pts=Array.from({length:N},()=>({x:Math.random()*w,y:Math.random()*h,vx:(Math.random()-.5)*.35,vy:(Math.random()-.5)*.35}));}
+    const LINK=small?110:140;
+    function step(){ if(!run)return;
+      x.clearRect(0,0,w,h);
       for(const p of pts){p.x=(p.x+p.vx+w)%w;p.y=(p.y+p.vy+h)%h;
-        const dm=Math.hypot(p.x-mouse.x,p.y-mouse.y); if(dm<150&&dm>0.5){const f=(150-dm)/150*0.7;p.x+=(p.x-mouse.x)/dm*f;p.y+=(p.y-mouse.y)/dm*f;}}
+        const dm=Math.hypot(p.x-mouse.x,p.y-mouse.y);if(dm<140&&dm>.5){const f=(140-dm)/140*.6;p.x+=(p.x-mouse.x)/dm*f;p.y+=(p.y-mouse.y)/dm*f;}}
       for(let i=0;i<pts.length;i++)for(let j=i+1;j<pts.length;j++){const p=pts[i],q=pts[j],d=Math.hypot(p.x-q.x,p.y-q.y);
-        if(d<130){const t=1-d/130;x.strokeStyle='rgba('+a[0]+','+a[1]+','+a[2]+','+t*0.28+')';x.lineWidth=1;x.beginPath();x.moveTo(p.x,p.y);x.lineTo(q.x,q.y);x.stroke();}}
-      for(const p of pts){const near=Math.hypot(p.x-mouse.x,p.y-mouse.y)<150;
-        x.fillStyle='rgba('+(near?b[0]:a[0])+','+(near?b[1]:a[1])+','+(near?b[2]:a[2])+',.85)';
-        x.beginPath();x.arc(p.x,p.y,near?2.4:1.7,0,7);x.fill();}
-      requestAnimationFrame(step);}
+        if(d<LINK){const t=1-d/LINK;x.strokeStyle='rgba('+a[0]+','+a[1]+','+a[2]+','+t*.22+')';x.lineWidth=1;x.beginPath();x.moveTo(p.x,p.y);x.lineTo(q.x,q.y);x.stroke();}}
+      for(const p of pts){const near=Math.hypot(p.x-mouse.x,p.y-mouse.y)<140;
+        x.fillStyle='rgba('+(near?a[0]:b[0])+','+(near?a[1]:b[1])+','+(near?a[2]:b[2])+',.8)';x.beginPath();x.arc(p.x,p.y,near?2.2:1.5,0,7);x.fill();}
+      raf=requestAnimationFrame(step);}
     size();init();step();
-    addEventListener('resize',()=>{size();init();});
-    addEventListener('pointermove',e=>{mouse.x=e.clientX;mouse.y=e.clientY;});
+    addEventListener('resize',()=>{size();init();},{passive:true});
+    addEventListener('pointermove',e=>{mouse.x=e.clientX;mouse.y=e.clientY;},{passive:true});
     addEventListener('pointerleave',()=>{mouse.x=mouse.y=-999;});
+    document.addEventListener('visibilitychange',()=>{run=!document.hidden;if(run){raf=requestAnimationFrame(step);}else cancelAnimationFrame(raf);});
   })();
-  // ---- subtle "digital rain" (linux/matrix feel) ----
-  (function(){
-    const c=document.getElementById('matrix'); if(!c)return; const x=c.getContext('2d');
-    const css=getComputedStyle(document.documentElement); let col=(css.getPropertyValue('--a')||'#22d3ee').trim();
-    let w,h,cols,drops;const font=15,glyph='01<>/{}[]#$%*+=ｱｲｳｴｵｶｷｸｹｺﾊﾋﾌﾍﾎ';
-    function size(){w=c.width=innerWidth;h=c.height=innerHeight;cols=Math.floor(w/font);drops=Array.from({length:cols},()=>Math.random()*-40);}
-    let last=0;
-    function step(ts){ if(ts-last>55){ last=ts;
-      x.fillStyle='rgba(6,7,13,.28)';x.fillRect(0,0,w,h);
-      x.fillStyle=col;x.font=font+'px monospace';
-      for(let i=0;i<cols;i++){const ch=glyph[Math.floor(Math.random()*glyph.length)];
-        x.fillText(ch,i*font,drops[i]*font);
-        if(drops[i]*font>h&&Math.random()>0.975)drops[i]=0; drops[i]++;}}
-      requestAnimationFrame(step);}
-    size();requestAnimationFrame(step);addEventListener('resize',size);
-  })();
-  // ---- reveal, counters, tilt ----
+  // ---- reveal / counters / tilt ----
   addEventListener('load',()=>{try{
     if(window.gsap&&window.ScrollTrigger){gsap.registerPlugin(ScrollTrigger);
-      gsap.utils.toArray('[data-reveal]').forEach(el=>{gsap.from(el,{y:40,opacity:0,duration:.8,ease:'power3.out',scrollTrigger:{trigger:el,start:'top 94%',once:true}});});
+      gsap.utils.toArray('[data-reveal]').forEach(el=>{gsap.from(el,{y:34,opacity:0,duration:.7,ease:'power3.out',scrollTrigger:{trigger:el,start:'top 95%',once:true}});});
       gsap.utils.toArray('[data-count]').forEach(el=>{const to=+el.dataset.count;const o={v:0};
-        gsap.to(o,{v:to,duration:1.6,ease:'power1.out',scrollTrigger:{trigger:el,start:'top 92%',once:true},onUpdate:()=>{el.textContent=Math.floor(o.v).toLocaleString(document.documentElement.lang==='fa'?'fa-IR':'en-US');}});});
+        gsap.to(o,{v:to,duration:1.5,ease:'power1.out',scrollTrigger:{trigger:el,start:'top 94%',once:true},onUpdate:()=>{el.textContent=Math.floor(o.v).toLocaleString(document.documentElement.lang==='fa'?'fa-IR':'en-US');}});});
       ScrollTrigger.refresh();}
-    document.querySelectorAll('[data-tilt]').forEach(el=>{el.addEventListener('pointermove',e=>{const r=el.getBoundingClientRect();const px=(e.clientX-r.left)/r.width-.5,py=(e.clientY-r.top)/r.height-.5;el.style.transform=`perspective(760px) rotateX(${-py*7}deg) rotateY(${px*7}deg)`;});el.addEventListener('pointerleave',()=>el.style.transform='');});
-    setTimeout(()=>document.querySelectorAll('[data-reveal]').forEach(el=>{if(getComputedStyle(el).opacity==='0'){el.style.opacity=1;el.style.transform='none';}}),2400);
+    document.querySelectorAll('[data-tilt]').forEach(el=>{el.addEventListener('pointermove',e=>{const r=el.getBoundingClientRect();const px=(e.clientX-r.left)/r.width-.5,py=(e.clientY-r.top)/r.height-.5;el.style.transform=`perspective(800px) rotateX(${-py*6}deg) rotateY(${px*6}deg)`;},{passive:true});el.addEventListener('pointerleave',()=>el.style.transform='');});
+    setTimeout(()=>document.querySelectorAll('[data-reveal]').forEach(el=>{if(getComputedStyle(el).opacity==='0'){el.style.opacity=1;el.style.transform='none';}}),2200);
   }catch(e){}});
   </script>
   {% block scripts %}{% endblock %}
