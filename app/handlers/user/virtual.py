@@ -90,8 +90,10 @@ async def _show_category(
         await render(event, app, text, kb.category([], category.id, searching=bool(query)))
         return
     description = f"{esc(category.description)}\n\n" if category.description else ""
+    available = sum(1 for p in products if vs.in_stock(p))
+    summary = t.VS_SUMMARY.format(total=total, available=available)
     header = t.VS_SEARCH_RESULT.format(query=esc(query)) if query else t.CATEGORY.format(
-        icon=icon, title=esc(category.title), description=description)
+        icon=icon, title=esc(category.title), summary=summary, description=description)
     await render(event, app, header,
                 kb.category(window, category.id, sort=sort, page=page, pages=pages, searching=bool(query)))
 

@@ -47,15 +47,33 @@ PAGE = 10
 
 def category(products: list[Product], category_id: int = 0, *, sort: str = "c", page: int = 0,
              pages: int = 1, searching: bool = False) -> InlineKeyboardMarkup:
+    """A professional 3-column table: [country + flag] · [price] · [in stock?].
+
+    Every cell of a row opens that product. The price header toggles cheapest/most-expensive."""
+    from app.services import virtual as vs
+    from app.utils.flags import flag_emoji
+
     kb = Kb()
-    if len(products) + (1 if searching else 0) > 0 and (pages > 1 or searching or sort):
-        cheapest = ("✅ " if sort == "c" else "") + t.BTN_VS_CHEAPEST
-        priciest = ("✅ " if sort == "e" else "") + t.BTN_VS_PRICIEST
-        kb.row(green(cheapest, GsCB(action="cat", id=category_id, arg="c")),
-               blue(priciest, GsCB(action="cat", id=category_id, arg="e")))
+    if products or searching:
+        # header row (tap price to toggle the sort order)
+        next_sort = "e" if sort == "c" else "c"
+        arrow = " ↑" if sort == "c" else " ↓"
+        kb.row(
+            red(t.VS_COL_COUNTRY, GsCB(action="cat", id=category_id, arg=sort, page=page)),
+            red(t.VS_COL_PRICE + arrow, GsCB(action="cat", id=category_id, arg=next_sort)),
+            red(t.VS_COL_STATUS, GsCB(action="cat", id=category_id, arg=sort, page=page)),
+        )
     for product in products:
-        label = t.PRODUCT_BUTTON.format(title=product.title, price=money(product.price))
-        kb.row(blue(fit(label, 40), GsCB(action="prod", id=product.id)))
+        avail = vs.in_stock(product)
+        # Prepend an auto flag only when the admin's title doesn't already contain one.
+        has_flag = any(0x1F1E6 <= ord(ch) <= 0x1F1FF for ch in (product.title or ""))
+        title = (product.title or "") if has_flag else f"{flag_emoji(product.title)} {product.title or ''}"
+        country = fit(title, 20)
+        kb.row(
+            blue(country, GsCB(action="prod", id=product.id)),
+            blue(f"{product.price:,}", GsCB(action="prod", id=product.id)),
+            (green if avail else red)(t.VS_CELL_IN if avail else t.VS_CELL_OUT, GsCB(action="prod", id=product.id)),
+        )
     if pages > 1:
         kb.row(
             blue(common.BTN_PREV, GsCB(action="cat", id=category_id, arg=sort, page=page - 1)) if page > 0 else None,
