@@ -1296,6 +1296,83 @@ ensure_backup_dir() {
   fi
 }
 
+# ----------------------------------------------------------------------------- import another bot's backup
+
+readonly -a IMPORT_TOOL=(python -m app.tools.import_bot)
+readonly PG17_IMAGE="mirror.gcr.io/library/postgres:17-alpine"
+
+# import_bot_tool ARGS... - run the import tool in the bot container (exec when running, else one-off run).
+import_bot_tool() {
+  require_docker
+  if bot_running; then
+    compose exec -T -u vipbot bot "${IMPORT_TOOL[@]}" "$@"
+  else
+    local out
+    if ! out=$(compose up -d --wait postgres redis 2>&1); then
+      err "Could not start PostgreSQL and Redis:"; printf '%s\n' "$out" | indent >&2; return 1
+    fi
+    compose run --rm --no-deps -T bot "${IMPORT_TOOL[@]}" "$@"
+  fi
+}
+
+# Convert a PostgreSQL custom dump to plain SQL with a PG17 client (the bot image has no pg client).
+# Uses a throwaway postgres:17 container so it works regardless of the host's installed pg version.
+convert_pg_dump() {  # convert_pg_dump <dump> <out.sql>
+  local dump=$1 out=$2 dir
+  dir=$(dirname -- "$dump")
+  if ! docker image inspect "$PG17_IMAGE" >/dev/null 2>&1; then
+    info "Fetching the PostgreSQL 17 tools (one-off, to read the dump) ..."
+    docker pull "$PG17_IMAGE" >/dev/null 2>&1 || { err "Could not fetch $PG17_IMAGE (check the internet connection)."; return 1; }
+  fi
+  docker run --rm -v "$dir":/w "$PG17_IMAGE" \
+    pg_restore --data-only --no-owner -f "/w/$(basename -- "$out")" "/w/$(basename -- "$dump")" 2>/dev/null
+}
+
+action_import_bot() {
+  local src=${1:-}
+  [[ -n $src ]] || die "Usage: vipbot import-bot <backup.tar.gz | .dump | .sql | .sqlite3>"
+  [[ -f $src ]] || die "File not found: $src"
+  require_docker
+  ensure_backup_dir
+  local work="$BACKUP_DIR/.botimport"
+  rm -rf -- "$work"; mkdir -p -- "$work"
+  # shellcheck disable=SC2064
+  trap "rm -rf -- '$work'" RETURN
+
+  info "Reading the backup ..."
+  case $src in
+    *.tar.gz | *.tgz) tar -xzf "$src" -C "$work" || die "Could not extract $src" ;;
+    *) cp -f -- "$src" "$work/" || die "Could not read $src" ;;
+  esac
+
+  # Pick the data file: a plain SQL / SQLite is used directly; a custom dump is converted first.
+  local data="" f
+  while IFS= read -r f; do data=$f; break; done < <(find "$work" -type f \( -name '*.sql' -o -name '*.sqlite3' -o -name '*.sqlite' -o -name '*.db' \) 2>/dev/null)
+  if [[ -z $data ]]; then
+    local dump=""
+    while IFS= read -r f; do dump=$f; break; done < <(find "$work" -type f -name '*.dump' 2>/dev/null)
+    [[ -z $dump ]] && while IFS= read -r f; do
+      case $(head -c 5 -- "$f" 2>/dev/null) in PGDMP) dump=$f; break;; esac
+    done < <(find "$work" -type f 2>/dev/null)
+    [[ -n $dump ]] || die "No database found inside the backup (expected a .sql, .sqlite3 or PostgreSQL .dump file)."
+    info "Converting the PostgreSQL dump to SQL ..."
+    data="$work/_import.sql"
+    convert_pg_dump "$dump" "$data" || die "Could not convert the dump. Make sure Docker can run $PG17_IMAGE."
+  fi
+  chmod -R a+rX -- "$work" 2>/dev/null || true
+
+  local rel="$CONTAINER_BACKUP_DIR/.botimport/$(basename -- "$data")"
+  info "Checking what would be imported (nothing is written yet) ..."
+  import_bot_tool "$rel" --dry-run || die "The backup could not be read (see the error above)."
+
+  if ! confirm "Import these users, balances and panels into this bot?" "Import now" "Cancel"; then
+    info "Import cancelled. Nothing was changed."
+    return 0
+  fi
+  import_bot_tool "$rel" || die "The import failed (see the error above)."
+  ok "Import finished. The imported configs appear under the users' services in the bot."
+}
+
 # tool_create [--send] - create a backup; sets LAST_BACKUP (host path) and LAST_BACKUP_NAME.
 tool_create() {
   local out line size
@@ -2901,6 +2978,7 @@ Commands:
   backup [send]           Create a backup (send: also send it to Telegram)
   restore <file> [--yes]  Restore a backup (a name in backups/ or a path; --yes: do not ask)
   import <path|url>       Add a backup file from this server or download it
+  import-bot <file>       Import another selling bot's backup (users, balances, reseller panels)
   update [--yes] [--pull-base]  Update to the latest version (--yes: do not ask; --pull-base: also refresh Docker base images)
   agent [setup]           Process a request of the bot's in-bot updater (setup: install the agent)
   logs [service]          Follow the logs of bot, worker, postgres, redis, migrate or all (default)
@@ -2966,6 +3044,10 @@ main() {
         import_path "$1" || exit $?
       fi
       info "Restore it with: vipbot restore $(basename -- "$IMPORTED")"
+      ;;
+    import-bot)
+      preflight
+      action_import_bot "${1:-}"
       ;;
     update)
       for arg in "$@"; do
