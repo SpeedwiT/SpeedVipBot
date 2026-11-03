@@ -427,7 +427,8 @@ async def test_number_shop_sort_search_and_pagination(tg, session):
     await tg.click(t.BTN_VIRTUAL)
     await tg.click("شماره مجازی")
     screen = tg.screen()
-    assert any(t.BTN_VS_CHEAPEST in l for l in screen.labels()) and t.BTN_VS_SEARCH in screen.labels()
+    # the 3-column table shows a country/price/status header and the search button
+    assert any(t.VS_COL_PRICE in l for l in screen.labels()) and t.BTN_VS_SEARCH in screen.labels()
     # cheapest first by default: the first country button is the 150,000 one (امارات)
     country_labels = [l for l in screen.labels() if "+" in l]
     assert "امارات" in country_labels[0] and "1/2" in " ".join(screen.labels())
