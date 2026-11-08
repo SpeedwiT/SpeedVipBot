@@ -90,6 +90,10 @@ async def show_home(event: Event, app: App, note: str = "") -> None:
         kb.row(blue(t.BTN_DOMAIN, WebCB(action="setdomain")), blue(t.BTN_PORT, WebCB(action="setport")))
         kb.row(blue(t.BTN_CF, WebCB(action="setcf")))
         kb.row(blue(t.BTN_TUNNEL, WebCB(action="settunnel")))
+    if vendor or enabled:
+        bn = await app.settings.get(K.SITE_BOTTOM_NAV)
+        bn = True if bn is None else bool(bn)
+        kb.row(blue(t.BTN_BOTTOMNAV_ON if bn else t.BTN_BOTTOMNAV_OFF, WebCB(action="bottomnav")))
     kb.row(blue(t.BTN_REFRESH, WebCB(action="home")))
     kb.back(AdminCB(section="home"))
     body = f"{note}\n\n{text}" if note else text
@@ -101,6 +105,16 @@ async def show_home(event: Event, app: App, note: str = "") -> None:
 async def cb_home(call: CallbackQuery, app: App, state: FSMContext) -> None:
     await state.clear()
     await show_home(call, app)
+
+
+@router.callback_query(WebCB.filter(F.action == "bottomnav"))
+async def cb_bottomnav(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    """Toggle the website's glassy mobile bottom navigation bar."""
+    await state.clear()
+    current = await app.settings.get(K.SITE_BOTTOM_NAV)
+    current = True if current is None else bool(current)
+    await app.settings.set(K.SITE_BOTTOM_NAV, not current)
+    await show_home(call, app, note=t.BOTTOMNAV_SAVED)
 
 
 @router.callback_query(WebCB.filter(F.action == "price"))

@@ -109,6 +109,17 @@
     @keyframes pulse-dot{0%,100%{opacity:1}50%{opacity:.3}}
     .pulse-dot{animation:pulse-dot 1.8s ease-in-out infinite}
     ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:var(--line2);border-radius:9px}
+    /* ---- glassy mobile bottom nav ---- */
+    .bottom-nav{position:fixed;inset-inline:0;bottom:0;z-index:40;padding:8px 12px calc(8px + env(safe-area-inset-bottom))}
+    .bottom-nav-inner{display:flex;align-items:stretch;justify-content:space-between;gap:4px;border-radius:20px;padding:6px;
+      box-shadow:0 18px 50px -24px rgba(0,0,0,.6)}
+    .bn-item{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:52px;
+      border-radius:14px;color:var(--muted);transition:color .2s,background .2s,transform .15s}
+    .bn-item:active{transform:scale(.95)}
+    .bn-lb{font-size:10.5px;font-weight:700;line-height:1}
+    .bn-on{color:var(--bg);background:var(--fg)}
+    body:has(.bottom-nav){padding-bottom:88px}
+    @media (min-width:1024px){body:has(.bottom-nav){padding-bottom:0}}
     [x-cloak]{display:none!important}.ltr{direction:ltr}
     a,button{-webkit-tap-highlight-color:transparent}
     [data-reveal]{will-change:transform,opacity}
@@ -124,6 +135,7 @@
   <main class="min-h-[70vh]">{% block content %}{% endblock %}</main>
   {% include "partials/footer.html" %}
   {% include "partials/chat.html" %}
+  {% if brand.bottom_nav %}{% include "partials/bottomnav.html" %}{% endif %}
 
   <script>
   // ---- smooth scroll reveals (gentle, buttery) ----

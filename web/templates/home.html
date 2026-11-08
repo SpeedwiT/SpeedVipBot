@@ -136,12 +136,12 @@
       {% if ct.channel %}{% set _ = links.append(('https://t.me/' ~ ct.channel|replace('@',''), telegram, t('channel'), False)) %}{% endif %}
       {% if ct.shop_bot %}{% set _ = links.append(('https://t.me/' ~ ct.shop_bot|replace('@',''), telegram, t('shop_bot'), False)) %}{% endif %}
       {% if ct.email %}{% set _ = links.append(('mailto:' ~ ct.email, email_ic, ct.email, True)) %}{% endif %}
-      <div class="grid gap-3 sm:grid-cols-2 max-w-2xl mx-auto">
+      <div class="grid gap-3 sm:grid-cols-2 max-w-2xl mx-auto text-start">
         {% for href,ic,label,is_ltr in links %}
-        <a href="{{ href }}" class="flex items-center justify-center gap-3 rounded-2xl px-5 py-4 min-h-[3.75rem] feat-pop"
+        <a href="{{ href }}" class="flex items-center gap-3 rounded-2xl px-4 h-16 feat-pop overflow-hidden"
            style="background:color-mix(in srgb,var(--bg) 14%,transparent);border:1px solid color-mix(in srgb,var(--bg) 22%,transparent)">
-          <span class="h-9 w-9 grid place-items-center rounded-xl shrink-0" style="background:color-mix(in srgb,var(--bg) 16%,transparent)">{{ ic("h-5 w-5") }}</span>
-          <span class="font-semibold {{ 'ltr' if is_ltr else '' }} break-all">{{ label }}</span>
+          <span class="h-10 w-10 grid place-items-center rounded-xl shrink-0" style="background:color-mix(in srgb,var(--bg) 16%,transparent)">{{ ic("h-5 w-5") }}</span>
+          <span class="font-semibold truncate {{ 'ltr text-start' if is_ltr else '' }}">{{ label }}</span>
         </a>
         {% endfor %}
       </div>

@@ -71,4 +71,7 @@ async def resolve(session: AsyncSession, lang: str) -> dict[str, Any]:
 
     sections = await get_setting(session, "site_sections", {}) or {}
     data["sections"] = {s: bool(sections.get(s, True)) for s in SECTIONS}
+
+    nav = await get_setting(session, "site_bottom_nav", True)
+    data["bottom_nav"] = True if nav is None else bool(nav)
     return data
