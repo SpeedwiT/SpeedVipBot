@@ -33,35 +33,6 @@ def _err(line: str) -> None:
     print(f"Error: {line}", file=sys.stderr, flush=True)
 
 
-def _read_sqlite(path: Path) -> dict[str, list[dict]]:
-    import sqlite3
-
-    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    con.row_factory = sqlite3.Row
-    try:
-        names = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")]
-        tables: dict[str, list[dict]] = {}
-        for name in names:
-            rows = con.execute(f'SELECT * FROM "{name}"').fetchall()  # noqa: S608 (name from sqlite_master)
-            tables[name] = [dict(r) for r in rows]
-        return tables
-    finally:
-        con.close()
-
-
-def _load_tables(path: Path) -> dict[str, list[dict]]:
-    suffix = path.suffix.lower()
-    if suffix in (".sqlite3", ".sqlite", ".db"):
-        return _read_sqlite(path)
-    if suffix in (".sql", ".dump", ".txt"):
-        return imp.parse_copy_dump(path.read_text(encoding="utf-8", errors="replace"))
-    # unknown extension: try SQL text, then sqlite
-    try:
-        return imp.parse_copy_dump(path.read_text(encoding="utf-8", errors="replace"))
-    except Exception:
-        return _read_sqlite(path)
-
-
 async def _open_app(config: Settings) -> Any:
     from redis.asyncio import Redis
 
@@ -86,7 +57,10 @@ async def run(argv: Sequence[str], config: Settings) -> int:
         _err(f"file not found: {path}")
         return EXIT_ERROR
     try:
-        tables = _load_tables(path)
+        tables = imp.read_backup_file(path)
+    except imp.BotImportError as exc:
+        _err(str(exc))
+        return EXIT_INVALID
     except Exception as exc:
         _err(f"could not read the backup: {type(exc).__name__}: {exc}")
         return EXIT_INVALID

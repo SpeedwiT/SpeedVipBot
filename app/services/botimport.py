@@ -18,9 +18,14 @@ from __future__ import annotations
 
 import logging
 import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +35,10 @@ from app.db.enums import ProductKind, ServiceStatus
 from app.db.models import ResellerAccount, Service, User, WalletTransaction
 
 logger = logging.getLogger(__name__)
+
+
+class BotImportError(Exception):
+    """A backup file could not be read (bad archive, missing database, no pg client, …)."""
 
 IMPORT_REASON = "import"
 _COPY_RE = re.compile(r"^COPY\s+(?:public\.)?\"?(?P<tbl>[A-Za-z_][A-Za-z0-9_]*)\"?\s*\((?P<cols>[^)]*)\)\s+FROM\s+stdin;\s*$")
@@ -125,6 +134,116 @@ class ImportReport:
 
 def looks_like_reseller_bot(tables: dict[str, list[dict]]) -> bool:
     return "users" in tables and "reseller_panels" in tables
+
+
+# ---------------------------------------------------------------------------- reading a backup file
+
+_SQLITE_SUFFIXES = (".sqlite3", ".sqlite", ".db")
+_SQL_SUFFIXES = (".sql", ".txt")
+
+
+def _read_sqlite(path: Path) -> dict[str, list[dict]]:
+    import sqlite3
+
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        names = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        return {name: [dict(r) for r in con.execute(f'SELECT * FROM "{name}"').fetchall()] for name in names}
+    finally:
+        con.close()
+
+
+def _pg_restore_to_sql(dump: Path, out: Path) -> None:
+    exe = shutil.which("pg_restore")
+    if not exe:
+        raise BotImportError(
+            "این فایل یک دامپ PostgreSQL است و برای خواندنش ابزار pg_restore لازم است. "
+            "ربات را یک‌بار با «vipbot update» به‌روزرسانی کنید، یا روی سرور دستور «vipbot import-bot <file>» را بزنید."
+        )
+    proc = subprocess.run([exe, "--data-only", "--no-owner", "-f", str(out), str(dump)],
+                          capture_output=True, text=True, timeout=600)
+    if proc.returncode != 0 or not out.is_file():
+        raise BotImportError(f"pg_restore نتوانست دامپ را بخواند: {proc.stderr.strip()[:300]}")
+
+
+def _is_pg_custom(path: Path) -> bool:
+    try:
+        with path.open("rb") as fh:
+            return fh.read(5) == b"PGDMP"
+    except OSError:
+        return False
+
+
+def _tables_from_data_file(path: Path, workdir: Path) -> dict[str, list[dict]]:
+    suffix = path.suffix.lower()
+    if suffix in _SQLITE_SUFFIXES:
+        return _read_sqlite(path)
+    if suffix == ".dump" or _is_pg_custom(path):
+        out = workdir / "_converted.sql"
+        _pg_restore_to_sql(path, out)
+        return parse_copy_dump(out.read_text(encoding="utf-8", errors="replace"))
+    if suffix in _SQL_SUFFIXES:
+        return parse_copy_dump(path.read_text(encoding="utf-8", errors="replace"))
+    # unknown extension: try SQL text, then sqlite, then pg-custom
+    try:
+        tables = parse_copy_dump(path.read_text(encoding="utf-8", errors="replace"))
+        if tables:
+            return tables
+    except (OSError, UnicodeError):
+        pass
+    try:
+        return _read_sqlite(path)
+    except Exception:
+        out = workdir / "_converted.sql"
+        _pg_restore_to_sql(path, out)
+        return parse_copy_dump(out.read_text(encoding="utf-8", errors="replace"))
+
+
+def _pick_data_file(root: Path) -> Path | None:
+    """Prefer a directly-readable file (.sql / .sqlite) over a custom dump that needs converting."""
+    files = [p for p in root.rglob("*") if p.is_file()]
+    for suffixes in (_SQLITE_SUFFIXES, _SQL_SUFFIXES, (".dump",)):
+        for p in files:
+            if p.suffix.lower() in suffixes:
+                return p
+    for p in files:  # last resort: a custom dump saved without an extension
+        if _is_pg_custom(p):
+            return p
+    return None
+
+
+def read_backup_file(path: str | Path) -> dict[str, list[dict]]:
+    """Read another bot's backup (`.tar.gz` / `.dump` / `.sql` / `.sqlite`) into {table: [row dicts]}.
+
+    Synchronous (subprocess + file IO) — call it from async code with `asyncio.to_thread`."""
+    path = Path(path)
+    if not path.is_file():
+        raise BotImportError(f"فایل پیدا نشد: {path}")
+    with tempfile.TemporaryDirectory(prefix="botimport-") as tmp:
+        workdir = Path(tmp)
+        name = path.name.lower()
+        if name.endswith((".tar.gz", ".tgz", ".tar")):
+            try:
+                with tarfile.open(path, "r:*") as tar:
+                    _safe_extract(tar, workdir)
+            except (tarfile.TarError, OSError) as exc:
+                raise BotImportError(f"آرشیو قابل باز شدن نیست: {exc}") from exc
+            data = _pick_data_file(workdir)
+            if data is None:
+                raise BotImportError("داخل آرشیو هیچ دیتابیسی پیدا نشد (فایل .sql، .sqlite یا دامپ PostgreSQL).")
+        else:
+            data = path
+        return _tables_from_data_file(data, workdir)
+
+
+def _safe_extract(tar: tarfile.TarFile, dest: Path) -> None:
+    dest = dest.resolve()
+    for member in tar.getmembers():
+        target = (dest / member.name).resolve()
+        if not str(target).startswith(str(dest)):
+            raise BotImportError("آرشیو نامعتبر (مسیر خارج از پوشه).")
+    tar.extractall(dest)  # noqa: S202 (paths validated above)
 
 
 # ---------------------------------------------------------------------------- mapper
