@@ -1,0 +1,23 @@
+{# Glassy fixed mobile bottom navigation bar (shown on phones when brand.bottom_nav is on). #}
+{% from "partials/logos.html" import menu as home_ic, bag, wallet as wallet_ic, headset, users %}
+{% set _p = request.url.path if request else '/' %}
+{% macro navitem(href, label, active) %}
+<a href="{{ href }}" class="bn-item {{ 'bn-on' if active }}">
+  <span class="bn-ic">{{ caller() }}</span>
+  <span class="bn-lb">{{ label }}</span>
+</a>
+{% endmacro %}
+<nav class="bottom-nav lg:hidden" dir="{{ dir }}" aria-label="bottom">
+  <div class="bottom-nav-inner glass">
+    {% call navitem('/', t('home'), _p == '/') %}{{ home_ic("h-5 w-5") }}{% endcall %}
+    {% call navitem('/shop/' ~ (shop_kinds[0] if shop_kinds else 'vpn'), t('products'), _p.startswith('/shop')) %}{{ bag("h-5 w-5") }}{% endcall %}
+    {% if current_user %}
+    {% call navitem('/wallet', t('wallet'), _p.startswith('/wallet')) %}{{ wallet_ic("h-5 w-5") }}{% endcall %}
+    {% call navitem('/support', t('support'), _p.startswith('/support')) %}{{ headset("h-5 w-5") }}{% endcall %}
+    {% call navitem('/account', t('my_account'), _p.startswith('/account')) %}{{ users("h-5 w-5") }}{% endcall %}
+    {% else %}
+    {% call navitem('/support', t('support'), _p.startswith('/support')) %}{{ headset("h-5 w-5") }}{% endcall %}
+    {% call navitem('/login', t('login_register'), _p.startswith('/login')) %}{{ users("h-5 w-5") }}{% endcall %}
+    {% endif %}
+  </div>
+</nav>

@@ -129,6 +129,7 @@ class K:
     SITE_GOOGLE_SECRET = "site_google_secret"  # website Google OAuth client secret (secret; set from the bot)
     BOT_USERNAME = "bot_username"  # this bot's own @username (learned from getMe); used by the website Telegram login
     SITE_STATS = "site_stats"  # website hero stats: {"uptime": "99.9", "orders": 0, "users": 0, "auto": true}
+    SITE_BOTTOM_NAV = "site_bottom_nav"  # website: show the glassy mobile bottom navigation bar
 
     # ---- backups (feature H) ----
     BACKUP_AUTO_ENABLED = "backup_auto_enabled"  # worker creates backups automatically
@@ -265,6 +266,7 @@ DEFAULTS: dict[str, Any] = {
     K.SITE_GOOGLE_SECRET: "",
     K.BOT_USERNAME: "",
     K.SITE_STATS: {"uptime": "99.9", "orders": 0, "users": 0, "auto": True},
+    K.SITE_BOTTOM_NAV: True,
     K.BACKUP_AUTO_ENABLED: True,
     K.BACKUP_INTERVAL_HOURS: 24,
     K.BACKUP_KEEP: 10,
