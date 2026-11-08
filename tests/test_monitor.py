@@ -50,24 +50,46 @@ def test_intl_status_thresholds():
     assert m.Intl().status == "unknown"
 
 
-def test_all_card_styles_render_png():
-    from app.utils.monitorcards import STYLES, render
+def test_aurora_card_renders_png():
+    from app.utils.monitorcards import render
     probes = [m.Probe("ir1", "ir", "Iran", "Tehran", True, 24.1), m.Probe("ir2", "ir", "Iran", "", False, None, "x")]
-    rep = m.HostReport(target="de.example.com", host="de.example.com", port=443, probes=probes, uptime=99.0,
-                       label="de.example.com · 20 کانفیگ")
+    de = m.HostReport(target="vless://x@de.example.com:443#DE-Reality", host="de.example.com", port=443,
+                      probes=probes, uptime=99.0, cc="de", country="آلمان", inbound="DE-Reality", count=20)
+    tr = m.HostReport(target="tr.example.com", host="tr.example.com", port=443, probes=[], cc="tr",
+                      country="ترکیه", inbound="TR-Direct", count=3)
     intl = m.Intl(reached=4, total=6, avg_ms=186.0)
-    for style in (*STYLES, "unknown-falls-back"):
-        png = render(style, "پنل اصلی", "مرزبان", [rep, rep], intl)
-        assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 1000
+    png = render("پنل اصلی", "مرزبان · ۲ سرور", [de, tr], intl)
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 1000
+    # renders fine with no reports and no intl too
+    assert render("خالی", "", [], None)[:8] == b"\x89PNG\r\n\x1a\n"
 
 
-def test_card_renders_png_single_and_multi():
-    from app.utils.monitorcard import render_card, render_monitor_card
-    probes = [m.Probe("ir1", "ir", "Iran", "Tehran", True, 24.1), m.Probe("ir3", "ir", "Iran", "Shiraz", False, None, "x")]
-    rep = m.HostReport(target="srv", host="de.example.com", port=443, ip="1.2.3.4", probes=probes, uptime=99.0,
-                       label="de.example.com · 20 کانفیگ")
-    intl = m.Intl(reached=4, total=6, avg_ms=186.0)
-    png1 = render_monitor_card(rep, title="سرور آلمان", subtitle="پنل اصلی", intl=intl)
-    png2 = render_card("پنل اصلی", "مرزبان", [rep, rep], intl)
-    for png in (png1, png2):
-        assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 1000
+def test_inbound_name_and_detection():
+    assert m.inbound_name("vless://uuid@de.host.com:2096?type=ws#%F0%9F%87%A9%F0%9F%87%AA%20Germany-1") == "🇩🇪 Germany-1"
+    assert m.inbound_name("vless://uuid@de.host.com:2096") == ""
+    from app.services import geo
+    assert geo.detect("🇩🇪 Reality")[0] == "de"
+    assert geo.detect("Netherlands-WS")[0] == "nl"
+    assert geo.detect("هلند ۰۱")[0] == "nl"
+    assert geo.detect("random-name", host="us1.speedit.ir")[0] == "us"
+    assert geo.detect("", host="")[0] == ""
+    assert geo.flag("de") == "🇩🇪"
+
+
+def test_group_targets_by_server():
+    rows = [
+        # one account with two inbounds on two servers
+        (None, ["vless://a@de.host.com:443#🇩🇪 DE-Reality", "vless://a@nl.host.com:443#Netherlands-WS"]),
+        # another account, same German server
+        (None, ["vless://b@de.host.com:443#🇩🇪 DE-Reality"]),
+        # an account with only a sub_url (no inbound fragment); country from the host label
+        ("https://fi.host.com/sub/token", None),
+    ]
+    targets = m.group_targets(rows)
+    by_host = {t.host: t for t in targets}
+    assert by_host["de.host.com"].count == 2  # two accounts on the German server
+    assert by_host["de.host.com"].cc == "de" and by_host["de.host.com"].inbound == "🇩🇪 DE-Reality"
+    assert by_host["nl.host.com"].cc == "nl"
+    assert by_host["fi.host.com"].cc == "fi"  # detected from the host label
+    # named countries sort before unknown; here all are named
+    assert all(t.country for t in targets)

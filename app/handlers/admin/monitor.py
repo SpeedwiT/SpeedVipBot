@@ -55,18 +55,10 @@ def panel_caption(name: str, reports: list, intl) -> str:
     )
 
 
-async def _style(app: App) -> str:
-    from app.services.settings import K
-    s = str(await app.settings.get(K.MONITOR_CARD_STYLE) or "intel")
-    from app.utils.monitorcards import STYLES
-    return s if s in STYLES else "intel"
-
-
 async def _card(app: App, name: str, subtitle: str, reports: list, intl) -> bytes | None:
     try:
         from app.utils.monitorcards import render
-        style = await _style(app)
-        return await asyncio.to_thread(render, style, name, subtitle, reports, intl)
+        return await asyncio.to_thread(render, name, subtitle, reports, intl)
     except Exception:
         logger.warning("monitor card render failed", exc_info=True)
         return None
@@ -76,7 +68,7 @@ async def _card(app: App, name: str, subtitle: str, reports: list, intl) -> byte
 @router.callback_query(MonCB.filter(F.action == "home"))
 async def cb_section(call: CallbackQuery, app: App, session: AsyncSession) -> None:
     panels = await _panels(session)
-    await render(call, app, t.SECTION if panels else t.SECTION_EMPTY, section(panels, await _style(app)))
+    await render(call, app, t.SECTION if panels else t.SECTION_EMPTY, section(panels))
 
 
 @router.callback_query(MonCB.filter(F.action == "panel"))
@@ -96,18 +88,6 @@ async def cb_panel(call: CallbackQuery, callback_data: MonCB, app: App, session:
     subtitle = PANEL_TYPE_LABEL.get(panel.type, panel.type)
     card = await _card(app, panel.name, subtitle, reports, intl)
     await render(call, app, panel_caption(panel.name, reports, intl), result(panel.id), photo=card)
-
-
-@router.callback_query(MonCB.filter(F.action == "style"))
-async def cb_style(call: CallbackQuery, app: App, session: AsyncSession) -> None:
-    """Cycle the monitoring card style (intel → cyber → mono → pro)."""
-    from app.services.settings import K
-    from app.utils.monitorcards import STYLES
-    cur = await _style(app)
-    order = ["intel", "cyber", "mono", "pro"]
-    nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else "intel"
-    await app.settings.set(K.MONITOR_CARD_STYLE, nxt if nxt in STYLES or nxt == "pro" else "intel")
-    await cb_section(call, app, session)
 
 
 @router.callback_query(MonCB.filter(F.action == "all"))
