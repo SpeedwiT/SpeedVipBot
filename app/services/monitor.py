@@ -63,6 +63,11 @@ class HostReport:
     uptime: float | None = None  # rolling % from Redis history
     error: str = ""
     label: str = ""  # friendly name (e.g. config username / panel host)
+    cc: str = ""  # auto-detected ISO country code of the server (lower)
+    country: str = ""  # Persian country name
+    flag: str = ""  # flag emoji
+    inbound: str = ""  # the config's inbound/remark name
+    count: int = 0  # how many configs sit on this server
 
     @property
     def iran(self) -> list[Probe]:
@@ -136,6 +141,37 @@ def extract_host(target: str) -> tuple[str, int]:
         with contextlib.suppress(ValueError):
             return host.strip(), int(port)
     return t.strip("[]"), DEFAULT_PORT
+
+
+def inbound_name(target: str) -> str:
+    """The inbound/remark name a config carries — the URL fragment after '#', decoded."""
+    from urllib.parse import unquote
+
+    t = (target or "").strip()
+    if "#" not in t:
+        return ""
+    frag = t.split("#", 1)[1].strip()
+    with contextlib.suppress(Exception):
+        frag = unquote(frag)
+    return frag.strip()
+
+
+@dataclass
+class Target:
+    """A server to monitor, with its auto-detected country and inbound name."""
+    target: str  # representative config link / url for this host
+    host: str
+    cc: str = ""
+    country: str = ""
+    flag: str = ""
+    inbound: str = ""
+    count: int = 0
+
+    @property
+    def label(self) -> str:
+        if self.country and self.inbound:
+            return f"{self.country} · {self.inbound}"
+        return self.country or self.inbound or self.host
 
 
 # --------------------------------------------------------------------------- check-host.net
@@ -308,24 +344,67 @@ async def check_international(app) -> Intl:
     return intl
 
 
-async def check_many(app, targets: list[tuple[str, str]]) -> list[HostReport]:
-    """Monitor several (target, label) pairs from Iran, with limited concurrency; one report each."""
-    targets = targets[:MANY_CAP]
+async def check_many(app, targets: "list[Target] | list[tuple[str, str]]") -> list[HostReport]:
+    """Monitor several servers from Iran, with limited concurrency; one report each. Each item is a
+    `Target` (carrying auto-detected country + inbound name) or a legacy (target, label) tuple."""
+    norm: list[Target] = [
+        t if isinstance(t, Target) else Target(target=t[0], host=extract_host(t[0])[0], inbound=t[1])
+        for t in targets[:MANY_CAP]
+    ]
     sem = asyncio.Semaphore(MANY_CONCURRENCY)
 
-    async def one(target: str, label: str) -> HostReport:
+    async def one(tg: Target) -> HostReport:
         async with sem:
-            rep = await check(app, target, iran_only=True)
-            rep.label = label
+            rep = await check(app, tg.target, iran_only=True)
+            rep.label = tg.label
+            rep.cc, rep.country, rep.flag = tg.cc, tg.country, tg.flag
+            rep.inbound, rep.count = tg.inbound, tg.count
             return rep
 
-    return list(await asyncio.gather(*(one(t, lbl) for t, lbl in targets)))
+    return list(await asyncio.gather(*(one(tg) for tg in norm)))
 
 
-async def panel_targets(session, panel) -> list[tuple[str, str]]:
-    """The servers users actually connect to behind a panel — the CONFIG hosts (from the configs'
-    subscription/links), grouped by host with a config count. Falls back to the panel host when the
-    panel has no stored configs yet. Returns [(representative_target, label)]."""
+def group_targets(rows: "list[tuple[str | None, list[str] | None]]") -> list[Target]:
+    """Group config (sub_url, links) rows into one Target per server host, auto-detecting the
+    country and picking a representative inbound name. Pure, so it is unit-tested directly."""
+    from app.services import geo
+
+    groups: dict[str, dict] = {}  # host -> {target, count, inbounds[], cc, country, flag}
+    for sub_url, links in rows:
+        links = links or []
+        # prefer individual links (they carry the inbound name in the '#fragment')
+        candidates = list(links) if links else ([sub_url] if sub_url else [])
+        seen_hosts: set[str] = set()
+        for cand in candidates:
+            host, _ = extract_host(cand)
+            if not host:
+                continue
+            g = groups.setdefault(host, {"target": cand, "count": 0, "inbounds": []})
+            if host not in seen_hosts:  # count one config per account per host
+                g["count"] += 1
+                seen_hosts.add(host)
+            nm = inbound_name(cand)
+            if nm:
+                g["inbounds"].append(nm)
+            # keep a link with a fragment as the representative (richer for detection)
+            if "#" in cand and "#" not in g["target"]:
+                g["target"] = cand
+
+    out: list[Target] = []
+    for host, g in groups.items():
+        inbounds = g["inbounds"]
+        inbound = max(set(inbounds), key=inbounds.count) if inbounds else ""
+        cc, country, flag = geo.detect(" ".join(inbounds[:8]) or inbound, host=host)
+        out.append(Target(target=g["target"], host=host, cc=cc, country=country, flag=flag,
+                          inbound=inbound, count=g["count"]))
+    # countries first (named), then by config count desc
+    out.sort(key=lambda t: (t.country == "", -t.count, t.host))
+    return out
+
+
+async def panel_targets(session, panel) -> list[Target]:
+    """The servers users actually connect to behind a panel — one Target per CONFIG host, with the
+    auto-detected country and inbound name. Falls back to the panel host when there are no configs."""
     from sqlalchemy import select as _select
 
     from app.db.models import VpnAccount
@@ -333,22 +412,14 @@ async def panel_targets(session, panel) -> list[tuple[str, str]]:
     rows = (await session.execute(
         _select(VpnAccount.sub_url, VpnAccount.links).where(VpnAccount.panel_id == panel.id)
     )).all()
-    groups: dict[str, dict] = {}  # host -> {target, count}
-    for sub_url, links in rows:
-        target = sub_url or (links[0] if links else "")
-        host, _ = extract_host(target)
-        if not host:
-            continue
-        g = groups.setdefault(host, {"target": target, "count": 0})
-        g["count"] += 1
-
-    out: list[tuple[str, str]] = []
-    for host, g in list(groups.items())[:MANY_CAP]:
-        out.append((g["target"], f"{host} · {g['count']} کانفیگ"))
+    out = group_targets([(r[0], r[1]) for r in rows])[:MANY_CAP]
     if not out:  # no configs stored → monitor the panel host itself
         p_host, _ = extract_host(panel.base_url)
         if p_host:
-            out.append((panel.base_url, f"پنل · {p_host}"))
+            from app.services import geo
+            cc, country, flag = geo.detect(panel.name, host=p_host)
+            out.append(Target(target=panel.base_url, host=p_host, cc=cc, country=country,
+                              flag=flag, inbound=str(panel.name or ""), count=0))
     return out
 
 

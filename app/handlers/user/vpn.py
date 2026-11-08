@@ -1074,32 +1074,30 @@ async def cb_service_monitor(
     service, account = owned
     from app.services import monitor
     from app.texts import monitor as mon_t
-    target = account.sub_url or (account.links[0] if account.links else "")
-    host, _ = monitor.extract_host(target)
-    if not host:
+    # every server behind this subscription, grouped by country + inbound name
+    targets = monitor.group_targets([(account.sub_url, account.links)])
+    if not targets:
         await _alert(call, mon_t.USER_NO_HOST)
         return
     with contextlib.suppress(TelegramBadRequest):
         await call.answer(mon_t.USER_CHECKING)
-    intl = await monitor.check_international(app)
-    rep = await monitor.check(app, target, iran_only=True)
-    status = mon_t.STATUS_UP if rep.up else mon_t.STATUS_DOWN
-    uptime = f"{rep.uptime:.0f}%" if rep.uptime is not None else mon_t.NONE
-    iran = f"{rep.iran_avg:.0f}ms" if rep.iran_avg is not None else mon_t.NONE
+    intl = await monitor.check_international(app)  # fresh each press
+    reports = await monitor.check_many(app, targets)
+    up = sum(1 for r in reports if r.up)
+    best = min((r.iran_avg for r in reports if r.iran_avg is not None), default=None)
     intl_label = {"good": "عالی 🟢", "degraded": "متوسط 🟡", "poor": "ضعیف 🔴"}.get(intl.status, mon_t.NONE)
-    caption = mon_t.USER_RESULT.format(status=status, uptime=uptime, host=esc(rep.host),
-                                       iran=iran, reached=rep.reached, total=rep.total, intl=intl_label)
+    caption = mon_t.USER_RESULT.format(
+        online=up, servers=len(reports),
+        best=f"{best:.0f}ms" if best is not None else mon_t.NONE,
+        intl=intl_label,
+    )
     card = None
     with contextlib.suppress(Exception):
         import asyncio as _asyncio
 
-        from app.services.settings import K
-        from app.utils.monitorcards import STYLES, render as render_style
+        from app.utils.monitorcards import render as render_card
         name = str(vpn.display_username(account))
-        rep.label = name
-        style = str(await app.settings.get(K.MONITOR_CARD_STYLE) or "intel")
-        style = style if style in STYLES else "intel"
-        card = await _asyncio.to_thread(render_style, style, name, "", [rep], intl)
+        card = await _asyncio.to_thread(render_card, name, mon_t.USER_SUBTITLE.format(n=len(reports)), reports, intl)
     await render(call, app, caption, keyboards.back_to_service(service.id), photo=card)
 
 
