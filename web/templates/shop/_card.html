@@ -8,8 +8,9 @@
   {% else %}
   <div class="h-14 w-14 grid place-items-center rounded-2xl glass text-[color:var(--a)] icon-tile mb-3">{{ kind_icon(p.kind, "h-7 w-7") }}</div>
   {% endif %}
+  <span class="inline-flex items-center text-[11px] font-bold hairline rounded-full px-2.5 py-0.5 mb-2 text-muted">{{ p.kind|type_label }}</span>
   <div class="font-bold text-lg leading-tight mb-2">{{ p.title }}</div>
-  {% if p.description %}<p class="text-muted text-sm mb-4 line-clamp-2">{{ p.description }}</p>{% endif %}
+  <p class="text-muted text-sm mb-4 line-clamp-2">{{ p.description or (p|blurb) }}</p>
   <div class="flex flex-wrap gap-2 justify-center text-xs text-muted mb-5">
     {% if p.kind == 'vpn' %}
       {% if p.data_gb %}<span class="glass rounded-lg px-2.5 py-1">{{ p.data_gb|gb }}</span>{% endif %}

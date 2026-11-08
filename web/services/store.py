@@ -98,6 +98,69 @@ async def user_services(session: AsyncSession, user_id: int) -> list[Service]:
     return list(rows.scalars().all())
 
 
+def type_label(kind: str, lang: str = "fa") -> str:
+    """Short product-type label shown as a badge on cards."""
+    fa = {"vpn": "اشتراک VPN", "vps": "سرور مجازی", "domain": "دامنه", "reseller": "پنل نمایندگی", "virtual": "خدمات مجازی"}
+    en = {"vpn": "VPN", "vps": "VPS Server", "domain": "Domain", "reseller": "Reseller", "virtual": "Virtual"}
+    return (fa if lang == "fa" else en).get(kind, kind)
+
+
+def blurb(product, lang: str = "fa") -> str:
+    """A readable description built from the product's kind + specs — used when the admin left the
+    description empty, so every product reads well on the site."""
+    from web.core import money
+    money.set_lang(lang)
+    k = getattr(product, "kind", "")
+    specs = getattr(product, "specs", None) or {}
+    loc = specs.get("country") or specs.get("location") or specs.get("datacenter")
+    sep = "، " if lang == "fa" else ", "
+    join = lambda parts: sep.join(p for p in parts if p)  # noqa: E731
+    dash = " — "
+    if k == "vpn":
+        bits = []
+        if getattr(product, "data_gb", 0):
+            bits.append(money.gb(product.data_gb))
+        if getattr(product, "days", 0):
+            bits.append(money.days(product.days))
+        if getattr(product, "user_limit", 0):
+            bits.append(f"{product.user_limit} کاربر هم‌زمان" if lang == "fa" else f"{product.user_limit} devices")
+        core = join(bits)
+        base = "اشتراک پرسرعت و پایدار VPN با تحویل آنی پس از پرداخت" if lang == "fa" \
+            else "Fast, stable VPN delivered instantly after payment"
+        return base + (dash + core if core else "") + ("." if lang != "fa" else "؛ قابل استفاده روی همهٔ دستگاه‌ها.")
+    if k == "vps":
+        bits = []
+        if specs.get("cpu"):
+            bits.append(f"{specs['cpu']} هسته" if lang == "fa" else f"{specs['cpu']} vCPU")
+        if specs.get("ram"):
+            bits.append(f"{specs['ram']} رم" if lang == "fa" else f"{specs['ram']} RAM")
+        if specs.get("disk"):
+            bits.append(str(specs["disk"]))
+        if specs.get("bandwidth"):
+            bits.append(str(specs["bandwidth"]))
+        if getattr(product, "days", 0):
+            bits.append(money.days(product.days))
+        core = join(bits)
+        where = (f" دیتاسنتر {loc}" if lang == "fa" else f" in {loc}") if loc else ""
+        base = f"سرور مجازی اختصاصی{where} با دسترسی کامل روت و تحویل آنی و خودکار" if lang == "fa" \
+            else f"Dedicated VPS{where} with full root access and instant automated delivery"
+        return base + (dash + core if core else "") + "."
+    if k == "domain":
+        return "ثبت و تمدید دامنه با پشتیبانی کامل و مدیریت از پنل کاربری." if lang == "fa" \
+            else "Register and renew your domain with full support and panel management."
+    if k == "reseller":
+        return "پنل نمایندگی اختصاصی برای فروش سرویس به مشتریان خودتان، با تحویل و مدیریت ساده." if lang == "fa" \
+            else "Your own reseller panel to sell services to your customers, with easy delivery and management."
+    if k == "virtual":
+        if specs.get("number_app"):
+            where = (f" کشور {loc}" if lang == "fa" else f" ({loc})") if loc else ""
+            return f"شماره مجازی{where} برای دریافت کد تأیید؛ تحویل پس از پرداخت." if lang == "fa" \
+                else f"Virtual number{where} for receiving verification codes; delivered after payment."
+        return "خدمت دیجیتال با تحویل پس از پرداخت و پشتیبانی." if lang == "fa" \
+            else "Digital service delivered after payment, with support."
+    return ""
+
+
 async def domain_selling(session: AsyncSession) -> bool:
     """Domains are sold by TLD search (not by stocked products), so the shop shows the domain card
     whenever at least one TLD is active — independent of whether any `domain` product exists."""

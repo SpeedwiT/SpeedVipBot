@@ -59,7 +59,9 @@
       {% else %}
       <div class="h-14 w-14 tile-ink icon-tile mb-4 mt-2">{{ kind_icon(p.kind, "h-7 w-7") }}</div>
       {% endif %}
-      <div class="font-bold text-lg mb-2">{{ p.title }}</div>
+      <span class="inline-flex items-center text-[11px] font-bold hairline rounded-full px-2.5 py-0.5 mb-2 text-muted">{{ p.kind|type_label }}</span>
+      <div class="font-bold text-lg mb-1">{{ p.title }}</div>
+      <p class="text-muted text-sm mb-4 line-clamp-2 max-w-xs">{{ p.description or (p|blurb) }}</p>
       <div class="flex flex-wrap gap-2 justify-center text-xs text-muted mb-5">
         {% if p.kind=='vpn' and p.data_gb %}<span class="hairline rounded-lg px-2.5 py-1">{{ p.data_gb|gb }}</span>{% endif %}
         {% if p.days %}<span class="hairline rounded-lg px-2.5 py-1">{{ p.days|days }}</span>{% endif %}

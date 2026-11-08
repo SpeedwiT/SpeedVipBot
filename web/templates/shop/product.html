@@ -7,12 +7,13 @@
   {% set loc = product.specs.get('country') or product.specs.get('location') or product.specs.get('datacenter') %}
   <div class="grid lg:grid-cols-5 gap-8 mt-5">
     <div class="lg:col-span-3 panel neon-edge rounded-3xl p-7" data-reveal>
-      <div class="flex items-center gap-3 mb-3">
+      <div class="flex flex-wrap items-center gap-2 mb-3">
+        <span class="inline-flex items-center text-xs font-bold hairline rounded-full px-3 py-1 text-muted">{{ product.kind|type_label }}</span>
         {% if loc %}<span class="inline-flex items-center gap-2 text-xs text-muted glass rounded-full ps-1 pe-3 py-1">{{ flag(loc, "h-4") }}<span>{{ loc }}</span></span>{% endif %}
+        {% if category %}<span class="inline-flex items-center text-xs text-muted glass rounded-full px-3 py-1">{{ category.title }}</span>{% endif %}
       </div>
-      <h1 class="text-2xl font-black mb-2">{{ product.title }}</h1>
-      {% if category %}<div class="text-sm text-muted mb-4">{{ category.title }}</div>{% endif %}
-      {% if product.description %}<p class="text-muted leading-7 mb-6 whitespace-pre-line">{{ product.description }}</p>{% endif %}
+      <h1 class="text-2xl font-black mb-3">{{ product.title }}</h1>
+      <p class="text-muted leading-7 mb-6 whitespace-pre-line">{{ product.description or (product|blurb) }}</p>
       <div class="grid grid-cols-2 gap-3">
         {% if product.kind == 'vpn' %}
           <div class="glass rounded-2xl p-4"><div class="text-xs text-muted">{{ t('volume') }}</div><div class="font-bold">{{ product.data_gb|gb }}</div></div>

@@ -9,7 +9,7 @@ from jinja2 import pass_context
 from web.core import money
 from web.core.i18n import direction, get_lang
 from web.core.i18n import t as translate
-from web.services.store import KIND_META, SHOP_KINDS
+from web.services.store import KIND_META, SHOP_KINDS, blurb, type_label
 
 templates = Jinja2Templates(directory="web/templates")
 
@@ -41,10 +41,22 @@ def _fa(ctx, v):
     return money.fa_digits(v) if _lang_of(ctx) == "fa" else str(v)
 
 
+@pass_context
+def _blurb(ctx, product):
+    return blurb(product, _lang_of(ctx))
+
+
+@pass_context
+def _type_label(ctx, kind):
+    return type_label(kind, _lang_of(ctx))
+
+
 templates.env.filters["toman"] = _toman
 templates.env.filters["gb"] = _gb
 templates.env.filters["days"] = _days
 templates.env.filters["fa"] = _fa
+templates.env.filters["blurb"] = _blurb
+templates.env.filters["type_label"] = _type_label
 
 
 def page(request: Request, name: str, **ctx):
