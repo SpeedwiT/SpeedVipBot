@@ -9,6 +9,8 @@ BTN_RECHECK = "بررسی دوباره 🔄"
 BTN_RECHECK_ALL = "بررسی دوبارهٔ همه 🔄"
 BTN_BACK = "بازگشت به مانیتورینگ ⏮"
 BTN_USER_MONITOR = "مانیتورینگ لحظه‌ای 📡"
+BTN_STYLE = "🎨 طرح کارت: {style}"
+STYLE_NAMES = {"intel": "تکنیکال", "cyber": "سایبری", "mono": "مینیمال", "pro": "کلاسیک"}
 
 # ---- admin section
 SECTION = (

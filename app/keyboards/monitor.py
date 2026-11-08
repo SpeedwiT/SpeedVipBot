@@ -17,13 +17,14 @@ class MonCB(CallbackData, prefix="mon"):
     id: int = 0
 
 
-def section(panels: list[Panel]) -> InlineKeyboardMarkup:
+def section(panels: list[Panel], style: str = "intel") -> InlineKeyboardMarkup:
     kb = Kb()
     for p in panels:
         mark = "" if p.is_active else "⏸ "
         kb.row(blue(fit(f"{mark}{p.name}", 34), MonCB(action="panel", id=p.id)))
     if panels:
         kb.row(green(t.BTN_ALL, MonCB(action="all")))
+    kb.row(blue(t.BTN_STYLE.format(style=t.STYLE_NAMES.get(style, style)), MonCB(action="style")))
     return kb.back(AdminCB(section="home")).markup()
 
 

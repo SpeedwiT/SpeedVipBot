@@ -1091,10 +1091,15 @@ async def cb_service_monitor(
                                        iran=iran, reached=rep.reached, total=rep.total, intl=intl_label)
     card = None
     with contextlib.suppress(Exception):
-        from app.utils.monitorcard import render_monitor_card
         import asyncio as _asyncio
-        name = vpn.display_username(account)
-        card = await _asyncio.to_thread(render_monitor_card, rep, title=str(name), subtitle="", intl=intl)
+
+        from app.services.settings import K
+        from app.utils.monitorcards import STYLES, render as render_style
+        name = str(vpn.display_username(account))
+        rep.label = name
+        style = str(await app.settings.get(K.MONITOR_CARD_STYLE) or "intel")
+        style = style if style in STYLES else "intel"
+        card = await _asyncio.to_thread(render_style, style, name, "", [rep], intl)
     await render(call, app, caption, keyboards.back_to_service(service.id), photo=card)
 
 
