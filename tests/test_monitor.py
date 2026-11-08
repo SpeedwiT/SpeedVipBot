@@ -50,6 +50,17 @@ def test_intl_status_thresholds():
     assert m.Intl().status == "unknown"
 
 
+def test_all_card_styles_render_png():
+    from app.utils.monitorcards import STYLES, render
+    probes = [m.Probe("ir1", "ir", "Iran", "Tehran", True, 24.1), m.Probe("ir2", "ir", "Iran", "", False, None, "x")]
+    rep = m.HostReport(target="de.example.com", host="de.example.com", port=443, probes=probes, uptime=99.0,
+                       label="de.example.com · 20 کانفیگ")
+    intl = m.Intl(reached=4, total=6, avg_ms=186.0)
+    for style in (*STYLES, "unknown-falls-back"):
+        png = render(style, "پنل اصلی", "مرزبان", [rep, rep], intl)
+        assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 1000
+
+
 def test_card_renders_png_single_and_multi():
     from app.utils.monitorcard import render_card, render_monitor_card
     probes = [m.Probe("ir1", "ir", "Iran", "Tehran", True, 24.1), m.Probe("ir3", "ir", "Iran", "Shiraz", False, None, "x")]
