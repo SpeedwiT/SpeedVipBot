@@ -46,41 +46,52 @@ PAGE = 10
 
 
 def category(products: list[Product], category_id: int = 0, *, sort: str = "c", page: int = 0,
-             pages: int = 1, searching: bool = False) -> InlineKeyboardMarkup:
-    """A professional 3-column table: [country + flag] · [price] · [in stock?].
+             pages: int = 1, searching: bool = False, number_shop: bool = False) -> InlineKeyboardMarkup:
+    """Product list of a virtual category.
 
-    Every cell of a row opens that product. The price header toggles cheapest/most-expensive."""
+    For a virtual-number shop (`number_shop`) it is a 3-column table [country+flag · price · stock];
+    for every other virtual category (Telegram Premium, AI subscriptions, …) it is a normal one
+    button-per-product list. Every row/cell opens that product; the price header toggles the sort."""
     from app.services import virtual as vs
     from app.utils.flags import flag_emoji
 
     kb = Kb()
-    if products or searching:
-        # header row (tap price to toggle the sort order)
-        next_sort = "e" if sort == "c" else "c"
-        arrow = " ↑" if sort == "c" else " ↓"
-        kb.row(
-            red(t.VS_COL_COUNTRY, GsCB(action="cat", id=category_id, arg=sort, page=page)),
-            red(t.VS_COL_PRICE + arrow, GsCB(action="cat", id=category_id, arg=next_sort)),
-            red(t.VS_COL_STATUS, GsCB(action="cat", id=category_id, arg=sort, page=page)),
-        )
-    for product in products:
-        avail = vs.in_stock(product)
-        # Prepend an auto flag only when the admin's title doesn't already contain one.
-        has_flag = any(0x1F1E6 <= ord(ch) <= 0x1F1FF for ch in (product.title or ""))
-        title = (product.title or "") if has_flag else f"{flag_emoji(product.title)} {product.title or ''}"
-        country = fit(title, 20)
-        kb.row(
-            blue(country, GsCB(action="prod", id=product.id)),
-            blue(f"{product.price:,}", GsCB(action="prod", id=product.id)),
-            (green if avail else red)(t.VS_CELL_IN if avail else t.VS_CELL_OUT, GsCB(action="prod", id=product.id)),
-        )
+    if number_shop:
+        if products or searching:
+            next_sort = "e" if sort == "c" else "c"
+            arrow = " ↑" if sort == "c" else " ↓"
+            kb.row(
+                red(t.VS_COL_COUNTRY, GsCB(action="cat", id=category_id, arg=sort, page=page)),
+                red(t.VS_COL_PRICE + arrow, GsCB(action="cat", id=category_id, arg=next_sort)),
+                red(t.VS_COL_STATUS, GsCB(action="cat", id=category_id, arg=sort, page=page)),
+            )
+        for product in products:
+            avail = vs.in_stock(product)
+            has_flag = any(0x1F1E6 <= ord(ch) <= 0x1F1FF for ch in (product.title or ""))
+            title = (product.title or "") if has_flag else f"{flag_emoji(product.title)} {product.title or ''}"
+            kb.row(
+                blue(fit(title, 20), GsCB(action="prod", id=product.id)),
+                blue(f"{product.price:,}", GsCB(action="prod", id=product.id)),
+                (green if avail else red)(t.VS_CELL_IN if avail else t.VS_CELL_OUT, GsCB(action="prod", id=product.id)),
+            )
+    else:
+        # normal categories: sort row + one button per product
+        if len(products) + (1 if searching else 0) > 0 and (pages > 1 or searching or len(products) > 1):
+            cheapest = ("✅ " if sort == "c" else "") + t.BTN_VS_CHEAPEST
+            priciest = ("✅ " if sort == "e" else "") + t.BTN_VS_PRICIEST
+            kb.row(green(cheapest, GsCB(action="cat", id=category_id, arg="c")),
+                   blue(priciest, GsCB(action="cat", id=category_id, arg="e")))
+        for product in products:
+            label = t.PRODUCT_BUTTON.format(title=product.title, price=money(product.price))
+            kb.row(blue(fit(label, 40), GsCB(action="prod", id=product.id)))
     if pages > 1:
         kb.row(
             blue(common.BTN_PREV, GsCB(action="cat", id=category_id, arg=sort, page=page - 1)) if page > 0 else None,
             blue(t.VS_PAGE.format(page=page + 1, pages=pages), GsCB(action="cat", id=category_id, arg=sort, page=page)),
             blue(common.BTN_NEXT, GsCB(action="cat", id=category_id, arg=sort, page=page + 1)) if page + 1 < pages else None,
         )
-    kb.row(blue(t.BTN_VS_SEARCH, GsCB(action="search", id=category_id)))
+    if number_shop:
+        kb.row(blue(t.BTN_VS_SEARCH, GsCB(action="search", id=category_id)))
     if searching:
         kb.row(green(t.BTN_VS_SEARCH_CLEAR, GsCB(action="cat", id=category_id, arg=sort)))
     return kb.back(GsCB(action="home")).markup()
