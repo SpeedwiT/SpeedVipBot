@@ -1081,18 +1081,20 @@ async def cb_service_monitor(
         return
     with contextlib.suppress(TelegramBadRequest):
         await call.answer(mon_t.USER_CHECKING)
+    intl = await monitor.check_international(app)
     rep = await monitor.check(app, target, iran_only=True)
     status = mon_t.STATUS_UP if rep.up else mon_t.STATUS_DOWN
     uptime = f"{rep.uptime:.0f}%" if rep.uptime is not None else mon_t.NONE
     iran = f"{rep.iran_avg:.0f}ms" if rep.iran_avg is not None else mon_t.NONE
+    intl_label = {"good": "عالی 🟢", "degraded": "متوسط 🟡", "poor": "ضعیف 🔴"}.get(intl.status, mon_t.NONE)
     caption = mon_t.USER_RESULT.format(status=status, uptime=uptime, host=esc(rep.host),
-                                       iran=iran, reached=rep.reached, total=rep.total)
+                                       iran=iran, reached=rep.reached, total=rep.total, intl=intl_label)
     card = None
     with contextlib.suppress(Exception):
         from app.utils.monitorcard import render_monitor_card
         import asyncio as _asyncio
         name = vpn.display_username(account)
-        card = await _asyncio.to_thread(render_monitor_card, rep, title=str(name), subtitle="")
+        card = await _asyncio.to_thread(render_monitor_card, rep, title=str(name), subtitle="", intl=intl)
     await render(call, app, caption, keyboards.back_to_service(service.id), photo=card)
 
 

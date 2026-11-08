@@ -22,20 +22,20 @@ from urllib.parse import urlsplit
 logger = logging.getLogger(__name__)
 
 CHECK_HOST = "https://check-host.net"
-# check-host.net probe nodes. Iran nodes first (the ones that matter for Iranian users); the set the
-# API actually accepts can change, so we send several and use whatever answers.
+# check-host.net probe nodes — ALL inside Iran (monitoring is from Iran only, by request). The set the
+# API accepts changes over time, so we send several and use whichever answer.
 IRAN_NODES = (
-    "ir1.node.check-host.net", "ir3.node.check-host.net",
-    "ir5.node.check-host.net", "ir6.node.check-host.net",
+    "ir1.node.check-host.net", "ir2.node.check-host.net", "ir3.node.check-host.net",
+    "ir4.node.check-host.net", "ir5.node.check-host.net", "ir6.node.check-host.net",
 )
-GLOBAL_NODES = (
-    "nl1.node.check-host.net", "de1.node.check-host.net",
-    "us1.node.check-host.net", "fi1.node.check-host.net",
-)
+# Global anchors reached FROM Iran to gauge Iran's international internet connectivity right now.
+INTL_ANCHORS = (("1.1.1.1", 443), ("8.8.8.8", 443), ("google.com", 443))
 DEFAULT_PORT = 443
 POLL_TRIES = 6
 POLL_DELAY = 1.3
 UPTIME_WINDOW = 96  # rolling samples kept per host (≈ a day at 4 checks/hour)
+MANY_CONCURRENCY = 3
+MANY_CAP = 10
 
 
 @dataclass
@@ -62,6 +62,7 @@ class HostReport:
     probes: list[Probe] = field(default_factory=list)
     uptime: float | None = None  # rolling % from Redis history
     error: str = ""
+    label: str = ""  # friendly name (e.g. config username / panel host)
 
     @property
     def iran(self) -> list[Probe]:
@@ -251,8 +252,7 @@ async def check(app, target: str, *, iran_only: bool = False, port: int | None =
     with contextlib.suppress(Exception):
         report.ip = await _resolve_ip(host)
 
-    nodes = IRAN_NODES if iran_only else (IRAN_NODES + GLOBAL_NODES)
-    started = await _ch_request(app, host, port, nodes)
+    started = await _ch_request(app, host, port, IRAN_NODES)
     if started is not None:
         request_id, nodes_meta = started
         results = await _ch_poll(app, request_id, want=max(1, len(nodes_meta) - 1))
@@ -263,6 +263,93 @@ async def check(app, target: str, *, iran_only: bool = False, port: int | None =
         report.probes.append(await _direct_probe(host, port))
     report.uptime = await _record_uptime(app, host, port, report.up)
     return report
+
+
+@dataclass
+class Intl:
+    """Iran ↔ international internet connectivity gauge (reached from Iran to global anchors)."""
+    reached: int = 0
+    total: int = 0
+    avg_ms: float | None = None
+
+    @property
+    def ratio(self) -> float:
+        return (self.reached / self.total) if self.total else 0.0
+
+    @property
+    def status(self) -> str:
+        if self.total == 0:
+            return "unknown"
+        if self.ratio >= 0.8 and (self.avg_ms is None or self.avg_ms < 260):
+            return "good"
+        if self.ratio >= 0.4:
+            return "degraded"
+        return "poor"
+
+
+async def check_international(app) -> Intl:
+    """Gauge how well Iran reaches the global internet right now (TCP to 1.1.1.1 / 8.8.8.8 / google)."""
+    intl = Intl()
+    lat: list[float] = []
+    for host, port in INTL_ANCHORS:
+        started = await _ch_request(app, host, port, IRAN_NODES)
+        if started is None:
+            continue
+        request_id, nodes_meta = started
+        results = await _ch_poll(app, request_id, want=max(1, len(nodes_meta) - 1))
+        for p in parse_results(results, nodes_meta):
+            intl.total += 1
+            if p.ok:
+                intl.reached += 1
+                if p.latency_ms is not None:
+                    lat.append(p.latency_ms)
+    if lat:
+        intl.avg_ms = round(sum(lat) / len(lat), 1)
+    return intl
+
+
+async def check_many(app, targets: list[tuple[str, str]]) -> list[HostReport]:
+    """Monitor several (target, label) pairs from Iran, with limited concurrency; one report each."""
+    targets = targets[:MANY_CAP]
+    sem = asyncio.Semaphore(MANY_CONCURRENCY)
+
+    async def one(target: str, label: str) -> HostReport:
+        async with sem:
+            rep = await check(app, target, iran_only=True)
+            rep.label = label
+            return rep
+
+    return list(await asyncio.gather(*(one(t, lbl) for t, lbl in targets)))
+
+
+async def panel_targets(session, panel) -> list[tuple[str, str]]:
+    """The servers users actually connect to behind a panel — the CONFIG hosts (from the configs'
+    subscription/links), grouped by host with a config count. Falls back to the panel host when the
+    panel has no stored configs yet. Returns [(representative_target, label)]."""
+    from sqlalchemy import select as _select
+
+    from app.db.models import VpnAccount
+
+    rows = (await session.execute(
+        _select(VpnAccount.sub_url, VpnAccount.links).where(VpnAccount.panel_id == panel.id)
+    )).all()
+    groups: dict[str, dict] = {}  # host -> {target, count}
+    for sub_url, links in rows:
+        target = sub_url or (links[0] if links else "")
+        host, _ = extract_host(target)
+        if not host:
+            continue
+        g = groups.setdefault(host, {"target": target, "count": 0})
+        g["count"] += 1
+
+    out: list[tuple[str, str]] = []
+    for host, g in list(groups.items())[:MANY_CAP]:
+        out.append((g["target"], f"{host} · {g['count']} کانفیگ"))
+    if not out:  # no configs stored → monitor the panel host itself
+        p_host, _ = extract_host(panel.base_url)
+        if p_host:
+            out.append((panel.base_url, f"پنل · {p_host}"))
+    return out
 
 
 async def _resolve_ip(host: str) -> str | None:
