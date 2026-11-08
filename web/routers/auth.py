@@ -17,26 +17,27 @@ from web.services import auth as svc
 router = APIRouter()
 settings = get_settings()
 
-oauth = OAuth()
-_google_registered = False
+# The registered Google client is rebuilt whenever the credentials change, so updating the client
+# id/secret from the bot takes effect without restarting the website.
+_google_state: dict = {"cid": "", "sec": "", "oauth": None}
 
 
-def _ensure_google(client_id: str, client_secret: str) -> bool:
-    """Register the Google OAuth client once, with effective credentials (env or set from the bot)."""
-    global _google_registered
-    if _google_registered:
-        return True
+def _google_oauth(client_id: str, client_secret: str):
+    """Return an OAuth instance with Google registered for these creds (rebuilt when they change)."""
     if not (client_id and client_secret):
-        return False
-    oauth.register(
+        return None
+    if _google_state["oauth"] is not None and _google_state["cid"] == client_id and _google_state["sec"] == client_secret:
+        return _google_state["oauth"]
+    o = OAuth()
+    o.register(
         name="google",
         client_id=client_id,
         client_secret=client_secret,
         server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
         client_kwargs={"scope": "openid email profile"},
     )
-    _google_registered = True
-    return True
+    _google_state.update(cid=client_id, sec=client_secret, oauth=o)
+    return o
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -152,34 +153,41 @@ def _google_redirect_uri(request: Request) -> str:
 
 @router.get("/auth/google")
 async def google_start(request: Request):
+    import logging
     from web.services import socialcfg
     cid, sec = await socialcfg.google_creds()
-    if not _ensure_google(cid, sec):
+    client = _google_oauth(cid, sec)
+    if client is None:
         return RedirectResponse("/login?error=google_off", status_code=303)
+    redirect_uri = _google_redirect_uri(request)
     try:
-        return await oauth.google.authorize_redirect(request, _google_redirect_uri(request))
+        return await client.google.authorize_redirect(request, redirect_uri)
     except Exception:
-        import logging
-        logging.getLogger("speedshop.auth").exception("google authorize_redirect failed")
+        logging.getLogger("speedshop.auth").exception(
+            "google authorize_redirect failed. This exact redirect URI must be added under "
+            "'Authorized redirect URIs' in the Google Cloud OAuth client: %s", redirect_uri)
         return RedirectResponse("/login?error=google_failed", status_code=303)
 
 
 @router.get("/auth/google/callback")
 async def google_callback(request: Request, session: AsyncSession = Depends(get_session)):
+    import logging
     err = request.query_params.get("error")
     if err:  # Google returned an error (user cancelled, or app not approved)
-        import logging
         logging.getLogger("speedshop.auth").warning("google oauth returned error=%s", err)
         return RedirectResponse("/login?error=google_failed", status_code=303)
     from web.services import socialcfg
     cid, sec = await socialcfg.google_creds()
-    _ensure_google(cid, sec)
+    client = _google_oauth(cid, sec)
+    if client is None:
+        return RedirectResponse("/login?error=google_off", status_code=303)
     try:
-        token = await oauth.google.authorize_access_token(request)
-        info = token.get("userinfo") or await oauth.google.userinfo(token=token)
+        token = await client.google.authorize_access_token(request)
+        info = token.get("userinfo") or await client.google.userinfo(token=token)
     except Exception:
-        import logging
-        logging.getLogger("speedshop.auth").exception("google callback failed (check redirect URI in Google console)")
+        logging.getLogger("speedshop.auth").exception(
+            "google callback failed. Add this exact redirect URI in the Google OAuth client and make sure "
+            "SITE_URL matches the address users open: %s", _google_redirect_uri(request))
         return RedirectResponse("/login?error=google_failed", status_code=303)
     sub = str(info.get("sub") or "")
     if not sub:
