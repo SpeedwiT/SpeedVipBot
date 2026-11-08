@@ -33,6 +33,7 @@ def get_routers() -> list[Router]:
     from app.handlers.admin import updater as admin_updater
     from app.handlers.admin import users as admin_users
     from app.handlers.admin import vendor as admin_vendor
+    from app.handlers.admin import monitor as admin_monitor
     from app.handlers.admin import website as admin_website
     from app.handlers.admin import virtual as admin_virtual
     from app.handlers.admin import vpn as admin_vpn
@@ -67,6 +68,7 @@ def get_routers() -> list[Router]:
         admin_virtual.router,
         admin_vendor.router,
         admin_website.router,
+        admin_monitor.router,
         admin_updater.router,
         admin_diagnostics.router,
         admin_menu_toggle.router,

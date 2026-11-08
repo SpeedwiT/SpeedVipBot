@@ -1063,6 +1063,39 @@ async def cb_service_qr(
     await render(call, app, caption, keyboards.back_to_service(service.id), photo=png)
 
 
+@router.callback_query(ServiceCB.filter((F.kind == "vpn") & (F.action == "monitor")))
+async def cb_service_monitor(
+    call: CallbackQuery, callback_data: ServiceCB, app: App, session: AsyncSession, user: User
+) -> None:
+    """Live monitoring of the config's server from inside Iran (works for test and paid configs)."""
+    owned = await _owned_service(call, session, user, callback_data.id)
+    if owned is None:
+        return
+    service, account = owned
+    from app.services import monitor
+    from app.texts import monitor as mon_t
+    target = account.sub_url or (account.links[0] if account.links else "")
+    host, _ = monitor.extract_host(target)
+    if not host:
+        await _alert(call, mon_t.USER_NO_HOST)
+        return
+    with contextlib.suppress(TelegramBadRequest):
+        await call.answer(mon_t.USER_CHECKING)
+    rep = await monitor.check(app, target, iran_only=True)
+    status = mon_t.STATUS_UP if rep.up else mon_t.STATUS_DOWN
+    uptime = f"{rep.uptime:.0f}%" if rep.uptime is not None else mon_t.NONE
+    iran = f"{rep.iran_avg:.0f}ms" if rep.iran_avg is not None else mon_t.NONE
+    caption = mon_t.USER_RESULT.format(status=status, uptime=uptime, host=esc(rep.host),
+                                       iran=iran, reached=rep.reached, total=rep.total)
+    card = None
+    with contextlib.suppress(Exception):
+        from app.utils.monitorcard import render_monitor_card
+        import asyncio as _asyncio
+        name = vpn.display_username(account)
+        card = await _asyncio.to_thread(render_monitor_card, rep, title=str(name), subtitle="")
+    await render(call, app, caption, keyboards.back_to_service(service.id), photo=card)
+
+
 @router.callback_query(ServiceCB.filter((F.kind == "vpn") & (F.action == "links")))
 async def cb_service_links(
     call: CallbackQuery, callback_data: ServiceCB, app: App, session: AsyncSession, user: User
