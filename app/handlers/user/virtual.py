@@ -90,12 +90,16 @@ async def _show_category(
         await render(event, app, text, kb.category([], category.id, searching=bool(query)))
         return
     description = f"{esc(category.description)}\n\n" if category.description else ""
+    # A "number shop" (country/price/stock table) only when the products are virtual numbers;
+    # every other virtual category uses the normal product list.
+    number_shop = any(vs.number_app(p) for p in products)
     available = sum(1 for p in products if vs.in_stock(p))
-    summary = t.VS_SUMMARY.format(total=total, available=available)
+    summary = t.VS_SUMMARY.format(total=total, available=available) if number_shop else ""
     header = t.VS_SEARCH_RESULT.format(query=esc(query)) if query else t.CATEGORY.format(
         icon=icon, title=esc(category.title), summary=summary, description=description)
     await render(event, app, header,
-                kb.category(window, category.id, sort=sort, page=page, pages=pages, searching=bool(query)))
+                kb.category(window, category.id, sort=sort, page=page, pages=pages,
+                            searching=bool(query), number_shop=number_shop))
 
 
 async def _category_or_home(call: CallbackQuery, app: App, session: AsyncSession, category_id: int) -> Category | None:

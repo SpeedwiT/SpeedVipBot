@@ -124,6 +124,12 @@ def hint_for(exc: BaseException) -> str:
         return t.HINT_PANEL
     if "decrypt" in message or "InvalidToken" in name:
         return t.HINT_SECRET_KEY
+    # transient network / Telegram blips (the "error then works on retry" kind)
+    transient = ("TelegramNetworkError", "TelegramServerError", "TelegramRetryAfter", "RestartingTelegram",
+                 "ClientConnector", "ServerDisconnected", "ConnectionReset", "CancelledError", "ClientOSError")
+    if any(h in name for h in transient) or "bad gateway" in message or "connection reset" in message \
+            or "server disconnected" in message or "temporarily unavailable" in message:
+        return t.HINT_TRANSIENT
     return ""
 
 
@@ -416,6 +422,12 @@ async def run_checks(app: App, bot: Any) -> Report:
         _guard(check_worker(app), "worker", t.CHECK_WORKER),
         _guard(check_errors(app), "errors", t.CHECK_ERRORS),
     ))
+    # If the only remaining problem is the recent-errors log and every live system is healthy now,
+    # those errors were transient — offer to clear the list (an auto-fix), so nothing stays "unfixable".
+    errors_check = next((c for c in checks if c.key == "errors"), None)
+    if errors_check is not None and errors_check.status != OK:
+        if all(c.status == OK for c in checks if c.key != "errors"):
+            errors_check.fix = "clear"
     return Report(checks)
 
 
@@ -460,6 +472,9 @@ async def apply_fix(app: App, bot: Any, key: str) -> tuple[bool, str]:
             return True, t.FIXED_INVOICES.format(credited=credited, expired=expired)
         if key == "worker":
             return await _fix_worker(app, bot)
+        if key == "clear":
+            await clear_errors(app)
+            return True, t.FIXED_ERRORS
         if key == "restart":
             return _ask_agent(app, "all")
         if key == "caches":
@@ -523,7 +538,7 @@ async def _fix_worker(app: App, bot: Any) -> tuple[bool, str]:
 
 async def fix_all(app: App, bot: Any, report: Report) -> list[str]:
     """Apply every available fix of a report (migrations first: other fixes may need the new schema)."""
-    order = ["restart", "migrate", "settings", "payments", "emojis", "unblock", "invoices", "worker"]
+    order = ["restart", "migrate", "settings", "payments", "emojis", "unblock", "invoices", "worker", "clear"]
     keys = sorted({c.fix for c in report.fixable if c.fix}, key=lambda k: order.index(k) if k in order else 99)
     if "restart" in keys and "worker" in keys:
         keys.remove("worker")  # restarting everything restarts the worker too
