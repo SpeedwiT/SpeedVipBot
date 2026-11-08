@@ -1,6 +1,7 @@
 {% extends "admin/_layout.html" %}
 {% from "partials/flags.html" import flag %}
 {% block title %}{{ 'ویرایش' if item else 'محصول جدید' }}{% endblock %}{% block admin %}
+{% if request.query_params.get('saved') %}<div class="mb-4 max-w-2xl rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 px-4 py-3 text-sm">توضیح محصول با هوش مصنوعی ساخته و ذخیره شد.</div>{% endif %}
 {% set FLAGS=[('','—'),('de','آلمان'),('nl','هلند'),('fr','فرانسه'),('gb','انگلیس'),('us','آمریکا'),('fi','فنلاند'),('se','سوئد'),('ch','سوئیس'),('tr','ترکیه'),('ae','امارات'),('ir','ایران'),('ca','کانادا'),('ru','روسیه'),('sg','سنگاپور'),('jp','ژاپن'),('in','هند')] %}
 <form method="post" action="/admin/product/save" class="panel rounded-3xl p-7 grid gap-4 max-w-2xl" x-data="{kind:'{{ item.kind if item else 'vpn' }}'}">
   {% if item %}<input type="hidden" name="id" value="{{ item.id }}">{% endif %}
@@ -50,4 +51,10 @@
     <a href="/admin/products" class="rounded-2xl px-6 py-3 glass">انصراف</a>
   </div>
 </form>
+{% if item %}
+<form method="post" action="/admin/product/{{ item.id }}/describe" class="max-w-2xl mt-3">
+  <button class="w-full rounded-2xl px-6 py-3 font-semibold glass hover:bg-white/10">✨ تولید توضیح با هوش مصنوعی</button>
+  <p class="text-xs text-slate-500 mt-2">توضیح کوتاه و حرفه‌ای از روی مشخصات محصول ساخته و جایگزین می‌شود (از کلید هوش مصنوعی ربات؛ اگر تنظیم نباشد، یک توضیح هوشمند بر اساس مشخصات نوشته می‌شود).</p>
+</form>
+{% endif %}
 {% endblock %}

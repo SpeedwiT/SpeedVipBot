@@ -1,10 +1,14 @@
 {% extends "admin/_layout.html" %}
 {% from "partials/logos.html" import kind_icon, plus %}
 {% block title %}محصولات{% endblock %}{% block admin %}
-<div class="flex items-center justify-between mb-4">
+<div class="flex flex-wrap items-center justify-between gap-2 mb-4">
   <h1 class="text-xl font-black">محصولات</h1>
-  <a href="/admin/product/new" class="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold btn-grad btn-glow">{{ plus("h-4 w-4") }} محصول جدید</a>
+  <div class="flex items-center gap-2">
+    <form method="post" action="/admin/products/describe"><button class="rounded-xl px-4 py-2 text-sm font-semibold glass hover:bg-white/10">✨ توضیح خودکار بدون‌توضیح‌ها</button></form>
+    <a href="/admin/product/new" class="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold btn-grad btn-glow">{{ plus("h-4 w-4") }} محصول جدید</a>
+  </div>
 </div>
+{% if request.query_params.get('described') %}<div class="mb-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 px-4 py-3 text-sm">توضیح برای {{ request.query_params.get('described') }} محصول ساخته شد.</div>{% endif %}
 <div class="glass rounded-3xl divide-y divide-white/5">
   {% for p in products %}
   <div class="flex items-center gap-3 px-5 py-3 text-sm">

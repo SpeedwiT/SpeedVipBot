@@ -171,6 +171,39 @@ async def product_toggle(product_id: int, request: Request, session: AsyncSessio
     return RedirectResponse("/admin/products", status_code=303)
 
 
+# ------------------------------------------------------------- AI product descriptions
+
+@router.post("/product/{product_id}/describe")
+async def product_describe(product_id: int, request: Request, session: AsyncSession = Depends(get_session)):
+    """Generate a description for one product with the bot's AI (falls back to the smart blurb)."""
+    if (r := await _guard(request, session)):
+        return r
+    from web.services import describe
+    item = await session.get(Product, product_id)
+    if item is not None:
+        lang = getattr(request.state, "lang", "fa")
+        item.description = await describe.describe_or_blurb(item, lang)
+        await session.commit()
+    return RedirectResponse(f"/admin/product/{product_id}?saved=1", status_code=303)
+
+
+@router.post("/products/describe")
+async def products_describe_missing(request: Request, session: AsyncSession = Depends(get_session)):
+    """Fill in a description for every product that has none, using the bot's AI."""
+    if (r := await _guard(request, session)):
+        return r
+    from web.services import describe
+    lang = getattr(request.state, "lang", "fa")
+    items = await adm.all_products(session)
+    done = 0
+    for item in items:
+        if not (item.description or "").strip():
+            item.description = await describe.describe_or_blurb(item, lang)
+            done += 1
+    await session.commit()
+    return RedirectResponse(f"/admin/products?described={done}", status_code=303)
+
+
 # ------------------------------------------------------------------- top-ups
 
 @router.get("/topups", response_class=HTMLResponse)
