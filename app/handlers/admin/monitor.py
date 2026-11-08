@@ -42,22 +42,23 @@ def _ms(v) -> str:
     return f"{v:.0f}ms" if v is not None else t.NONE
 
 
-def report_caption(name: str, rep: monitor.HostReport) -> str:
-    status = t.STATUS_UP if rep.up else t.STATUS_DOWN
-    uptime = f"{rep.uptime:.0f}%" if rep.uptime is not None else t.NONE
-    best = f"{rep.best.city or rep.best.cc.upper()} {_ms(rep.best.latency_ms)}" if rep.best else t.NONE
-    worst = f"{rep.worst.city or rep.worst.cc.upper()} {_ms(rep.worst.latency_ms)}" if rep.worst else t.NONE
+_INTL = {"good": "عالی 🟢", "degraded": "متوسط 🟡", "poor": "ضعیف 🔴", "unknown": t.NONE}
+
+
+def panel_caption(name: str, reports: list, intl) -> str:
+    up = sum(1 for r in reports if r.up)
+    best = min((r.iran_avg for r in reports if r.iran_avg is not None), default=None)
     return t.RESULT.format(
-        name=esc(name), status=status, uptime=uptime, host=esc(f"{rep.host}:{rep.port}"),
-        ip=t.IP_LINE.format(ip=esc(rep.ip)) if rep.ip else "",
-        iran=_ms(rep.iran_avg), reached=rep.reached, total=rep.total, best=esc(best), worst=esc(worst),
+        name=esc(name), online=up, servers=len(reports),
+        intl=_INTL.get(intl.status, t.NONE), intl_ms=_ms(intl.avg_ms),
+        best=_ms(best),
     )
 
 
-async def _card(name: str, subtitle: str, rep: monitor.HostReport) -> bytes | None:
+async def _card(name: str, subtitle: str, reports: list, intl) -> bytes | None:
     try:
-        from app.utils.monitorcard import render_monitor_card
-        return await asyncio.to_thread(render_monitor_card, rep, title=name, subtitle=subtitle)
+        from app.utils.monitorcard import render_card
+        return await asyncio.to_thread(render_card, name, subtitle, reports, intl)
     except Exception:
         logger.warning("monitor card render failed", exc_info=True)
         return None
@@ -76,16 +77,17 @@ async def cb_panel(call: CallbackQuery, callback_data: MonCB, app: App, session:
     if panel is None:
         await cb_section(call, app, session)
         return
-    host, _ = monitor.extract_host(panel.base_url)
-    if not host:
+    targets = await monitor.panel_targets(session, panel)
+    if not targets:
         await call.answer(t.NO_HOST, show_alert=True)
         return
     with contextlib.suppress(TelegramBadRequest):
         await call.answer(t.CHECKING)
-    rep = await monitor.check(app, panel.base_url)
+    intl = await monitor.check_international(app)
+    reports = await monitor.check_many(app, targets)
     subtitle = PANEL_TYPE_LABEL.get(panel.type, panel.type)
-    card = await _card(panel.name, subtitle, rep)
-    await render(call, app, report_caption(panel.name, rep), result(panel.id), photo=card)
+    card = await _card(panel.name, subtitle, reports, intl)
+    await render(call, app, panel_caption(panel.name, reports, intl), result(panel.id), photo=card)
 
 
 @router.callback_query(MonCB.filter(F.action == "all"))
@@ -96,11 +98,14 @@ async def cb_all(call: CallbackQuery, app: App, session: AsyncSession) -> None:
         return
     with contextlib.suppress(TelegramBadRequest):
         await call.answer(t.CHECKING_ALL)
-    lines = []
+    intl = await monitor.check_international(app)
+    lines = [t.INTL_ROW.format(status=_INTL.get(intl.status, t.NONE), ms=_ms(intl.avg_ms))]
     for panel in panels[:12]:
-        rep = await monitor.check(app, panel.base_url)
-        dot = "🟢" if rep.up else "🔴"
-        uptime = f"{rep.uptime:.0f}%" if rep.uptime is not None else t.NONE
-        lines.append(t.ALL_ROW.format(dot=dot, name=esc(panel.name), iran=_ms(rep.iran_avg),
-                                      uptime=uptime, reached=rep.reached, total=rep.total))
-    await render(call, app, t.ALL_HEAD + ("".join(lines) or t.ALL_EMPTY), all_result())
+        targets = await monitor.panel_targets(session, panel)
+        reports = await monitor.check_many(app, targets) if targets else []
+        up = sum(1 for r in reports if r.up)
+        dot = "🟢" if up and up == len(reports) else ("🟡" if up else "🔴")
+        best = min((r.iran_avg for r in reports if r.iran_avg is not None), default=None)
+        lines.append(t.ALL_ROW.format(dot=dot, name=esc(panel.name), iran=_ms(best),
+                                      reached=up, total=len(reports)))
+    await render(call, app, t.ALL_HEAD + "".join(lines), all_result())

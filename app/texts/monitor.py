@@ -20,21 +20,20 @@ SECTION_EMPTY = "📡 <b>مانیتورینگ سرورها</b>\n\nهنوز پن�
 CHECKING = "⏳ در حال بررسی از نقاط مختلف (ایران + دیتاسنتر)… چند لحظه صبر کن."
 CHECKING_ALL = "⏳ در حال بررسی همهٔ پنل‌ها… این ممکن است کمی طول بکشد."
 
-# ---- result caption (admin, single panel)
+# ---- result caption (admin, one panel's configs)
 RESULT = (
     "📡 <b>{name}</b>\n"
-    "{status}  ·  آپ‌تایم {uptime}\n"
-    "🌐 میزبان: <code>{host}</code>{ip}\n"
-    "🇮🇷 پینگ ایران: <b>{iran}</b>  ·  دسترسی: {reached}/{total}\n"
-    "⚡️ بهترین: {best}  ·  🐢 بدترین: {worst}"
+    "🟢 آنلاین: <b>{online}/{servers}</b> سرور  ·  بهترین پینگ ایران: <b>{best}</b>\n"
+    "🌐 اینترنت بین‌الملل ایران: <b>{intl}</b> ({intl_ms})\n\n"
+    "جزئیات هر سرور/کانفیگ در تصویر 👆"
 )
 STATUS_UP = "🟢 آنلاین"
 STATUS_DOWN = "🔴 آفلاین"
-IP_LINE = "\n🔢 آی‌پی: <code>{ip}</code>"
 NONE = "—"
 
 ALL_HEAD = "📡 <b>وضعیت همهٔ پنل‌ها</b>\n\n"
-ALL_ROW = "{dot} <b>{name}</b> — {iran} · آپ‌تایم {uptime} · {reached}/{total}\n"
+INTL_ROW = "🌐 اینترنت بین‌الملل ایران: <b>{status}</b> ({ms})\n\n"
+ALL_ROW = "{dot} <b>{name}</b> — {iran} · آنلاین {reached}/{total}\n"
 ALL_EMPTY = "پنلی برای بررسی نیست."
 
 NO_HOST = "❗️ میزبان این پنل مشخص نیست (آدرس پنل را بررسی کن)."
@@ -45,6 +44,7 @@ USER_RESULT = (
     "📡 <b>مانیتورینگ کانفیگ</b>\n"
     "{status}  ·  آپ‌تایم {uptime}\n"
     "🌐 سرور: <code>{host}</code>\n"
-    "🇮🇷 پینگ از ایران: <b>{iran}</b>  ·  دسترسی: {reached}/{total}"
+    "🇮🇷 پینگ از ایران: <b>{iran}</b>  ·  دسترسی: {reached}/{total}\n"
+    "🌍 اینترنت بین‌الملل ایران: <b>{intl}</b>"
 )
 USER_NO_HOST = "❗️ سرور این کانفیگ قابل تشخیص نیست."
