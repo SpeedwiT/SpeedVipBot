@@ -203,6 +203,9 @@ def service_view(service: Service, account: VpnAccount | None) -> InlineKeyboard
         kb.row(blue(texts.BTN_COPY_SUB, copy_text=link))
     if account is not None and account.links:
         kb.row(blue(texts.BTN_LINKS, ServiceCB(kind="vpn", id=service.id, action="links")))
+    if account is not None and (account.sub_url or account.links):
+        from app.texts import monitor as mon_texts
+        kb.row(blue(mon_texts.BTN_USER_MONITOR, ServiceCB(kind="vpn", id=service.id, action="monitor")))
     if account is not None and not account.is_test and service.status in ("active", "expired"):
         kb.row(green(texts.BTN_RENEW, ServiceCB(kind="vpn", id=service.id, action="renew")))
     return kb.back(MenuCB(action="services"), texts.BTN_BACK).markup()

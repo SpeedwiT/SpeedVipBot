@@ -21,6 +21,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from app.keyboards.common import AdminCB, AdminListCB, MenuCB
 from app.texts import admin as t
 from app.texts import diagnostics as diag_texts
+from app.texts import monitor as mon_texts
 from app.texts import common
 from app.ui.buttons import Kb, blue, green, red
 
@@ -158,7 +159,7 @@ def admin_home(*, vendor: bool = False, creator: bool = False) -> InlineKeyboard
         .row(b(t.BTN_DATA, "data"), b(t.BTN_BACKUP, "backup"))
         .row(b(t.BTN_PAYMENTS, "payments"), b(t.BTN_RATES, "rates"))
         .row(b(t.BTN_DISCOUNTS, "discounts"), b(t.BTN_UPDATER, "updater"))
-        .row(b(diag_texts.BTN_DIAG, "diag"))
+        .row(b(diag_texts.BTN_DIAG, "diag"), b(mon_texts.BTN_MONITOR, "monitor"))
         .row(b(t.BTN_PANELS, "panels"), b(t.BTN_VPN, "vpn"))
         .row(b(t.BTN_VPS, "vps"), b(t.BTN_DOMAINS, "domains"))
         .row(b(t.BTN_RESELLER, "reseller"), b(t.BTN_VIRTUAL, "virtual"))
