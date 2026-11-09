@@ -134,6 +134,25 @@ def decrypt_token(app: App, managed: ManagedBot) -> str:
     return app.cipher.decrypt(managed.token_enc)
 
 
+def tenant_secrets(app: App, managed: ManagedBot) -> dict:
+    """Per-tenant secrets (SECRET_KEY, DB and Redis passwords), generated once and reused on restart so
+    the tenant's data volume and encrypted settings stay valid. Stored Fernet-encrypted on the row."""
+    if managed.env_enc:
+        try:
+            return json.loads(app.cipher.decrypt(managed.env_enc))
+        except Exception:
+            pass
+    from cryptography.fernet import Fernet
+
+    s = {
+        "SECRET_KEY": Fernet.generate_key().decode(),
+        "POSTGRES_PASSWORD": secrets.token_hex(24),
+        "REDIS_PASSWORD": secrets.token_hex(24),
+    }
+    managed.env_enc = app.cipher.encrypt(json.dumps(s))
+    return s
+
+
 # --------------------------------------------------------------------------- lifecycle
 
 
@@ -152,6 +171,7 @@ async def create(
     owner_id: int | None = None,
     service_id: int | None = None,
     license_id: int | None = None,
+    license_code: str | None = None,
     site_enabled: bool = False,
     expires_at: datetime | None = None,
 ) -> ManagedBot:
@@ -169,6 +189,7 @@ async def create(
         token_enc=encrypt_token(app, token),
         admin_telegram_id=admin_telegram_id,
         db_name=f"vipbot_{slug}",
+        license_code=(license_code or None),
         status=M.STATUS_PENDING,
         desired=M.DESIRED_RUNNING,
         site_enabled=site_enabled,
@@ -202,12 +223,17 @@ async def enqueue(app: App, managed: ManagedBot, action: str, *, by: int = 0, ex
         "at": int(time.time()),
     }
     if action in ("provision", "update"):
+        sec = tenant_secrets(app, managed)
         payload.update(
             token=decrypt_token(app, managed),
             admin_id=managed.admin_telegram_id,
             db_name=managed.db_name,
             site_enabled=bool(managed.site_enabled),
             image=str(await app.settings.get(K.MANAGED_IMAGE) or ""),
+            secret_key=sec["SECRET_KEY"],
+            pg_password=sec["POSTGRES_PASSWORD"],
+            redis_password=sec["REDIS_PASSWORD"],
+            license_code=managed.license_code or "",
         )
     if extra:
         payload.update(extra)

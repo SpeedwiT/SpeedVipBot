@@ -88,3 +88,5 @@ class DiagForm(StatesGroup):
 
 class ManagedForm(StatesGroup):
     capacity = State()
+    token = State()
+    admin = State()

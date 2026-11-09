@@ -667,6 +667,7 @@ agent_restart() {
 
 action_agent() {
   local request="$CONTROL_DIR/request.json" body id action
+  agent_managed  # process any hosted-bot jobs on every run
   if [[ ! -f $request ]]; then
     return 0
   fi
@@ -725,11 +726,198 @@ agent_web() {
   fi
 }
 
+# ----------------------------------------------------------------------------- managed hosting
+#
+# The seller's bot can host customers' bots. It writes jobs to control/managed/jobs/<id>.json; this
+# agent runs each as a separate, isolated compose stack under $DIR/managed/<slug>/ (its own token,
+# admin id, database and Redis — full isolation), and reports back in control/managed/{results,status}.
+
+MANAGED_CTL="$CONTROL_DIR/managed"
+MANAGED_ROOT="$DIR/managed"
+
+json_number() { # json_number FIELD TEXT
+  local re="\"$1\"[[:space:]]*:[[:space:]]*(-?[0-9]+)"
+  [[ $2 =~ $re ]] && printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+json_bool() { # json_bool FIELD TEXT -> 1 | 0
+  local re="\"$1\"[[:space:]]*:[[:space:]]*(true|false)"
+  [[ $2 =~ $re && ${BASH_REMATCH[1]} == true ]] && printf '1\n' || printf '0\n'
+}
+
+managed_result() { # id json
+  mkdir -p -- "$MANAGED_CTL/results"
+  local tmp="$MANAGED_CTL/results/.$1.tmp"
+  printf '%s\n' "$2" >"$tmp"
+  chown "$APP_UID:$APP_UID" -- "$tmp" 2>/dev/null || true
+  mv -f -- "$tmp" "$MANAGED_CTL/results/$1.json"
+}
+
+managed_write_status() { # slug state [error] [logs]
+  mkdir -p -- "$MANAGED_CTL/status"
+  local tmp="$MANAGED_CTL/status/.$1.tmp"
+  printf '{"state":"%s","error":"%s","logs":"%s","at":"%s"}\n' \
+    "$2" "$(json_escape "${3:-}")" "$(json_escape "${4:-}")" "$(date +%s)" >"$tmp"
+  chown "$APP_UID:$APP_UID" -- "$tmp" 2>/dev/null || true
+  mv -f -- "$tmp" "$MANAGED_CTL/status/$1.json"
+}
+
+managed_compose() { # slug args...
+  local slug=$1; shift
+  docker compose -p "mb_$slug" --project-directory "$MANAGED_ROOT/$slug" \
+    -f "$MANAGED_ROOT/$slug/docker-compose.yml" "$@"
+}
+
+# managed_provision slug token admin_id image secret pgpw redispw license site
+managed_provision() {
+  local slug=$1 token=$2 admin=$3 image=${4:-} secret=$5 pgpw=$6 redispw=$7 license=${8:-} site=${9:-0}
+  local dir="$MANAGED_ROOT/$slug" tz; tz=$(env_get TIMEZONE Asia/Tehran)
+  [[ -n $image ]] || image="speedvipbot:latest"
+  mkdir -p -- "$dir"
+  umask 077
+  cat >"$dir/.env" <<EOF
+BOT_TOKEN=$token
+ADMIN_IDS=$admin
+SECRET_KEY=$secret
+POSTGRES_HOST=postgres
+POSTGRES_PORT=5432
+POSTGRES_DB=vipbot
+POSTGRES_USER=vipbot
+POSTGRES_PASSWORD=$pgpw
+REDIS_HOST=redis
+REDIS_PORT=6379
+REDIS_PASSWORD=$redispw
+LICENSE_CODE=$license
+TIMEZONE=$tz
+EOF
+  cat >"$dir/docker-compose.yml" <<EOF
+name: mb_$slug
+x-app: &app
+  image: $image
+  env_file: .env
+  environment:
+    POSTGRES_HOST: postgres
+    POSTGRES_PORT: "5432"
+    REDIS_HOST: redis
+    REDIS_PORT: "6379"
+    TZ: \${TIMEZONE:-Asia/Tehran}
+  restart: unless-stopped
+  logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: vipbot
+      POSTGRES_USER: vipbot
+      POSTGRES_PASSWORD: \${POSTGRES_PASSWORD}
+    volumes: [ pgdata:/var/lib/postgresql/data ]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vipbot -d vipbot"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["sh","-c","exec redis-server --appendonly yes --requirepass \"\$\${REDIS_PASSWORD}\""]
+    environment:
+      REDIS_PASSWORD: \${REDIS_PASSWORD}
+    volumes: [ redisdata:/data ]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"\$\${REDIS_PASSWORD}\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  migrate:
+    <<: *app
+    command: ["alembic","upgrade","head"]
+    restart: "no"
+    depends_on: { postgres: { condition: service_healthy } }
+  bot:
+    <<: *app
+    command: ["python","-m","app.main"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+  worker:
+    <<: *app
+    command: ["python","-m","app.worker"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+volumes:
+  pgdata:
+  redisdata:
+EOF
+  umask 022
+  chown -R "$APP_UID:$APP_UID" -- "$dir" 2>/dev/null || true
+  managed_compose "$slug" up -d 2>&1
+}
+
+managed_remove() { # slug
+  local slug=$1
+  if [[ -f $MANAGED_ROOT/$slug/docker-compose.yml ]]; then
+    managed_compose "$slug" down -v --remove-orphans >/dev/null 2>&1 || true
+  fi
+  rm -rf -- "${MANAGED_ROOT:?}/$slug"
+}
+
+managed_state() { # slug -> running|stopped|error|missing
+  local slug=$1 out
+  [[ -f $MANAGED_ROOT/$slug/docker-compose.yml ]] || { printf 'missing'; return; }
+  out=$(managed_compose "$slug" ps -q bot 2>/dev/null)
+  if [[ -z $out ]]; then printf 'stopped'; return; fi
+  if docker inspect -f '{{.State.Running}}' "$out" 2>/dev/null | grep -q true; then printf 'running'; else printf 'error'; fi
+}
+
+agent_managed() {
+  local dir="$MANAGED_CTL/jobs" f body id action slug out rc
+  [[ -d $dir ]] || return 0
+  shopt -s nullglob
+  for f in "$dir"/*.json; do
+    body=$(head -c 12000 -- "$f" 2>/dev/null) || body=""
+    rm -f -- "$f"
+    id=$(json_string id "$body"); action=$(json_string action "$body"); slug=$(json_string slug "$body")
+    [[ $id =~ ^[A-Za-z0-9_-]{1,48}$ && $slug =~ ^mb[a-f0-9]{6,20}$ ]] || { [[ -n $id ]] && managed_result "$id" '{"ok":false,"error":"bad job"}'; continue; }
+    rc=0
+    case $action in
+      provision|update)
+        out=$(managed_provision "$slug" \
+          "$(json_string token "$body")" "$(json_number admin_id "$body")" "$(json_string image "$body")" \
+          "$(json_string secret_key "$body")" "$(json_string pg_password "$body")" "$(json_string redis_password "$body")" \
+          "$(json_string license_code "$body")" "$(json_bool site_enabled "$body")" 2>&1) || rc=$?
+        ;;
+      start)   out=$(managed_compose "$slug" up -d 2>&1) || rc=$? ;;
+      stop)    out=$(managed_compose "$slug" stop 2>&1) || rc=$? ;;
+      restart) out=$(managed_compose "$slug" restart 2>&1 || managed_compose "$slug" up -d 2>&1) || rc=$? ;;
+      remove)  managed_remove "$slug"; managed_write_status "$slug" removed; managed_result "$id" '{"ok":true}'; continue ;;
+      logs)    out=$(managed_compose "$slug" logs --no-color --tail "$(json_number tail "$body")" bot worker 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tail -c 3000) || rc=$?
+               managed_write_status "$slug" "$(managed_state "$slug")" "" "$out"
+               managed_result "$id" "{\"ok\":true,\"logs\":\"$(json_escape "$out")\"}"; continue ;;
+      refresh) managed_write_status "$slug" "$(managed_state "$slug")"; managed_result "$id" '{"ok":true}'; continue ;;
+      *)       managed_result "$id" '{"ok":false,"error":"unknown action"}'; continue ;;
+    esac
+    if ((rc == 0)); then
+      managed_write_status "$slug" "$(managed_state "$slug")"
+      managed_result "$id" '{"ok":true}'
+    else
+      managed_write_status "$slug" error "$(printf '%s' "$out" | tail -c 600)"
+      managed_result "$id" "{\"ok\":false,\"error\":\"$(json_escape "$(printf '%s' "$out" | tail -c 600)")\"}"
+    fi
+  done
+  shopt -u nullglob
+}
+
 agent_setup() {
   if [[ ${VIPBOT_SKIP_AGENT:-0} == 1 || $EUID -ne 0 ]]; then
     return 0
   fi
   mkdir -p -- "$CONTROL_DIR"
+  mkdir -p -- "$MANAGED_CTL/jobs" "$MANAGED_CTL/results" "$MANAGED_CTL/status"
+  chown -R "$APP_UID:$APP_UID" -- "$MANAGED_CTL" 2>/dev/null || true
   chown "$APP_UID:$APP_UID" -- "$CONTROL_DIR" 2>/dev/null || true
   chmod 750 -- "$CONTROL_DIR"
   if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
@@ -748,6 +936,7 @@ Description=SpeedVipBot updater requests
 
 [Path]
 PathExists=$CONTROL_DIR/request.json
+PathModified=$MANAGED_CTL/jobs
 Unit=$AGENT_UNIT.service
 
 [Install]
@@ -755,6 +944,19 @@ WantedBy=multi-user.target
 EOF
     systemctl daemon-reload
     systemctl enable --now "$AGENT_UNIT.path" >/dev/null 2>&1
+    # a timer as a safety net so hosted-bot jobs are never missed
+    cat >"/etc/systemd/system/$AGENT_UNIT.timer" <<EOF
+[Unit]
+Description=SpeedVipBot agent heartbeat (hosted bots)
+
+[Timer]
+OnBootSec=60
+OnUnitActiveSec=60
+
+[Install]
+WantedBy=timers.target
+EOF
+    systemctl enable --now "$AGENT_UNIT.timer" >/dev/null 2>&1
   else
     printf '* * * * * root %s agent >/dev/null 2>&1\n' "$BIN_DIR/vipbot" >"/etc/cron.d/$AGENT_UNIT"
   fi
