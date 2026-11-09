@@ -38,26 +38,46 @@ async def is_reply_mode(app: App) -> bool:
     return str(await app.settings.get(K.KEYBOARD_MODE) or "inline") == "reply"
 
 
-def entries_from_markup(markup: InlineKeyboardMarkup) -> list[list[tuple[str, str, str]]]:
-    """Rows of (label, kind, value) taken from a main-menu inline markup. kind is 'cb' or 'url'.
+# Telegram reply keyboards can't be colored, so we carry each button's inline style (green/blue/red)
+# as a matching colored square prefix, mirroring the bot's own emoji color mode.
+_SQUARE = {"success": "🟢", "primary": "🔵", "danger": "🔴"}
+
+
+def _strip_square(text: str) -> str:
+    return text.lstrip("🟢🔵🔴").strip()
+
+
+def _reply_label(text: str, style: str | None) -> str:
+    square = _SQUARE.get(style or "")
+    text = _strip_square(text)
+    return f"{square} {text}" if square else text
+
+
+def entries_from_markup(markup: InlineKeyboardMarkup) -> list[list[tuple[str, str, str, str]]]:
+    """Rows of (label, kind, value, style) taken from a main-menu inline markup. kind is 'cb' or 'url'.
 
     Reusing the real markup keeps the reply keyboard and the router perfectly in sync with whatever
-    the main menu currently shows (featured categories, enabled sections, the admin button, …)."""
-    rows: list[list[tuple[str, str, str]]] = []
+    the main menu currently shows (featured categories, enabled sections, the admin button, …) — and
+    carries each button's color so the reply keyboard matches the glass one."""
+    rows: list[list[tuple[str, str, str, str]]] = []
     for row in markup.inline_keyboard:
-        erow: list[tuple[str, str, str]] = []
+        erow: list[tuple[str, str, str, str]] = []
         for b in row:
+            style = str(getattr(b, "style", "") or "")
             if b.callback_data:
-                erow.append((b.text, "cb", b.callback_data))
+                erow.append((b.text, "cb", b.callback_data, style))
             elif b.url:
-                erow.append((b.text, "url", b.url))
+                erow.append((b.text, "url", b.url, style))
         if erow:
             rows.append(erow)
     return rows
 
 
-def reply_markup(rows: list[list[tuple[str, str, str]]]) -> ReplyKeyboardMarkup:
-    keyboard = [[KeyboardButton(text=label) for (label, _kind, _value) in row] for row in rows]
+def reply_markup(rows: list[list[tuple[str, str, str, str]]]) -> ReplyKeyboardMarkup:
+    keyboard = [
+        [KeyboardButton(text=_reply_label(label, style)) for (label, _kind, _value, style) in row]
+        for row in rows
+    ]
     return ReplyKeyboardMarkup(
         keyboard=keyboard or [[KeyboardButton(text="/menu")]],
         resize_keyboard=True,
@@ -66,11 +86,18 @@ def reply_markup(rows: list[list[tuple[str, str, str]]]) -> ReplyKeyboardMarkup:
     )
 
 
-def _lookup(rows: list[list[tuple[str, str, str]]], text: str) -> tuple[str, str] | None:
-    text = (text or "").strip()
+def _lookup(rows: list[list[tuple[str, str, str, str]]], text: str) -> tuple[str, str] | None:
+    # Match on the button's letters-only identity: the text Telegram sends back on a tap has been
+    # through the color/premium-emoji pipeline (color square added, mapped emojis turned into custom
+    # icons and stripped), so comparing the raw label fails — but the letters are unchanged.
+    from app.ui.emoji import normalize_label
+
+    key = normalize_label(text or "")
+    if not key:
+        return None
     for row in rows:
-        for (label, kind, value) in row:
-            if label.strip() == text:
+        for (label, kind, value, _style) in row:
+            if normalize_label(label) == key:
                 return kind, value
     return None
 

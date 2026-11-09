@@ -17,14 +17,30 @@ async def test_reply_mode_shows_reply_keyboard_and_routes(app, tg: TgClient) -> 
     await tg.send("/start")
     last = tg.sent(SendMessage)[-1]
     assert isinstance(last.reply_markup, ReplyKeyboardMarkup)
-    labels = {b.text for row in last.reply_markup.keyboard for b in row}
-    assert common.BTN_MY_SERVICES in labels  # the main menu is now under the keyboard
+    labels = [b.text for row in last.reply_markup.keyboard for b in row]
+    # the main menu is now under the keyboard, and each button carries its color square
+    assert any(common.BTN_MY_SERVICES in label for label in labels)
+    assert any(label[0] in "🟢🔵🔴" for label in labels), labels
 
-    # tapping a reply label is translated into the matching menu callback and routed
-    await tg.send(common.BTN_MY_SERVICES)
+    # tapping the actual decorated button text (square + label, as Telegram sends it back) routes
+    tapped = next(label for label in labels if common.BTN_MY_SERVICES in label)
+    await tg.send(tapped)
     assert any(
         common.MY_SERVICES_TITLE in t or common.NO_SERVICES in t for t in tg.texts()
     ), tg.texts()
+
+
+async def test_lookup_is_emoji_and_square_insensitive() -> None:
+    from aiogram.types import InlineKeyboardMarkup
+
+    from app.handlers.user import keyboard_mode as km
+    from app.ui.buttons import blue
+
+    rows = km.entries_from_markup(InlineKeyboardMarkup(inline_keyboard=[[blue("کیف پول 💳", "m:wallet")]]))
+    # raw, square-prefixed, and square + emoji-stripped (what the send pipeline produces) all match
+    assert km._lookup(rows, "کیف پول 💳") == ("cb", "m:wallet")
+    assert km._lookup(rows, "🔵 کیف پول 💳") == ("cb", "m:wallet")
+    assert km._lookup(rows, "🔵 کیف پول") == ("cb", "m:wallet")
 
 
 async def test_inline_mode_has_no_reply_keyboard(app, tg: TgClient) -> None:
