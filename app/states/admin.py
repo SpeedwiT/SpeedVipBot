@@ -84,3 +84,7 @@ class AdminShell(StatesGroup):
 
 class DiagForm(StatesGroup):
     user = State()
+
+
+class ManagedForm(StatesGroup):
+    capacity = State()
