@@ -33,6 +33,7 @@ INTL_ANCHORS = (("1.1.1.1", 443), ("8.8.8.8", 443), ("google.com", 443))
 DEFAULT_PORT = 443
 POLL_TRIES = 6
 POLL_DELAY = 1.3
+CH_TRIES = 2  # check-host.net request attempts before falling back to a direct probe
 UPTIME_WINDOW = 96  # rolling samples kept per host (≈ a day at 4 checks/hour)
 MANY_CONCURRENCY = 3
 MANY_CAP = 10
@@ -178,19 +179,22 @@ class Target:
 
 
 async def _ch_request(app, host: str, port: int, nodes: tuple[str, ...]) -> tuple[str, dict] | None:
-    """Start a check-tcp job; returns (request_id, {node: meta}) or None on failure."""
+    """Start a check-tcp job; returns (request_id, {node: meta}) or None on failure. Retries a couple
+    of times because check-host.net is often flaky/rate-limited."""
     params = [("host", f"{host}:{port}")] + [("node", n) for n in nodes]
     url = f"{CHECK_HOST}/check-tcp"
-    try:
-        async with app.http.get(url, params=params, headers={"Accept": "application/json"},
-                                timeout=_timeout(15)) as resp:
-            data = await resp.json(content_type=None)
-    except Exception:
-        logger.info("check-host request failed", exc_info=True)
-        return None
-    if not isinstance(data, dict) or not data.get("ok") or not data.get("request_id"):
-        return None
-    return str(data["request_id"]), (data.get("nodes") or {})
+    for attempt in range(CH_TRIES):
+        try:
+            async with app.http.get(url, params=params, headers={"Accept": "application/json"},
+                                    timeout=_timeout(12)) as resp:
+                data = await resp.json(content_type=None)
+            if isinstance(data, dict) and data.get("ok") and data.get("request_id"):
+                return str(data["request_id"]), (data.get("nodes") or {})
+        except Exception:
+            logger.info("check-host request failed (attempt %s)", attempt + 1, exc_info=True)
+        if attempt + 1 < CH_TRIES:
+            await asyncio.sleep(0.8)
+    return None
 
 
 async def _ch_poll(app, request_id: str, want: int) -> dict:
@@ -334,6 +338,15 @@ async def check_international(app) -> Intl:
         request_id, nodes_meta = started
         results = await _ch_poll(app, request_id, want=max(1, len(nodes_meta) - 1))
         for p in parse_results(results, nodes_meta):
+            intl.total += 1
+            if p.ok:
+                intl.reached += 1
+                if p.latency_ms is not None:
+                    lat.append(p.latency_ms)
+    if intl.total == 0:
+        # check-host.net is down → gauge Iran's connectivity by connecting to the anchors directly
+        for host, port in INTL_ANCHORS:
+            p = await _direct_probe(host, port)
             intl.total += 1
             if p.ok:
                 intl.reached += 1
