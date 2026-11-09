@@ -551,3 +551,20 @@ async def test_customer_admin_sees_why_and_can_enter_a_new_server(cadmin, custom
     screen = cadmin.screen()
     assert "توسط سازنده غیرفعال" in screen.text and "تخلف" in screen.text
     assert t.BTN_BL_SUPPORT in screen.labels() and t.BTN_BL_NEW in screen.labels()
+
+
+async def test_delivery_offers_install_choice_when_hosting_enabled(tg, session, app):
+    from app.services.settings import K
+
+    await app.settings.set(K.MANAGED_HOSTING_ENABLED, True)
+    session.add(BotLicensePlan(title="یک ماهه", days=30, price=0))
+    await session.commit()
+    await make_user(session, USER_ID, balance=0)
+    await tg.send(f"/start bl_{BOT_ID}")
+    await tg.click("یک ماهه")
+    await tg.click(t.BTN_SHOP_PAY)
+    text = tg.screen().text
+    assert "چطور راه‌اندازی" in text and "روی سرور ما" in text
+    labels = tg.screen().labels()
+    assert any("نصب روی سرور خودم" in l for l in labels)
+    assert any("میزبانی روی سرور ما" in l for l in labels)
