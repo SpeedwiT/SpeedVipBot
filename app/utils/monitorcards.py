@@ -11,11 +11,56 @@ from __future__ import annotations
 
 import io
 import math
-from datetime import datetime, timezone
+import os
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from app.utils.monitorcard import _auto, _fa, _lat, _ms, raj, vaz
+
+# Color flag emojis come from a system Noto Color Emoji font (installed in the Docker image). When it
+# is missing (e.g. a bare-metal run), the card falls back to a country-code pill, so it never breaks.
+_EMOJI_PATHS = (
+    "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+    "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+    "/usr/share/fonts/google-noto-color-emoji/NotoColorEmoji.ttf",
+    "/usr/share/fonts/truetype/noto-color-emoji/NotoColorEmoji.ttf",
+    "/usr/share/fonts/NotoColorEmoji.ttf",
+)
+_EMOJI_STRIKE = 109  # Noto Color Emoji ships fixed-size bitmap strikes at 109px
+
+
+@lru_cache(maxsize=1)
+def _emoji_font():
+    for p in _EMOJI_PATHS:
+        if os.path.exists(p):
+            try:
+                return ImageFont.truetype(p, _EMOJI_STRIKE)
+            except Exception:
+                continue
+    return None
+
+
+@lru_cache(maxsize=256)
+def _flag_img(cc: str, h: int):
+    """An RGBA image of a country's flag emoji at height `h`, or None when unavailable."""
+    cc = (cc or "").strip().lower()
+    font = _emoji_font()
+    if font is None or len(cc) != 2 or not cc.isascii() or not cc.isalpha():
+        return None
+    try:
+        glyph = chr(0x1F1E6 + ord(cc[0]) - 97) + chr(0x1F1E6 + ord(cc[1]) - 97)
+        tmp = Image.new("RGBA", (_EMOJI_STRIKE * 2, _EMOJI_STRIKE * 2), (0, 0, 0, 0))
+        ImageDraw.Draw(tmp).text((4, 4), glyph, font=font, embedded_color=True)
+        bbox = tmp.getbbox()
+        if not bbox:
+            return None
+        crop = tmp.crop(bbox)
+        w = max(1, round(crop.width * h / crop.height))
+        return crop.resize((w, h), Image.LANCZOS)
+    except Exception:
+        return None
 
 W = 1080
 PAD = 48
@@ -41,6 +86,34 @@ def _intl_color(status):
 
 def _status_fa(status):
     return {"good": "عالی", "degraded": "متوسط", "poor": "ضعیف"}.get(status, "نامشخص")
+
+
+_FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+
+
+def _fa_digits(s: str) -> str:
+    return str(s).translate(_FA_DIGITS)
+
+
+def _tehran_now() -> datetime:
+    """Current time in Iran. Iran has had no DST since 2022, so a fixed +03:30 is always correct and
+    needs no tz database; fall back to it if zoneinfo is unavailable."""
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("Asia/Tehran"))
+    except Exception:
+        return datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=3, minutes=30)))
+
+
+def _jalali_stamp() -> str:
+    """Precise Jalali (Shamsi) date + Iran clock, e.g. ۱۴۰۵/۰۸/۱۹ · ۱۵:۳۴ (Persian digits)."""
+    now = _tehran_now()
+    try:
+        import jdatetime
+        jd = jdatetime.datetime.fromgregorian(datetime=now)
+        return _fa_digits(jd.strftime("%Y/%m/%d · %H:%M"))
+    except Exception:
+        return _fa_digits(now.strftime("%Y/%m/%d · %H:%M"))
 
 
 def _png(img) -> bytes:
@@ -89,7 +162,7 @@ def render_aurora(title: str, subtitle: str, reports: list, intl=None, *, brand:
     reports = reports or []
     rows = max(1, math.ceil(len(reports) / 2))
     hero_h = 250
-    ch, cgap = 150, 18
+    ch, cgap = 158, 18
     H = 200 + (hero_h + 40) + rows * (ch + cgap) + 70
 
     base = _vgrad((W, H), (26, 20, 54), (10, 12, 30)).convert("RGBA")
@@ -99,9 +172,10 @@ def render_aurora(title: str, subtitle: str, reports: list, intl=None, *, brand:
     d = ImageDraw.Draw(base)
     x0, x1 = PAD, W - PAD
 
-    # header
-    _lat(d, (x0, 42), f"{brand} · LIVE MONITOR · IRAN", 26, (200, 205, 235), True, "la")
-    _lat(d, (x1, 46), datetime.now(timezone.utc).strftime("%Y-%m-%d · %H:%M UTC"), 22, DIM, False, "ra")
+    # header — brand (admin's bot name) + Jalali date & Iran time
+    _auto(d, (x0, 40), brand, 26, (205, 210, 240), True, "la")
+    _fa(d, (x1, 40), _jalali_stamp(), 24, (205, 210, 240), True, "ra")
+    _fa(d, (x1, 74), "به‌وقت ایران · مانیتورینگ زنده", 18, DIM, False, "ra")
     _auto(d, (x0, 74), title or (reports[0].country if reports else "—"), 52, FG, True, "la")
     if subtitle:
         _auto(d, (x0, 140), subtitle, 26, MUTE, False, "la")
@@ -138,9 +212,12 @@ def render_aurora(title: str, subtitle: str, reports: list, intl=None, *, brand:
         ty = gy + rr * (ch + cgap)
         _glass(base, (tx, ty, tx + gw, ty + ch), radius=22, fill=(255, 255, 255, 16))
         dot = GREEN if rep.up else RED
-        # status dot + country-code pill (left)
+        # status dot + flag (color emoji) or country-code pill (left)
         d.ellipse((tx + 24, ty + 26, tx + 42, ty + 44), fill=dot)
-        if rep.cc:
+        flag = _flag_img(rep.cc, 30)
+        if flag is not None:
+            base.alpha_composite(flag, (int(tx + 56), int(ty + 22)))
+        elif rep.cc:
             pill = rep.cc.upper()
             pw = raj(22, True).getlength(pill) + 26
             _glass(base, (tx + 56, ty + 24, tx + 56 + pw, ty + 50), radius=9,
@@ -152,26 +229,26 @@ def render_aurora(title: str, subtitle: str, reports: list, intl=None, *, brand:
         if rep.count:
             sub = f"{sub} · {rep.count} کانفیگ" if sub else f"{rep.count} کانفیگ"
         _auto(d, (tx + gw - 24, ty + 60), _truncate(sub, vaz(19, False), gw - 48), 19, DIM, False, "ra")
-        # big ping + uptime
+        # big ping + uptime (uptime sits lower so it never touches the inbound name above)
         ping = rep.iran_avg
-        _lat(d, (tx + 24, ty + 82), _ms(ping), 44, _lat_color(ping) if rep.up else RED, True, "la")
+        _lat(d, (tx + 24, ty + 80), _ms(ping), 40, _lat_color(ping) if rep.up else RED, True, "la")
         up_s = f"uptime {rep.uptime:.0f}%" if rep.uptime is not None else ("online" if rep.up else "offline")
-        _lat(d, (tx + 26, ty + 126), up_s, 18, MUTE, False, "lm")
-        # uptime bar (bottom-right)
+        _lat(d, (tx + 26, ty + 138), up_s, 18, MUTE, False, "lm")
+        # uptime bar (bottom-right, aligned with the uptime label)
         upf = (rep.uptime or (100 if rep.up else 0)) / 100
         bx0, bx1 = tx + gw - 210, tx + gw - 24
-        d.rounded_rectangle((bx0, ty + 118, bx1, ty + 130), radius=6, fill=(255, 255, 255, 40))
+        d.rounded_rectangle((bx0, ty + 132, bx1, ty + 144), radius=6, fill=(255, 255, 255, 40))
         if upf > 0:
-            d.rounded_rectangle((bx0, ty + 118, bx0 + (bx1 - bx0) * max(0.05, min(1, upf)), ty + 130),
+            d.rounded_rectangle((bx0, ty + 132, bx0 + (bx1 - bx0) * max(0.05, min(1, upf)), ty + 144),
                                 radius=6, fill=dot)
 
     out = base.convert("RGB")
     d2 = ImageDraw.Draw(out)
-    _lat(d2, (x0, H - 44), brand, 22, DIM, True, "la")
+    _auto(d2, (x0, H - 44), brand, 22, DIM, True, "la")
     _lat(d2, (x1, H - 44), "check-host.net · from Iran only", 20, DIM, False, "ra")
     return _png(out)
 
 
-# Public entry point (what handlers call).
-def render(title: str, subtitle: str, reports: list, intl=None) -> bytes:
-    return render_aurora(title, subtitle, reports, intl)
+# Public entry point (what handlers call). `brand` is the admin's bot/shop name.
+def render(title: str, subtitle: str, reports: list, intl=None, *, brand: str = "SPEEDVIPBOT") -> bytes:
+    return render_aurora(title, subtitle, reports, intl, brand=brand or "SPEEDVIPBOT")

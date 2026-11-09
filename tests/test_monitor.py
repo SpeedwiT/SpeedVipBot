@@ -76,6 +76,25 @@ def test_inbound_name_and_detection():
     assert geo.flag("de") == "🇩🇪"
 
 
+def test_parse_subscription_plain_and_base64():
+    import base64 as _b64
+    links = (
+        "vless://a@de.host.com:443?type=ws#%F0%9F%87%A9%F0%9F%87%AA%20Germany-Reality\n"
+        "vless://a@nl.host.com:2096#Netherlands-WS\n"
+        "trojan://p@de.host.com:443#%F0%9F%87%A9%F0%9F%87%AA%20Germany-Reality\n"  # dup (host+name)
+    )
+    # plain text
+    t1 = m.parse_subscription(links)
+    hosts = {t.host for t in t1}
+    assert hosts == {"de.host.com", "nl.host.com"}  # duplicate collapsed
+    de = next(t for t in t1 if t.host == "de.host.com")
+    assert de.cc == "de" and de.inbound == "🇩🇪 Germany-Reality"
+    # base64-wrapped (xray style)
+    t2 = m.parse_subscription(_b64.b64encode(links.encode()).decode())
+    assert {t.host for t in t2} == hosts
+    assert m.parse_subscription("") == []
+
+
 def test_group_targets_by_server():
     rows = [
         # one account with two inbounds on two servers

@@ -55,10 +55,17 @@ def panel_caption(name: str, reports: list, intl) -> str:
     )
 
 
+async def _brand(app: App) -> str:
+    """The brand printed on the card — the admin's configured bot/shop name."""
+    from app.services.settings import K
+    return str(await app.settings.get(K.QR_BRAND_NAME) or await app.settings.get(K.SHOP_NAME) or "SpeedVipBot")
+
+
 async def _card(app: App, name: str, subtitle: str, reports: list, intl) -> bytes | None:
     try:
         from app.utils.monitorcards import render
-        return await asyncio.to_thread(render, name, subtitle, reports, intl)
+        brand = await _brand(app)
+        return await asyncio.to_thread(render, name, subtitle, reports, intl, brand=brand)
     except Exception:
         logger.warning("monitor card render failed", exc_info=True)
         return None
@@ -77,7 +84,7 @@ async def cb_panel(call: CallbackQuery, callback_data: MonCB, app: App, session:
     if panel is None:
         await cb_section(call, app, session)
         return
-    targets = await monitor.panel_targets(session, panel)
+    targets = await monitor.panel_targets(app, session, panel)
     if not targets:
         await call.answer(t.NO_HOST, show_alert=True)
         return
@@ -101,7 +108,7 @@ async def cb_all(call: CallbackQuery, app: App, session: AsyncSession) -> None:
     intl = await monitor.check_international(app)
     lines = [t.INTL_ROW.format(status=_INTL.get(intl.status, t.NONE), ms=_ms(intl.avg_ms))]
     for panel in panels[:12]:
-        targets = await monitor.panel_targets(session, panel)
+        targets = await monitor.panel_targets(app, session, panel)
         reports = await monitor.check_many(app, targets) if targets else []
         up = sum(1 for r in reports if r.up)
         dot = "🟢" if up and up == len(reports) else ("🟡" if up else "🔴")

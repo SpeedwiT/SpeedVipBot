@@ -402,25 +402,125 @@ def group_targets(rows: "list[tuple[str | None, list[str] | None]]") -> list[Tar
     return out
 
 
-async def panel_targets(session, panel) -> list[Target]:
-    """The servers users actually connect to behind a panel — one Target per CONFIG host, with the
-    auto-detected country and inbound name. Falls back to the panel host when there are no configs."""
+def parse_subscription(text: str) -> list[Target]:
+    """Parse a subscription body (base64 blob or plain newline list of config links) into one Target
+    per inbound/location, reading the inbound name from each link's '#remark' and the country from it.
+    Pure, so it is unit-tested. Deduplicates by (host, inbound)."""
+    body = (text or "").strip()
+    if not body:
+        return []
+    # xray subscriptions are usually base64 of the newline-joined links
+    if "://" not in body:
+        with contextlib.suppress(Exception):
+            pad = body.replace("\n", "").replace("\r", "")
+            decoded = base64.b64decode(pad + "=" * (-len(pad) % 4)).decode("utf-8", "replace")
+            if "://" in decoded:
+                body = decoded
+    from app.services import geo
+
+    seen: set[tuple[str, str]] = set()
+    out: list[Target] = []
+    for line in body.splitlines():
+        line = line.strip()
+        if "://" not in line:
+            continue
+        host, _ = extract_host(line)
+        if not host:
+            continue
+        inbound = inbound_name(line)
+        key = (host, inbound)
+        if key in seen:
+            continue
+        seen.add(key)
+        cc, country, flag = geo.detect(inbound, host=host)
+        out.append(Target(target=line, host=host, cc=cc, country=country, flag=flag,
+                          inbound=inbound, count=1))
+    out.sort(key=lambda t: (t.country == "", t.host))
+    return out
+
+
+async def _fetch_text(app, url: str) -> str:
+    headers = {"User-Agent": "v2rayNG/1.8.5", "Accept": "*/*"}
+    with contextlib.suppress(Exception):
+        async with app.http.get(url, headers=headers, timeout=_timeout(12), allow_redirects=True) as resp:
+            return await resp.text()
+    return ""
+
+
+async def subscription_targets(app, sub_url: str) -> list[Target]:
+    """Fetch a subscription URL and return one Target per inbound/location it contains. Best-effort:
+    returns [] when the sub can't be fetched or parsed (caller falls back)."""
+    if not sub_url or "://" not in sub_url:
+        return []
+    return parse_subscription(await _fetch_text(app, sub_url))[:MANY_CAP]
+
+
+async def _panel_inbound_targets(app, panel) -> list[Target]:
+    """Every ENABLED inbound of the panel, by its name (and port), when we can't read a subscription.
+    Host falls back to the panel host (same server for 3x-ui/single-node panels)."""
+    from app.services import geo
+
+    out: list[Target] = []
+    p_host, _ = extract_host(panel.base_url)
+    with contextlib.suppress(Exception):
+        from app.services.panels import get_client
+        client = get_client(panel, app)
+        selected = _selected_inbound_ids(panel)
+        for ib in await client.list_inbounds():
+            if selected and str(ib.id) not in selected:
+                continue
+            cc, country, flag = geo.detect(ib.name, host=p_host)
+            out.append(Target(target=f"{p_host}:{ib.port or DEFAULT_PORT}", host=p_host,
+                              cc=cc, country=country, flag=flag, inbound=ib.name, count=1))
+    return out[:MANY_CAP]
+
+
+def _selected_inbound_ids(panel) -> set[str]:
+    """The inbound ids the panel was configured to use (the 'ticked' inbounds), if any."""
+    opts = getattr(panel, "options", None) or {}
+    ids = opts.get("inbound_ids") if isinstance(opts, dict) else None
+    return {str(i) for i in ids} if isinstance(ids, list) else set()
+
+
+async def panel_targets(app, session, panel) -> list[Target]:
+    """One Target per ENABLED inbound/location of the panel, by inbound name + flag. Reads a live
+    subscription (which renders exactly the ticked inbounds) first; then the panel's inbound list;
+    then stored configs; finally the panel host. Always auto-detects country + flag."""
     from sqlalchemy import select as _select
 
     from app.db.models import VpnAccount
 
+    # 1) a representative account's live subscription — the panel's real enabled inbounds, with remarks
+    sub = (await session.execute(
+        _select(VpnAccount.sub_url).where(VpnAccount.panel_id == panel.id,
+                                          VpnAccount.sub_url.is_not(None)).limit(1)
+    )).scalar_one_or_none()
+    if sub:
+        targets = await subscription_targets(app, sub)
+        if targets:
+            return targets
+
+    # 2) ask the panel for its inbound list directly
+    targets = await _panel_inbound_targets(app, panel)
+    if targets:
+        return targets
+
+    # 3) stored config links grouped by server
     rows = (await session.execute(
         _select(VpnAccount.sub_url, VpnAccount.links).where(VpnAccount.panel_id == panel.id)
     )).all()
     out = group_targets([(r[0], r[1]) for r in rows])[:MANY_CAP]
-    if not out:  # no configs stored → monitor the panel host itself
-        p_host, _ = extract_host(panel.base_url)
-        if p_host:
-            from app.services import geo
-            cc, country, flag = geo.detect(panel.name, host=p_host)
-            out.append(Target(target=panel.base_url, host=p_host, cc=cc, country=country,
-                              flag=flag, inbound=str(panel.name or ""), count=0))
-    return out
+    if out:
+        return out
+
+    # 4) nothing stored yet → the panel host itself
+    p_host, _ = extract_host(panel.base_url)
+    if p_host:
+        from app.services import geo
+        cc, country, flag = geo.detect(panel.name, host=p_host)
+        return [Target(target=panel.base_url, host=p_host, cc=cc, country=country,
+                       flag=flag, inbound=str(panel.name or ""), count=0)]
+    return []
 
 
 async def _resolve_ip(host: str) -> str | None:
