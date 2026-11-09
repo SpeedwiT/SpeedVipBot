@@ -28,6 +28,7 @@ from app.services.notify import notify_admins
 from app.services.purchase import create_service
 from app.services.settings import K
 from app.services.wallet import InsufficientBalance, change_balance, create_invoice
+from app.states.botlicense import HostForm
 from app.texts import botlicense as t
 from app.texts import common
 from app.ui.buttons import Kb, blue, green
@@ -251,6 +252,19 @@ async def service_view(app: App, session: AsyncSession, service: Service) -> tup
     if first is not None and service.status != ServiceStatus.SUSPENDED.value:
         markup.row(green(t.BTN_SVC_RENEW, ServiceCB(kind=KIND.value, id=service.id, action="renew")))
     markup.row(blue(t.BTN_SVC_GUIDE, ServiceCB(kind=KIND.value, id=service.id, action="guide")))
+    # Offer "host it on our server" when the add-on is on, the license is active, and it isn't hosted yet.
+    from app.db.models import ManagedBot
+    from app.db.models import managed as mstates
+    from app.services import managed as msvc
+    if first is not None and service.status != ServiceStatus.SUSPENDED.value and await msvc.enabled(app):
+        hosted = await session.scalar(
+            select(ManagedBot).where(ManagedBot.service_id == service.id,
+                                     ManagedBot.status != mstates.STATUS_REMOVED).limit(1)
+        )
+        if hosted is None:
+            markup.row(green(t.BTN_SVC_HOST, ServiceCB(kind=KIND.value, id=service.id, action="host")))
+        else:
+            markup.row(blue(t.BTN_SVC_HOSTED, ServiceCB(kind=KIND.value, id=service.id, action="host")))
     markup.back(MenuCB(action="services"))
     return text, markup.markup()
 
@@ -276,6 +290,79 @@ async def cb_guide(call: CallbackQuery, callback_data: ServiceCB, app: App, sess
     first = next((c for c in codes if not c.renewal), codes[0])
     markup = Kb().back(ServiceCB(kind=KIND.value, id=service.id)).markup()
     await render(call, app, delivery_text(app, first), markup)
+
+
+@router.callback_query(ServiceCB.filter((F.kind == KIND.value) & (F.action == "host")))
+async def cb_host(call: CallbackQuery, callback_data: ServiceCB, app: App, session: AsyncSession, user: User,
+                  state: FSMContext) -> None:
+    """Customer asks the seller to host this bot-license's bot on the seller's server."""
+    from app.db.models import ManagedBot
+    from app.db.models import managed as mstates
+    from app.services import managed as msvc
+
+    await state.clear()
+    service = await _own_service(session, user, callback_data.id)
+    if service is None or service.status == ServiceStatus.SUSPENDED.value:
+        await call.answer(t.NOT_YOURS, show_alert=True)
+        return
+    if not await msvc.enabled(app):
+        await call.answer(t.HOST_DISABLED, show_alert=True)
+        return
+    hosted = await session.scalar(
+        select(ManagedBot).where(ManagedBot.service_id == service.id,
+                                 ManagedBot.status != mstates.STATUS_REMOVED).limit(1)
+    )
+    if hosted is not None:
+        await call.answer(t.HOST_ALREADY.format(status=t.HOST_STATUS_FA.get(hosted.status, hosted.status)),
+                          show_alert=True)
+        return
+    if await msvc.at_capacity(app, session):
+        await call.answer(t.HOST_FULL, show_alert=True)
+        return
+    await state.update_data(host_service=service.id)
+    await state.set_state(HostForm.token)
+    await render(call, app, t.HOST_PROMPT, Kb().back(ServiceCB(kind=KIND.value, id=service.id)).markup())
+
+
+@router.message(HostForm.token, F.text)
+async def host_token(message: Message, state: FSMContext, app: App, session: AsyncSession, user: User) -> None:
+    from app.db.models import managed as mstates
+    from app.services import managed as msvc
+
+    data = await state.get_data()
+    service = await _own_service(session, user, int(data.get("host_service") or 0))
+    if service is None:
+        await state.clear()
+        return
+    try:
+        bot_id, username = await msvc.validate_token(app, message.text or "")
+    except msvc.ManagedError:
+        await message.answer(t.HOST_BAD_TOKEN)
+        return
+    codes = await bl.service_codes(session, service.id)
+    bound = bl.service_bot(codes)
+    if bound is not None and bound.bound_bot_id and bot_id and int(bound.bound_bot_id) != int(bot_id):
+        await message.answer(t.HOST_WRONG_BOT)
+        return
+    await state.clear()
+    if await msvc.at_capacity(app, session):
+        await message.answer(t.HOST_FULL)
+        return
+    code = next((c.code for c in codes if not c.renewal), (codes[0].code if codes else None))
+    m = await msvc.create(
+        app, session, token=(message.text or "").strip(), admin_telegram_id=user.id,
+        bot_id=int(bot_id or 0), bot_username=username, owner_id=user.id, service_id=service.id,
+        license_id=(bound.id if bound else None), license_code=code,
+    )
+    if msvc.agent_ready(app):
+        import contextlib
+        with contextlib.suppress(OSError):
+            await msvc.provision(app, m, by=user.id)
+    else:
+        m.status = mstates.STATUS_PENDING
+    await message.answer(t.HOST_DONE.format(status=t.HOST_STATUS_FA.get(m.status, m.status)),
+                         reply_markup=Kb().row(blue(common.BTN_VIEW_SERVICE,
+                                                    ServiceCB(kind=KIND.value, id=service.id))).markup())
 
 
 @router.callback_query(ServiceCB.filter((F.kind == KIND.value) & (F.action == "renew")))
