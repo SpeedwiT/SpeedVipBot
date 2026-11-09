@@ -74,6 +74,23 @@ async def test_remove_flow(app, session, admin: TgClient, control):
     assert any(json.loads(p.read_text())["action"] == "remove" for p in (control / "jobs").glob("*.json"))
 
 
+async def test_add_bot_flow(app, session, admin: TgClient, control, monkeypatch):
+    async def fake_validate(_app, _tok):
+        return 7654321098, "new_cust"
+
+    monkeypatch.setattr(managed, "validate_token", fake_validate)
+    await admin.click_data(AdminCB(section="managed"))
+    await admin.click_data(MgCB(action="new"))
+    await admin.send(TOKEN)
+    await admin.send("888")
+    from sqlalchemy import select
+    rows = (await session.execute(select(ManagedBot))).scalars().all()
+    created = [m for m in rows if m.admin_telegram_id == 888 and m.bot_username == "new_cust"]
+    assert created, rows
+    assert managed.decrypt_token(app, created[0]) == TOKEN
+    assert list((control / "jobs").glob("*.json")), "provision job queued"
+
+
 async def test_capacity_input(app, session, admin: TgClient, control):
     await admin.click_data(AdminCB(section="managed"))
     await admin.click_data(MgCB(action="capacity"))

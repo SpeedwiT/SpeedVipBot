@@ -120,6 +120,68 @@ async def capacity_input(message: Message, state: FSMContext, app: App, session:
     await show_section(message, app, session)
 
 
+@router.callback_query(MgCB.filter(F.action == "new"))
+async def cb_new(call: CallbackQuery, state: FSMContext, app: App, session: AsyncSession) -> None:
+    if await managed.at_capacity(app, session):
+        await call.answer(t.NEW_CAP_FULL, show_alert=True)
+        return
+    await state.set_state(ManagedForm.token)
+    await render(call, app, t.NEW_TOKEN, back_only())
+
+
+@router.message(ManagedForm.token, F.text)
+async def new_token(message: Message, state: FSMContext, app: App) -> None:
+    try:
+        bot_id, username = await managed.validate_token(app, message.text or "")
+    except managed.ManagedError:
+        await message.answer(t.NEW_TOKEN_BAD)
+        return
+    await state.update_data(token=(message.text or "").strip(), bot_id=bot_id, username=username)
+    await state.set_state(ManagedForm.admin)
+    await message.answer(t.NEW_ADMIN.format(username=esc(username or str(bot_id))))
+
+
+@router.message(ManagedForm.admin, F.text)
+async def new_admin(message: Message, state: FSMContext, app: App, session: AsyncSession) -> None:
+    raw = (message.text or "").strip().translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789"))
+    if not raw.lstrip("-").isdigit():
+        await message.answer(t.NEW_ADMIN_BAD)
+        return
+    data = await state.get_data()
+    await state.clear()
+    if await managed.at_capacity(app, session):
+        await message.answer(t.NEW_CAP_FULL)
+        await show_section(message, app, session)
+        return
+    m = await managed.create(
+        app, session, token=data["token"], admin_telegram_id=int(raw),
+        bot_id=int(data.get("bot_id") or 0), bot_username=str(data.get("username") or ""),
+    )
+    if managed.agent_ready(app):
+        with contextlib.suppress(OSError):
+            await managed.provision(app, m, by=message.from_user.id)
+    await message.answer(t.NEW_DONE)
+    await cb_bot_render(message, app, session, m)
+
+
+async def cb_bot_render(event, app: App, session: AsyncSession, m: ManagedBot) -> None:
+    """Render one hosted bot's view for a Message or CallbackQuery (shared by new/open)."""
+    owner = ""
+    if m.owner_id:
+        u = await session.get(User, m.owner_id)
+        owner = f"<code>{u.id}</code> {esc(u.full_name or '')}" if u else f"<code>{m.owner_id}</code>"
+    seen = t.SEEN_LINE.format(seen=jdate(m.last_seen_at, app.config.tz)) if m.last_seen_at else t.NO_SEEN
+    text = t.VIEW.format(
+        name=esc(m.bot_username or m.slug),
+        status=t.STATUS_FA.get(m.status, m.status),
+        err=t.ERR_LINE.format(err=esc((m.last_error or "")[:200])) if m.last_error else "",
+        username=f"@{esc(m.bot_username)}" if m.bot_username else "—",
+        bot_id=m.bot_id or "—", admin=m.admin_telegram_id, db=esc(m.db_name),
+        owner=owner or "—", created=jdate(m.created_at, app.config.tz), seen=seen,
+    )
+    await render(event, app, text, bot_view(m))
+
+
 @router.callback_query(MgCB.filter(F.action == "bot"))
 async def cb_bot(call: CallbackQuery, callback_data: MgCB, app: App, session: AsyncSession) -> None:
     m = await _get(session, callback_data.id)
@@ -129,20 +191,7 @@ async def cb_bot(call: CallbackQuery, callback_data: MgCB, app: App, session: As
     st = managed.read_status(app, m.slug)
     if st is not None:
         managed.apply_status(m, st)
-    owner = ""
-    if m.owner_id:
-        u = await session.get(User, m.owner_id)
-        owner = f"<code>{u.id}</code> {esc(u.full_name or '')}" if u else f"<code>{m.owner_id}</code>"
-    seen = t.SEEN_LINE.format(seen=jdate(m.last_seen_at, app.config.tz)) if m.last_seen_at else t.NO_SEEN
-    text = t.VIEW.format(
-        name=esc(m.bot_username or m.slug),
-        status=t.STATUS_FA.get(m.status, m.status),
-        err=t.ERR_LINE.format(err=esc(m.last_error[:200])) if m.last_error else "",
-        username=f"@{esc(m.bot_username)}" if m.bot_username else "—",
-        bot_id=m.bot_id or "—", admin=m.admin_telegram_id, db=esc(m.db_name),
-        owner=owner or "—", created=jdate(m.created_at, app.config.tz), seen=seen,
-    )
-    await render(call, app, text, bot_view(m))
+    await cb_bot_render(call, app, session, m)
 
 
 async def _control(call: CallbackQuery, app: App, session: AsyncSession, bot_id: int, fn) -> None:

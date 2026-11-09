@@ -31,6 +31,8 @@ class ManagedBot(TimestampMixin, Base):
     token_enc: Mapped[str] = mapped_column(Text)  # Fernet-encrypted BOT_TOKEN
     admin_telegram_id: Mapped[int] = mapped_column(BigInteger)  # the customer's own admin id
     db_name: Mapped[str] = mapped_column(String(64))  # per-tenant postgres database
+    env_enc: Mapped[str | None] = mapped_column(Text)  # Fernet-encrypted generated secrets (reused on restart)
+    license_code: Mapped[str | None] = mapped_column(Text)  # the license this hosted bot runs under
 
     # lifecycle: what the agent reports vs. what we want it to be
     status: Mapped[str] = mapped_column(String(16), index=True, default="pending", server_default="pending")

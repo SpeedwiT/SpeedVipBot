@@ -30,6 +30,7 @@ def section(bots: list[ManagedBot], *, enabled: bool, cap: str) -> InlineKeyboar
     for b in bots:
         name = b.bot_username or b.slug
         kb.row(blue(fit(f"{dot(b.status)} {name}", 34), MgCB(action="bot", id=b.id)))
+    kb.row(green(t.BTN_NEW, MgCB(action="new")))
     kb.row(green(t.BTN_TOGGLE_ON if enabled else t.BTN_TOGGLE_OFF, MgCB(action="toggle")))
     kb.row(blue(t.BTN_CAPACITY.format(cap=cap), MgCB(action="capacity")),
            blue(t.BTN_REFRESH, MgCB(action="refresh")))
