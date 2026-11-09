@@ -132,6 +132,9 @@ class K:
     SITE_BOTTOM_NAV = "site_bottom_nav"  # website: show the glassy mobile bottom navigation bar
     MONITOR_CARD_STYLE = "monitor_card_style"  # monitoring image style: intel | cyber | mono | pro
     KEYBOARD_MODE = "keyboard_mode"  # main-menu buttons: inline (glass) | reply (persistent under keyboard)
+    MANAGED_HOSTING_ENABLED = "managed_hosting_enabled"  # sell "we host your bot on our server"
+    MANAGED_CAPACITY = "managed_capacity"  # max hosted bots (0 = unlimited)
+    MANAGED_IMAGE = "managed_image"  # docker image the agent runs for tenants ("" = the seller's own)
 
     # ---- backups (feature H) ----
     BACKUP_AUTO_ENABLED = "backup_auto_enabled"  # worker creates backups automatically
@@ -271,6 +274,9 @@ DEFAULTS: dict[str, Any] = {
     K.SITE_BOTTOM_NAV: True,
     K.MONITOR_CARD_STYLE: "intel",
     K.KEYBOARD_MODE: "inline",
+    K.MANAGED_HOSTING_ENABLED: False,
+    K.MANAGED_CAPACITY: 0,
+    K.MANAGED_IMAGE: "",
     K.BACKUP_AUTO_ENABLED: True,
     K.BACKUP_INTERVAL_HOURS: 24,
     K.BACKUP_KEEP: 10,

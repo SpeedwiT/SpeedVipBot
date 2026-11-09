@@ -10,6 +10,7 @@ from app.db.models.finance import (
     WalletTransaction,
 )
 from app.db.models.license import BotLicenseActivation, BotLicensePlan, IssuedBotLicense
+from app.db.models.managed import ManagedBot
 from app.db.models.service import (
     DomainOrder,
     ResellerAccount,
@@ -42,6 +43,7 @@ __all__ = [
     "ForceJoinChannel",
     "Invoice",
     "IssuedBotLicense",
+    "ManagedBot",
     "Panel",
     "PaymentCard",
     "Product",
