@@ -38,7 +38,7 @@ def get_routers() -> list[Router]:
     from app.handlers.admin import virtual as admin_virtual
     from app.handlers.admin import vpn as admin_vpn
     from app.handlers.admin import vps as admin_vps
-    from app.handlers.user import ai, botshop, domain, kyc, referral, reseller, start, support, tutorials, virtual, vpn, vps, wallet
+    from app.handlers.user import ai, botshop, domain, keyboard_mode, kyc, referral, reseller, start, support, tutorials, virtual, vpn, vps, wallet
 
     return [
         botlicense.router,
@@ -73,6 +73,7 @@ def get_routers() -> list[Router]:
         admin_diagnostics.router,
         admin_menu_toggle.router,
         admin_restart.router,
+        keyboard_mode.router,  # must run before the other user text handlers to catch menu taps
         botshop.router,
         kyc.router,
         wallet.router,

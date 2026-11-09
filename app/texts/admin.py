@@ -347,6 +347,12 @@ BTN_FJ_ON = "عضویت اجباری: روشن ✅"
 BTN_FJ_OFF = "عضویت اجباری: خاموش ❌"
 BTN_SET_COLORS = "حالت رنگ دکمه‌ها 🌈"
 BTN_SET_REMINDERS = "یادآوری انقضا ⏰"
+BTN_KB_REPLY = "دکمه‌ها: زیر کیبورد ⌨️"      # current state = reply; tap to switch to glass
+BTN_KB_INLINE = "دکمه‌ها: شیشه‌ای ✨"        # current state = inline; tap to switch to reply
+KB_MODE_REPLY_TOAST = "⌨️ دکمه‌های منوی اصلی به زیر کیبورد منتقل شد."
+KB_MODE_INLINE_TOAST = "✨ دکمه‌ها به حالت شیشه‌ای (اینلاین) برگشت."
+KB_MODE_REPLY_APPLIED = "⌨️ از این پس دکمه‌های منوی اصلی زیر کیبورد نمایش داده می‌شوند."
+KB_MODE_INLINE_APPLIED = "✨ حالت شیشه‌ای فعال شد."
 BTN_SETTINGS_BACK = "بازگشت به تنظیمات ⏮"
 
 SETTINGS_HOME = (

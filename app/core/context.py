@@ -43,6 +43,7 @@ class App:
     redis: Redis
     queue: JobQueue | None = None  # arq pool; None in tests or when Redis queue is unavailable
     fsm_storage: Any = None  # the dispatcher's FSM storage (troubleshooting reads/resets a user's form state)
+    dp: Any = None  # the Dispatcher (used to re-dispatch reply-keyboard taps as menu callbacks)
     _http: aiohttp.ClientSession | None = field(default=None, repr=False)
     _admins: frozenset[int] = field(default=frozenset(), repr=False)
     _admins_at: float = field(default=0.0, repr=False)
