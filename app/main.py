@@ -25,7 +25,7 @@ async def main() -> None:
     config = get_settings()
     setup_logging(config.log_level)
 
-    redis = Redis.from_url(config.redis_url())
+    redis = Redis.from_url(config.redis_url(), **config.redis_kwargs())
     storage = RedisStorage(redis=redis, key_builder=DefaultKeyBuilder(with_destiny=True))
     engine = create_engine(config)
     queue = await create_pool(redis_settings(config))
@@ -48,6 +48,11 @@ async def main() -> None:
         watcher = license_watch.start(app, bot)  # online license checks / the seller's public IP
         logger.info("Starting polling as @%s", me.username)
         await set_commands(bot, app)
+        # If we just restarted because of an update, report the result to the admin who asked — so an
+        # update always reports back (even though the process that started it is gone), with a changelog.
+        with contextlib.suppress(Exception):
+            from app.handlers.admin.updater import notify_finished
+            await notify_finished(app, bot, me.username)
         await bot.delete_webhook(drop_pending_updates=False)
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:

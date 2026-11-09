@@ -4,6 +4,8 @@ host (see app.services.updater). Only the super admins of .env and creators may 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
 from datetime import datetime
 
 from aiogram import F, Router
@@ -158,3 +160,67 @@ async def cb_confirm(call: CallbackQuery, app: App) -> None:
         await show_section(call, app, t.WRITE_FAILED)
         return
     await render(call, app, t.STARTED, Kb().row(blue(t.BTN_UP_REFRESH, UpCB(action="home"))).markup())
+
+
+logger = logging.getLogger(__name__)
+
+
+async def _ai_changelog(app: App, bot_username: str | None, changes: list[str]) -> str:
+    """A short Persian summary of the commit subjects (features added / bugs fixed), when AI is set up."""
+    from app.services.ai.client import OpenRouterClient
+
+    client = await OpenRouterClient.for_app(app, bot_username=bot_username)
+    prompt = (
+        "این فهرست پیام‌های کامیتِ یک ربات تلگرامِ فروش سرویس است. آن را به فارسیِ روان خلاصه کن: "
+        "«چه قابلیت‌هایی اضافه شده» و «چه باگ‌هایی رفع شده». فقط چند بولت کوتاه فارسی بده (با «•»)، "
+        "بدون اصطلاحات فنی گیت و بدون هش کامیت.\n\n" + "\n".join(changes[:20])
+    )
+    res = await client.complete([{"role": "user", "content": prompt}], max_tokens=400)
+    return (res.content or "").strip()
+
+
+async def _updated_message(app: App, bot_username: str | None, status: updater.AgentStatus) -> str:
+    to = ""
+    if status.latest and status.latest != status.current:
+        to = f" ← <code>{esc(status.latest)}</code>"
+    changes = list(status.changes or [])
+    body, summary = "", ""
+    if changes:
+        with contextlib.suppress(Exception):
+            summary = await _ai_changelog(app, bot_username, changes)
+    if summary:
+        body += t.UPDATED_SUMMARY_HEADER + esc(summary) + "\n"
+    if changes:
+        body += t.UPDATED_CHANGES_HEADER + "".join(t.CHANGE_LINE.format(line=esc(fit(c, 90))) for c in changes[:12])
+    if not body:
+        body = t.UPDATED_NO_CHANGES
+    return t.UPDATED_NOTIFY.format(current=esc(status.current), to=to, body=body)
+
+
+async def notify_finished(app: App, bot, bot_username: str | None = None) -> None:
+    """Called once on startup: if the bot just restarted from an update, tell the admin who asked
+    (and the super admins) the result — so every update reliably reports back, with a changelog."""
+    from app.services.notify import admin_targets, safe_send
+
+    try:
+        done = await updater.finished_pending(app)
+    except Exception:
+        logger.warning("update reconcile failed", exc_info=True)
+        return
+    if not done:
+        return
+    current, status = done
+    if status is None or status.action != "update":
+        return
+    if status.state == "done":
+        text = await _updated_message(app, bot_username, status)
+    else:
+        text = t.FAILED_NOTIFY.format(message=esc(fit(status.message or "—", 600)))
+    who = int(current.get("by") or 0)
+    targets: list[int] = []
+    for uid in ([who] if who else []) + list(await admin_targets(app)):
+        if uid and uid not in targets:
+            targets.append(uid)
+    for uid in targets:
+        with contextlib.suppress(Exception):
+            await safe_send(bot, uid, text)

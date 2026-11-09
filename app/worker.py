@@ -30,6 +30,8 @@ def redis_settings(settings: Settings) -> RedisSettings:
         port=settings.redis_port,
         password=settings.redis_password.get_secret_value() if settings.redis_password else None,
         database=settings.redis_queue_db,
+        conn_timeout=10,
+        conn_retries=5,
     )
 
 
@@ -44,7 +46,7 @@ async def startup(ctx: dict[str, Any]) -> None:
 
     config = get_settings()
     engine = create_engine(config)
-    redis = Redis.from_url(config.redis_url())
+    redis = Redis.from_url(config.redis_url(), **config.redis_kwargs())
     app = build_app(config, create_session_factory(engine), redis, queue=ctx["redis"])
     ctx["engine"] = engine
     ctx["app"] = app
