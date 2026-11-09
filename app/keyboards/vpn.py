@@ -134,6 +134,7 @@ def confirm(nonce: str, *, allow_discount: bool, cancel_cb: CallbackData) -> Inl
 
 
 def delivered(service_id: int, link: str | None) -> InlineKeyboardMarkup:
+    from app.texts import monitor as mon_texts
     kb = Kb()
     if link and len(link) <= COPY_TEXT_LIMIT:
         kb.row(blue(texts.BTN_COPY_SUB, copy_text=link))
@@ -141,6 +142,7 @@ def delivered(service_id: int, link: str | None) -> InlineKeyboardMarkup:
         blue(texts.BTN_VIEW_SERVICE, ServiceCB(kind="vpn", id=service_id, action="view")),
         blue(texts.BTN_TUTORIAL, MenuCB(action="tutorials")),
     )
+    kb.row(green(mon_texts.BTN_USER_MONITOR, ServiceCB(kind="vpn", id=service_id, action="monitor")))
     return kb.row(red(texts.BTN_HOME, MenuCB(action="home"))).markup()
 
 

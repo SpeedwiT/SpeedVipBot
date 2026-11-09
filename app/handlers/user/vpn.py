@@ -1074,8 +1074,10 @@ async def cb_service_monitor(
     service, account = owned
     from app.services import monitor
     from app.texts import monitor as mon_t
-    # every server behind this subscription, grouped by country + inbound name
-    targets = monitor.group_targets([(account.sub_url, account.links)])
+    # every inbound/location of this subscription, by name + flag — read live from the sub itself
+    targets = await monitor.subscription_targets(app, account.sub_url or "")
+    if not targets:  # sub unreachable → fall back to the stored config links / sub host
+        targets = monitor.group_targets([(account.sub_url, account.links)])
     if not targets:
         await _alert(call, mon_t.USER_NO_HOST)
         return
@@ -1095,9 +1097,12 @@ async def cb_service_monitor(
     with contextlib.suppress(Exception):
         import asyncio as _asyncio
 
+        from app.services.settings import K
         from app.utils.monitorcards import render as render_card
         name = str(vpn.display_username(account))
-        card = await _asyncio.to_thread(render_card, name, mon_t.USER_SUBTITLE.format(n=len(reports)), reports, intl)
+        brand = str(await app.settings.get(K.QR_BRAND_NAME) or await app.settings.get(K.SHOP_NAME) or "SpeedVipBot")
+        card = await _asyncio.to_thread(render_card, name, mon_t.USER_SUBTITLE.format(n=len(reports)), reports,
+                                        intl, brand=brand)
     await render(call, app, caption, keyboards.back_to_service(service.id), photo=card)
 
 
