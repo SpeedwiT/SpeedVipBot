@@ -1,0 +1,325 @@
+"""Managed hosting control plane (seller side).
+
+The seller's bot can't run Docker itself (it lives in a container), so — exactly like the in-bot
+updater — it talks to the host agent (`vipbot agent`) through the bind-mounted control directory:
+
+    control/managed/jobs/<job>.json      a request the bot wrote (provision / start / stop / …)
+    control/managed/results/<job>.json   the agent's outcome for that job
+    control/managed/status/<slug>.json   the agent's live state for one hosted bot
+
+The agent provisions a separate container + database per hosted bot (its own token, admin id and DB),
+starts/stops/restarts/removes it and reports health. This module only writes jobs and reads results, so
+it is fully unit-testable without Docker.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.context import App
+from app.db.models import ManagedBot
+from app.db.models import managed as M
+from app.services.settings import K
+
+JOBS, RESULTS, STATUS = "jobs", "results", "status"
+ACTIONS = ("provision", "start", "stop", "restart", "remove", "refresh", "logs", "update")
+TOKEN_RE = re.compile(r"^(\d{5,})?:?[A-Za-z0-9_-]{30,}$")
+
+
+class ManagedError(Exception):
+    pass
+
+
+# --------------------------------------------------------------------------- settings
+
+
+async def enabled(app: App) -> bool:
+    return bool(await app.settings.get(K.MANAGED_HOSTING_ENABLED))
+
+
+async def capacity(app: App) -> int:
+    """Max hosted bots (0 = unlimited)."""
+    try:
+        return int(await app.settings.get(K.MANAGED_CAPACITY) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+async def at_capacity(app: App, session: AsyncSession) -> bool:
+    cap = await capacity(app)
+    if cap <= 0:
+        return False
+    live = await session.scalar(
+        select(func.count(ManagedBot.id)).where(ManagedBot.status != M.STATUS_REMOVED)
+    )
+    return int(live or 0) >= cap
+
+
+# --------------------------------------------------------------------------- control dir
+
+
+def base_dir(app: App) -> Path:
+    return Path(app.config.control_dir) / "managed"
+
+
+def _dir(app: App, name: str) -> Path:
+    d = base_dir(app) / name
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def agent_ready(app: App) -> bool:
+    """The host agent is installed and the control directory is writable."""
+    from app.services import updater
+
+    if not updater.agent_installed(app):
+        return False
+    try:
+        _dir(app, JOBS)
+        return os.access(base_dir(app), os.W_OK)
+    except OSError:
+        return False
+
+
+# --------------------------------------------------------------------------- token
+
+
+def parse_bot_id(token: str) -> int | None:
+    head = (token or "").split(":", 1)[0]
+    return int(head) if head.isdigit() else None
+
+
+def looks_like_token(token: str | None) -> bool:
+    return bool(token) and bool(TOKEN_RE.match(token.strip()))
+
+
+async def validate_token(app: App, token: str) -> tuple[int, str]:
+    """Confirm the customer's token with getMe; returns (bot_id, username). Raises ManagedError."""
+    token = (token or "").strip()
+    if not looks_like_token(token):
+        raise ManagedError("bad-token")
+    url = f"https://api.telegram.org/bot{token}/getMe"
+    try:
+        async with app.http.get(url, timeout=_timeout(12)) as resp:
+            data = await resp.json(content_type=None)
+    except Exception as exc:  # network / parse
+        raise ManagedError("unreachable") from exc
+    if not isinstance(data, dict) or not data.get("ok"):
+        raise ManagedError("rejected")
+    me = data.get("result") or {}
+    return int(me.get("id") or 0), str(me.get("username") or "")
+
+
+def _timeout(total: int):
+    import aiohttp
+    return aiohttp.ClientTimeout(total=total)
+
+
+def encrypt_token(app: App, token: str) -> str:
+    return app.cipher.encrypt(token.strip())
+
+
+def decrypt_token(app: App, managed: ManagedBot) -> str:
+    return app.cipher.decrypt(managed.token_enc)
+
+
+# --------------------------------------------------------------------------- lifecycle
+
+
+def _slug() -> str:
+    return "mb" + secrets.token_hex(5)  # mb + 10 hex, unique enough; checked on insert
+
+
+async def create(
+    app: App,
+    session: AsyncSession,
+    *,
+    token: str,
+    admin_telegram_id: int,
+    bot_id: int,
+    bot_username: str,
+    owner_id: int | None = None,
+    service_id: int | None = None,
+    license_id: int | None = None,
+    site_enabled: bool = False,
+    expires_at: datetime | None = None,
+) -> ManagedBot:
+    """Create a hosted-bot record (status 'pending'); the caller then calls `provision`."""
+    slug = _slug()
+    while await session.scalar(select(ManagedBot.id).where(ManagedBot.slug == slug)):
+        slug = _slug()
+    managed = ManagedBot(
+        owner_id=owner_id,
+        service_id=service_id,
+        license_id=license_id,
+        slug=slug,
+        bot_id=bot_id or parse_bot_id(token),
+        bot_username=bot_username or None,
+        token_enc=encrypt_token(app, token),
+        admin_telegram_id=admin_telegram_id,
+        db_name=f"vipbot_{slug}",
+        status=M.STATUS_PENDING,
+        desired=M.DESIRED_RUNNING,
+        site_enabled=site_enabled,
+        expires_at=expires_at,
+    )
+    session.add(managed)
+    await session.flush()
+    return managed
+
+
+# --------------------------------------------------------------------------- jobs
+
+
+def _write_json(path: Path, data: dict) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)  # atomic
+
+
+async def enqueue(app: App, managed: ManagedBot, action: str, *, by: int = 0, extra: dict | None = None) -> str:
+    """Write a job for the host agent and return its id. For 'provision' the (decrypted) token and
+    per-tenant settings are included so the agent can build the container."""
+    if action not in ACTIONS:
+        raise ValueError(action)
+    job_id = f"{int(time.time())}-{secrets.token_hex(4)}"
+    payload: dict[str, Any] = {
+        "id": job_id,
+        "action": action,
+        "slug": managed.slug,
+        "by": by,
+        "at": int(time.time()),
+    }
+    if action in ("provision", "update"):
+        payload.update(
+            token=decrypt_token(app, managed),
+            admin_id=managed.admin_telegram_id,
+            db_name=managed.db_name,
+            site_enabled=bool(managed.site_enabled),
+            image=str(await app.settings.get(K.MANAGED_IMAGE) or ""),
+        )
+    if extra:
+        payload.update(extra)
+    _write_json(_dir(app, JOBS) / f"{job_id}.json", payload)
+    managed.last_job_id = job_id
+    return job_id
+
+
+async def provision(app: App, managed: ManagedBot, *, by: int = 0) -> str:
+    managed.status = M.STATUS_PROVISIONING
+    managed.desired = M.DESIRED_RUNNING
+    managed.last_error = None
+    return await enqueue(app, managed, "provision", by=by)
+
+
+async def start(app: App, managed: ManagedBot, *, by: int = 0) -> str:
+    managed.desired = M.DESIRED_RUNNING
+    managed.suspended = False
+    return await enqueue(app, managed, "start", by=by)
+
+
+async def stop(app: App, managed: ManagedBot, *, by: int = 0) -> str:
+    managed.desired = M.DESIRED_STOPPED
+    managed.suspended = True
+    return await enqueue(app, managed, "stop", by=by)
+
+
+async def restart(app: App, managed: ManagedBot, *, by: int = 0) -> str:
+    managed.desired = M.DESIRED_RUNNING
+    managed.suspended = False
+    managed.restarts = (managed.restarts or 0) + 1
+    return await enqueue(app, managed, "restart", by=by)
+
+
+async def remove(app: App, managed: ManagedBot, *, by: int = 0) -> str:
+    managed.desired = M.DESIRED_REMOVED
+    managed.status = M.STATUS_REMOVING
+    return await enqueue(app, managed, "remove", by=by)
+
+
+async def refresh(app: App, managed: ManagedBot, *, by: int = 0) -> str:
+    return await enqueue(app, managed, "refresh", by=by)
+
+
+async def logs(app: App, managed: ManagedBot, *, tail: int = 40, by: int = 0) -> str:
+    return await enqueue(app, managed, "logs", by=by, extra={"tail": int(tail)})
+
+
+# --------------------------------------------------------------------------- reading agent output
+
+
+@dataclass
+class Status:
+    slug: str
+    state: str = "unknown"  # running | stopped | error | missing
+    health: str = ""
+    error: str = ""
+    cpu: str = ""
+    mem: str = ""
+    uptime: str = ""
+    at: int = 0
+
+    @property
+    def running(self) -> bool:
+        return self.state == "running"
+
+
+def read_status(app: App, slug: str) -> Status | None:
+    try:
+        data = json.loads((_dir(app, STATUS) / f"{slug}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    return Status(
+        slug=slug,
+        state=str(data.get("state") or "unknown"),
+        health=str(data.get("health") or ""),
+        error=str(data.get("error") or ""),
+        cpu=str(data.get("cpu") or ""),
+        mem=str(data.get("mem") or ""),
+        uptime=str(data.get("uptime") or ""),
+        at=int(data.get("at") or 0),
+    )
+
+
+def read_result(app: App, job_id: str) -> dict | None:
+    try:
+        data = json.loads((_dir(app, RESULTS) / f"{job_id}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+_STATE_TO_STATUS = {
+    "running": M.STATUS_RUNNING,
+    "stopped": M.STATUS_STOPPED,
+    "error": M.STATUS_ERROR,
+    "missing": M.STATUS_REMOVED,
+    "removed": M.STATUS_REMOVED,
+}
+
+
+def apply_status(managed: ManagedBot, status: Status) -> None:
+    """Fold a fresh agent status into the DB row (keeps 'removing'/'provisioning' until resolved)."""
+    mapped = _STATE_TO_STATUS.get(status.state)
+    if mapped:
+        if managed.status == M.STATUS_REMOVING and mapped != M.STATUS_REMOVED:
+            pass  # still tearing down
+        else:
+            managed.status = mapped
+    managed.last_error = status.error or None
+    managed.last_status_at = datetime.now(timezone.utc)
+    if status.running:
+        managed.last_seen_at = datetime.now(timezone.utc)
