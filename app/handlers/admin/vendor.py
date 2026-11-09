@@ -4,6 +4,7 @@ its activation/online status, revoke or move it, plans sold in «خرید ربا
 
 from __future__ import annotations
 
+import contextlib
 import math
 from decimal import Decimal
 
@@ -404,13 +405,18 @@ async def cb_card_action(call: CallbackQuery, callback_data: kb.VdCB, app: App, 
         await state.update_data(vd_card=item.id)
         await render(call, app, t.ASK_REVOKE_REASON, kb.vd_step(skip=True))
         return
+    reactivated = False
     if callback_data.action == "unrevoke":
-        item.revoked, item.revoke_reason, note = False, None, t.ISSUED_UNREVOKED
+        item.revoked, item.revoke_reason, note, reactivated = False, None, t.ISSUED_UNREVOKED, True
     else:
         item.bound_bot_id, item.bound_username, item.bound_at, note = None, None, None, t.ISSUED_UNBOUND
     if item.service_id is not None:
         await bl.recompute_service(session, item.service_id)
     await session.commit()
+    if reactivated and item.buyer_id:
+        from app.services.notify import safe_send
+        with contextlib.suppress(Exception):
+            await safe_send(call.bot, item.buyer_id, t.UNREVOKED_NOTIFY)
     await show_card(call, app, session, item, note)
 
 
@@ -425,7 +431,18 @@ async def _revoke(event: Event, app: App, session: AsyncSession, state: FSMConte
     if item.service_id is not None:
         await bl.recompute_service(session, item.service_id)
     await session.commit()
+    await _notify_buyer_revoked(event, item, reason)
     await show_card(event, app, session, item, t.ISSUED_REVOKED)
+
+
+async def _notify_buyer_revoked(event: Event, item: IssuedBotLicense, reason: str | None) -> None:
+    """Tell the buyer (in this seller's bot) their license was deactivated, with the reason."""
+    if not item.buyer_id:
+        return
+    from app.services.notify import safe_send
+    reason_line = t.REVOKED_REASON_LINE.format(reason=esc(reason)) if reason else ""
+    with contextlib.suppress(Exception):
+        await safe_send(event.bot, item.buyer_id, t.REVOKED_NOTIFY.format(reason=reason_line))
 
 
 @router.message(VendorForm.revoke_reason, F.text, NOT_COMMAND)
