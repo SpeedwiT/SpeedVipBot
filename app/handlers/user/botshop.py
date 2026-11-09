@@ -186,8 +186,23 @@ async def _pay(call: CallbackQuery, callback_data: kb.BsCB, app: App, session: A
         text = t.RENEWED.format(expires=_expiry(app, service), code=item.code)
         markup = Kb().row(blue(t.BTN_BL_STATUS, ServiceCB(kind=KIND.value, id=service_id))).markup()
     else:
-        text = delivery_text(app, item)
-        markup = Kb().row(blue(common.BTN_MY_SERVICES, MenuCB(action="services"))).markup()
+        from app.services import managed as msvc
+        if await msvc.enabled(app):
+            # let the buyer choose how to run it: their own server, or hosted on ours
+            text = t.CHOOSE_INSTALL.format(
+                code=item.code, kind=kb.kind(days),
+                deadline=jdatetime_str(item.activate_before, app.config.tz),
+            )
+            markup = (
+                Kb()
+                .row(green(t.BTN_INSTALL_SELF, ServiceCB(kind=KIND.value, id=service.id, action="guide")))
+                .row(green(t.BTN_INSTALL_HOSTED, ServiceCB(kind=KIND.value, id=service.id, action="host")))
+                .row(blue(common.BTN_MY_SERVICES, MenuCB(action="services")))
+                .markup()
+            )
+        else:
+            text = delivery_text(app, item)
+            markup = Kb().row(blue(common.BTN_MY_SERVICES, MenuCB(action="services"))).markup()
     await render(call, app, text, markup)
     bot_line = ""
     if bound is not None:
@@ -256,7 +271,7 @@ async def service_view(app: App, session: AsyncSession, service: Service) -> tup
     from app.db.models import ManagedBot
     from app.db.models import managed as mstates
     from app.services import managed as msvc
-    if first is not None and service.status != ServiceStatus.SUSPENDED.value and await msvc.enabled(app):
+    if service.status != ServiceStatus.SUSPENDED.value and await msvc.enabled(app):
         hosted = await session.scalar(
             select(ManagedBot).where(ManagedBot.service_id == service.id,
                                      ManagedBot.status != mstates.STATUS_REMOVED).limit(1)
