@@ -29,6 +29,10 @@ class VendorForm(StatesGroup):
     address = State()  # license server domain / address
 
 
+class HostForm(StatesGroup):
+    token = State()  # customer asks the seller to host this bot: paste the bot token
+
+
 class WebsiteForm(StatesGroup):
     """Admin «وب‌سایت» section."""
 
