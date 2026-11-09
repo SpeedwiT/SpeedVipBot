@@ -150,7 +150,9 @@ def admin_home(*, vendor: bool = False, creator: bool = False) -> InlineKeyboard
 
     kb = Kb()
     if vendor:
+        from app.texts import managed as managed_texts
         kb.row(red(bl.BTN_CR_PANEL, AdminCB(section="vendor")))
+        kb.row(red(managed_texts.BTN_MANAGED, AdminCB(section="managed")))
     elif creator:
         kb.row(red(bl.BTN_CR_PANEL, BlCB(action="creator")))
     return (
