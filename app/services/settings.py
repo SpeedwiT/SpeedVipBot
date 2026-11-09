@@ -131,6 +131,7 @@ class K:
     SITE_STATS = "site_stats"  # website hero stats: {"uptime": "99.9", "orders": 0, "users": 0, "auto": true}
     SITE_BOTTOM_NAV = "site_bottom_nav"  # website: show the glassy mobile bottom navigation bar
     MONITOR_CARD_STYLE = "monitor_card_style"  # monitoring image style: intel | cyber | mono | pro
+    KEYBOARD_MODE = "keyboard_mode"  # main-menu buttons: inline (glass) | reply (persistent under keyboard)
 
     # ---- backups (feature H) ----
     BACKUP_AUTO_ENABLED = "backup_auto_enabled"  # worker creates backups automatically
@@ -269,6 +270,7 @@ DEFAULTS: dict[str, Any] = {
     K.SITE_STATS: {"uptime": "99.9", "orders": 0, "users": 0, "auto": True},
     K.SITE_BOTTOM_NAV: True,
     K.MONITOR_CARD_STYLE: "intel",
+    K.KEYBOARD_MODE: "inline",
     K.BACKUP_AUTO_ENABLED: True,
     K.BACKUP_INTERVAL_HOURS: 24,
     K.BACKUP_KEEP: 10,

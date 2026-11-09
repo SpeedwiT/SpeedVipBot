@@ -41,6 +41,7 @@ def create_bot(app: App, session: BaseSession | None = None) -> VipBot:
 def create_dispatcher(app: App, storage: BaseStorage, *, throttle: bool = True) -> Dispatcher:
     dp = Dispatcher(storage=storage, app=app)
     app.fsm_storage = storage
+    app.dp = dp
     for observer in (dp.message, dp.callback_query):
         if throttle:
             observer.outer_middleware(ThrottlingMiddleware())

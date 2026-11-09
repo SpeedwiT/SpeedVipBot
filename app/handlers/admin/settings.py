@@ -6,12 +6,14 @@ Owner: feature F.
 
 from __future__ import annotations
 
+import contextlib
 import re
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.context import App
 from app.filters import IsAdmin, IsPrivate
@@ -72,7 +74,7 @@ async def _expired(call: CallbackQuery, state: FSMContext, expected: str) -> dic
 async def show_settings(event: Message | CallbackQuery, app: App) -> None:
     values = await app.settings.get_many(
         K.SHOP_NAME, K.WELCOME_TEXT, K.SUPPORT_CHAT_ID, K.SUPPORT_USERNAME, K.MAINTENANCE, K.FORCE_JOIN_ENABLED,
-        K.BUTTON_COLOR_MODE, K.EXPIRY_REMINDER_DAYS,
+        K.BUTTON_COLOR_MODE, K.EXPIRY_REMINDER_DAYS, K.KEYBOARD_MODE,
     )
     text = t.SETTINGS_HOME.format(
         shop=esc(values[K.SHOP_NAME]),
@@ -84,7 +86,10 @@ async def show_settings(event: Message | CallbackQuery, app: App) -> None:
         color_mode=t.COLOR_MODE_TITLES.get(values[K.BUTTON_COLOR_MODE], t.COLOR_MODE_TITLES["native"]),
         reminders=reminder_days_text(values[K.EXPIRY_REMINDER_DAYS] or []),
     )
-    await render(event, app, text, kb.settings_home(bool(values[K.MAINTENANCE]), bool(values[K.FORCE_JOIN_ENABLED])))
+    await render(event, app, text, kb.settings_home(
+        bool(values[K.MAINTENANCE]), bool(values[K.FORCE_JOIN_ENABLED]),
+        reply_mode=str(values[K.KEYBOARD_MODE] or "inline") == "reply",
+    ))
 
 
 @router.callback_query(AdminCB.filter(F.section == "settings"))
@@ -126,6 +131,25 @@ async def toggle_force_join(call: CallbackQuery, app: App) -> None:
     value = not bool(await app.settings.get(K.FORCE_JOIN_ENABLED))
     await app.settings.set(K.FORCE_JOIN_ENABLED, value)
     await call.answer(t.FJ_ON_TOAST if value else t.FJ_OFF_TOAST)
+    await show_settings(call, app)
+
+
+@router.callback_query(SettingsCB.filter(F.action == "kbmode"))
+async def toggle_keyboard_mode(call: CallbackQuery, app: App, session: AsyncSession, is_admin: bool) -> None:
+    """Switch the main menu between inline (glass) buttons and a persistent reply keyboard."""
+    from app.handlers.user import keyboard_mode as km
+
+    to_reply = str(await app.settings.get(K.KEYBOARD_MODE) or "inline") != "reply"
+    await app.settings.set(K.KEYBOARD_MODE, "reply" if to_reply else "inline")
+    await call.answer(t.KB_MODE_REPLY_TOAST if to_reply else t.KB_MODE_INLINE_TOAST, show_alert=True)
+    if isinstance(call.message, Message):
+        if to_reply:  # show the new persistent keyboard right away
+            from app.handlers.user.start import main_menu_markup, main_menu_text
+            rows = km.entries_from_markup(await main_menu_markup(app, session, is_admin))
+            with contextlib.suppress(Exception):
+                await call.message.answer(await main_menu_text(app), reply_markup=km.reply_markup(rows))
+        else:
+            await km.clear_reply_keyboard(call.message, t.KB_MODE_INLINE_APPLIED)
     await show_settings(call, app)
 
 

@@ -109,7 +109,14 @@ async def main_menu_text(app: App) -> str:
 async def show_main_menu(
     event: Message | CallbackQuery, app: App, session: AsyncSession, is_admin: bool
 ) -> None:
-    await render(event, app, await main_menu_text(app), await main_menu_markup(app, session, is_admin))
+    from app.handlers.user import keyboard_mode
+
+    markup = await main_menu_markup(app, session, is_admin)
+    text = await main_menu_text(app)
+    if await keyboard_mode.is_reply_mode(app):
+        await keyboard_mode.show_home_reply(event, app, text, keyboard_mode.entries_from_markup(markup))
+    else:
+        await render(event, app, text, markup)
 
 
 async def _attach_referrer(bot: Bot, session: AsyncSession, user: User, payload: str) -> None:
