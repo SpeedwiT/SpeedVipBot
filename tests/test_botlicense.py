@@ -568,3 +568,30 @@ async def test_delivery_offers_install_choice_when_hosting_enabled(tg, session, 
     labels = tg.screen().labels()
     assert any("نصب روی سرور خودم" in l for l in labels)
     assert any("میزبانی روی سرور ما" in l for l in labels)
+
+
+async def test_revoke_notifies_buyer_and_suspends_service(admin, tg, session, app):
+    import datetime as _dt
+    from aiogram.methods import SendMessage
+    from app.db.enums import ServiceStatus
+    from app.db.models import Service
+
+    await make_user(session, USER_ID)
+    svc = Service(user_id=USER_ID, kind="botlicense", title="لایسنس ربات", price=0,
+                  status=ServiceStatus.ACTIVE.value)
+    session.add(svc)
+    await session.flush()
+    now = _dt.datetime.now(_dt.timezone.utc)
+    session.add(IssuedBotLicense(nonce=98765, bot_id=BOT_ID, days=30, activate_before=now, code="SVL-REVOKE",
+                                 buyer_id=USER_ID, service_id=svc.id, bound_bot_id=BOT_ID,
+                                 bound_username="cust", bound_at=now))
+    await session.commit()
+    item = (await session.execute(select(IssuedBotLicense).where(IssuedBotLicense.code == "SVL-REVOKE"))).scalar_one()
+
+    await admin.click_data(VdCB(action="revoke", id=item.id))
+    await admin.send("نقض قوانین استفاده")
+
+    sent = [r for r in admin.sent(SendMessage) if int(getattr(r, "chat_id", 0)) == USER_ID]
+    assert sent and "غیرفعال شد" in sent[-1].text and "نقض قوانین استفاده" in sent[-1].text
+    await session.refresh(svc)
+    assert svc.status == ServiceStatus.SUSPENDED.value
