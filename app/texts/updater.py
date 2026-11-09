@@ -62,6 +62,20 @@ FAILED = (
 )
 TIMEOUT = "⚠️ از سرویس آپدیت سرور جوابی نیامد. روی سرور <code>vipbot agent setup</code> و سپس <code>vipbot update</code> را بزنید."
 
+# proactive notification after the bot restarts from an update
+UPDATED_NOTIFY = (
+    "✅ <b>ربات با موفقیت به‌روزرسانی شد</b>\n"
+    "📦 نسخه: <code>{current}</code>{to}\n\n"
+    "{body}"
+)
+UPDATED_SUMMARY_HEADER = "🧾 <b>خلاصهٔ این نسخه:</b>\n"
+UPDATED_CHANGES_HEADER = "\n📝 <b>تغییرات فنی:</b>\n"
+UPDATED_NO_CHANGES = "به‌روزرسانی انجام شد. فهرست دقیق تغییرات در این نسخه در دسترس نبود."
+FAILED_NOTIFY = (
+    "❌ <b>آپدیت ناموفق بود</b> و ربات روی نسخهٔ قبل باقی ماند.\n\n<pre>{message}</pre>\n"
+    "جزئیات: فایل <code>control/update.log</code> روی سرور."
+)
+
 AUTO_UPDATE_STARTED = (
     "⬆️ <b>آپدیت خودکار شروع شد</b>\n\n"
     "📦 {current} ← 🆕 {latest}\n\n"

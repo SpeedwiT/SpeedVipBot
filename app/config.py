@@ -157,6 +157,21 @@ class Settings(BaseSettings):
             auth = ":" + quote(self.redis_password.get_secret_value(), safe="") + "@"
         return f"redis://{auth}{self.redis_host}:{self.redis_port}/{self.redis_db if db is None else db}"
 
+    def redis_kwargs(self) -> dict:
+        """Connection options that keep Redis responsive after the bot sits idle for hours.
+
+        Without these, a TCP connection silently dropped by a NAT/firewall during idle isn't noticed
+        until the kernel's long retransmit timeout — so the first message after idle could hang for
+        minutes. `health_check_interval` pings a connection that has been idle before reusing it,
+        `socket_keepalive` keeps the link alive, and the timeouts bound any hung read/connect."""
+        return dict(
+            health_check_interval=30,
+            socket_keepalive=True,
+            socket_timeout=15,
+            socket_connect_timeout=10,
+            retry_on_timeout=True,
+        )
+
     @property
     def ai_enabled(self) -> bool:
         return self.openrouter_api_key is not None

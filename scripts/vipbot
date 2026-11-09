@@ -630,7 +630,7 @@ agent_check() {
 }
 
 agent_update() {
-  local id=$1 log="$CONTROL_DIR/update.log" rc=0 before after
+  local id=$1 log="$CONTROL_DIR/update.log" rc=0 before after changes=""
   before=$(current_build)
   agent_status "$id" update running "$before"
   (
@@ -640,8 +640,12 @@ agent_update() {
   ) >"$log" 2>&1 </dev/null || rc=$?
   chown "$APP_UID:$APP_UID" -- "$log" 2>/dev/null || true
   after=$(current_build)
+  # the commit subjects that landed in this update, so the bot can show "what changed"
+  if [[ $(install_mode) != package && -n $before && -n $after && $before != "$after" ]]; then
+    changes=$(g log --format='%h %s' --no-decorate "$before..$after" 2>/dev/null | head -n 20) || changes=""
+  fi
   if ((rc == 0)); then
-    agent_status "$id" update done "$after" "$after" "" "$(tail -n 8 "$log" | sed 's/\x1b\[[0-9;]*m//g')"
+    agent_status "$id" update done "$after" "$after" "$changes" "$(tail -n 8 "$log" | sed 's/\x1b\[[0-9;]*m//g')"
   else
     agent_status "$id" update failed "$after" "" "" "$(tail -n 15 "$log" | sed 's/\x1b\[[0-9;]*m//g')"
   fi
