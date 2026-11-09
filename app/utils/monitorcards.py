@@ -12,10 +12,11 @@ from __future__ import annotations
 import io
 import math
 import os
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, features
 
 from app.utils.monitorcard import _auto, _fa, _lat, _ms, raj, vaz
 
@@ -33,13 +34,30 @@ _EMOJI_STRIKE = 109  # Noto Color Emoji ships fixed-size bitmap strikes at 109px
 
 @lru_cache(maxsize=1)
 def _emoji_font():
+    # Flag emojis are sequences of two regional indicators; combining them into one flag glyph needs
+    # complex text shaping (libraqm). Without it PIL draws two separate letter tiles, so we only use
+    # the emoji font when raqm is present and otherwise fall back to a clean country-code pill.
+    try:
+        if not features.check("raqm"):
+            return None
+    except Exception:
+        return None
     for p in _EMOJI_PATHS:
         if os.path.exists(p):
             try:
-                return ImageFont.truetype(p, _EMOJI_STRIKE)
+                return ImageFont.truetype(p, _EMOJI_STRIKE, layout_engine=ImageFont.Layout.RAQM)
             except Exception:
                 continue
     return None
+
+
+def _norm(s) -> str:
+    """Normalize fancy Unicode letters (Telegram 'fonts' = mathematical alphanumeric symbols) back to
+    plain characters so they render in our fonts instead of showing as empty boxes."""
+    try:
+        return unicodedata.normalize("NFKC", str(s or ""))
+    except Exception:
+        return str(s or "")
 
 
 @lru_cache(maxsize=256)
@@ -173,12 +191,13 @@ def render_aurora(title: str, subtitle: str, reports: list, intl=None, *, brand:
     x0, x1 = PAD, W - PAD
 
     # header — brand (admin's bot name) + Jalali date & Iran time
+    brand = _norm(brand)
     _auto(d, (x0, 40), brand, 26, (205, 210, 240), True, "la")
     _fa(d, (x1, 40), _jalali_stamp(), 24, (205, 210, 240), True, "ra")
     _fa(d, (x1, 74), "به‌وقت ایران · مانیتورینگ زنده", 18, DIM, False, "ra")
-    _auto(d, (x0, 74), title or (reports[0].country if reports else "—"), 52, FG, True, "la")
+    _auto(d, (x0, 74), _norm(title) or (reports[0].country if reports else "—"), 52, FG, True, "la")
     if subtitle:
-        _auto(d, (x0, 140), subtitle, 26, MUTE, False, "la")
+        _auto(d, (x0, 140), _norm(subtitle), 26, MUTE, False, "la")
 
     up = sum(1 for r in reports if r.up)
     best = min((r.iran_avg for r in reports if r.iran_avg is not None), default=None)
@@ -223,11 +242,9 @@ def render_aurora(title: str, subtitle: str, reports: list, intl=None, *, brand:
             _glass(base, (tx + 56, ty + 24, tx + 56 + pw, ty + 50), radius=9,
                    fill=(13, 16, 38, 210), outline=(255, 255, 255, 70))
             _lat(d, (tx + 56 + pw / 2, ty + 37), pill, 22, (255, 255, 255), True, "mm")
-        # country name (top-right) + inbound name (below, muted)
-        _auto(d, (tx + gw - 24, ty + 22), _server_name(rep), 28, FG if rep.up else MUTE, True, "ra")
-        sub = rep.inbound or rep.host
-        if rep.count:
-            sub = f"{sub} · {rep.count} کانفیگ" if sub else f"{rep.count} کانفیگ"
+        # country name (top-right) + inbound name (below, muted) — the inbound is what matters
+        _auto(d, (tx + gw - 24, ty + 22), _norm(_server_name(rep)), 28, FG if rep.up else MUTE, True, "ra")
+        sub = _norm(rep.inbound or rep.host)
         _auto(d, (tx + gw - 24, ty + 60), _truncate(sub, vaz(19, False), gw - 48), 19, DIM, False, "ra")
         # big ping + uptime (uptime sits lower so it never touches the inbound name above)
         ping = rep.iran_avg

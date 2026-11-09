@@ -89,11 +89,17 @@ async def cb_panel(call: CallbackQuery, callback_data: MonCB, app: App, session:
         await call.answer(t.NO_HOST, show_alert=True)
         return
     with contextlib.suppress(TelegramBadRequest):
-        await call.answer(t.CHECKING)
+        await call.answer()
+    notice = None  # visible "please wait" — the live check takes a few seconds
+    with contextlib.suppress(Exception):
+        notice = await call.message.answer(t.PANEL_WAIT)
     intl = await monitor.check_international(app)
     reports = await monitor.check_many(app, targets)
     subtitle = PANEL_TYPE_LABEL.get(panel.type, panel.type)
     card = await _card(app, panel.name, subtitle, reports, intl)
+    if notice is not None:
+        with contextlib.suppress(Exception):
+            await notice.delete()
     await render(call, app, panel_caption(panel.name, reports, intl), result(panel.id), photo=card)
 
 

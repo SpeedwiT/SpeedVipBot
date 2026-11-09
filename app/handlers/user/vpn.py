@@ -1082,7 +1082,10 @@ async def cb_service_monitor(
         await _alert(call, mon_t.USER_NO_HOST)
         return
     with contextlib.suppress(TelegramBadRequest):
-        await call.answer(mon_t.USER_CHECKING)
+        await call.answer()
+    notice = None  # a visible "please wait" message, since the live check takes a few seconds
+    with contextlib.suppress(Exception):
+        notice = await call.message.answer(mon_t.USER_WAIT)
     intl = await monitor.check_international(app)  # fresh each press
     reports = await monitor.check_many(app, targets)
     up = sum(1 for r in reports if r.up)
@@ -1103,6 +1106,9 @@ async def cb_service_monitor(
         brand = str(await app.settings.get(K.QR_BRAND_NAME) or await app.settings.get(K.SHOP_NAME) or "SpeedVipBot")
         card = await _asyncio.to_thread(render_card, name, mon_t.USER_SUBTITLE.format(n=len(reports)), reports,
                                         intl, brand=brand)
+    if notice is not None:
+        with contextlib.suppress(Exception):
+            await notice.delete()
     await render(call, app, caption, keyboards.back_to_service(service.id), photo=card)
 
 
