@@ -43,6 +43,7 @@ def bot_view(b: ManagedBot) -> InlineKeyboardMarkup:
         kb.row(red(t.BTN_STOP, MgCB(action="stop", id=b.id)), green(t.BTN_RESTART, MgCB(action="restart", id=b.id)))
     else:
         kb.row(green(t.BTN_START, MgCB(action="start", id=b.id)), green(t.BTN_RESTART, MgCB(action="restart", id=b.id)))
+    kb.row(green(t.BTN_REBUILD, MgCB(action="reprovision", id=b.id)))
     kb.row(blue(t.BTN_LOGS, MgCB(action="logs", id=b.id)), blue(t.BTN_REFRESH, MgCB(action="bot", id=b.id)))
     kb.row(red(t.BTN_REMOVE, MgCB(action="remove", id=b.id)))
     return kb.back(MgCB(action="home"), t.BTN_BACK).markup()
