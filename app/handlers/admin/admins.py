@@ -20,12 +20,13 @@ from app.handlers.admin.home import claim_once, display_name, find_user, new_tok
 from app.keyboards import admin as kb
 from app.keyboards.admin import AdminsCB
 from app.keyboards.common import AdminCB
+from app.services import transfer
 from app.services.notify import safe_send
 from app.services.settings import K
 from app.states.admin import AdminShell
 from app.texts import admin as t
 from app.texts import common
-from app.ui.buttons import Kb, green, red
+from app.ui.buttons import Kb, blue, green, red
 from app.ui.screen import render
 from app.utils.text import esc, fit
 
@@ -65,6 +66,10 @@ async def show_admins(event: Message | CallbackQuery, app: App, session: AsyncSe
             label = t.ADMIN_REMOVE.format(name=fit(name or str(item.user_id), 20))
             markup.row(red(label, AdminsCB(action="del", id=item.user_id)))
         markup.row(green(t.BTN_ADMIN_ADD, AdminsCB(action="add")))
+    if await transfer.is_owner(app, viewer_id):
+        from app.handlers.transfer import TransferCB
+
+        markup.row(blue(t.BTN_TRANSFER_OWNER, TransferCB(action="start")))
     markup.back(AdminCB(section="home"))
     await render(event, app, text, markup.markup())
 
