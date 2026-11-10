@@ -226,6 +226,13 @@ async def cb_restart(call: CallbackQuery, callback_data: MgCB, app: App, session
     await _control(call, app, session, callback_data.id, lambda a, m: managed.restart(a, m, by=call.from_user.id))
 
 
+@router.callback_query(MgCB.filter(F.action == "reprovision"))
+async def cb_reprovision(call: CallbackQuery, callback_data: MgCB, app: App, session: AsyncSession) -> None:
+    """Rebuild the tenant's .env + compose and restart it — applies config/template fixes (e.g. the
+    license-server address) to bots provisioned before the fix. Data (database/secrets) is kept."""
+    await _control(call, app, session, callback_data.id, lambda a, m: managed.provision(a, m, by=call.from_user.id))
+
+
 @router.callback_query(MgCB.filter(F.action == "logs"))
 async def cb_logs(call: CallbackQuery, callback_data: MgCB, app: App, session: AsyncSession) -> None:
     m = await _get(session, callback_data.id)
