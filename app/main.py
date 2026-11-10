@@ -43,18 +43,32 @@ async def main() -> None:
             with contextlib.suppress(Exception):
                 if (await app.settings.get(_K.BOT_USERNAME)) != me.username:
                     await app.settings.set(_K.BOT_USERNAME, me.username)
-        await botlicense.auto_activate(app, me.username)  # LICENSE_CODE from the installer
-        license_server = await licserver.start(app, me.username or "")  # seller's bot only
-        watcher = license_watch.start(app, bot)  # online license checks / the seller's public IP
-        logger.info("Starting polling as @%s", me.username)
-        await set_commands(bot, app)
-        # If we just restarted because of an update, report the result to the admin who asked — so an
-        # update always reports back (even though the process that started it is gone), with a changelog.
-        with contextlib.suppress(Exception):
-            from app.handlers.admin.updater import notify_finished
-            await notify_finished(app, bot, me.username)
+        license_server = await licserver.start(app, me.username or "")  # seller's bot only (binds a local port, fast)
+        watcher = license_watch.start(app, bot)  # online license checks / the seller's public IP (background task)
         await bot.delete_webhook(drop_pending_updates=False)
-        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+
+        # Everything below used to run BEFORE polling, so a slow network call (license activation to an
+        # unreachable server, up to tens of seconds) made the bot unresponsive right after start. Run it
+        # in the background instead, so the bot answers the instant Telegram + the database are ready.
+        async def _post_start() -> None:
+            with contextlib.suppress(Exception):
+                await botlicense.auto_activate(app, me.username)  # LICENSE_CODE from the installer
+            with contextlib.suppress(Exception):
+                await set_commands(bot, app)
+            # If we just restarted because of an update, report the result to the admin who asked — so an
+            # update always reports back (even though the process that started it is gone), with a changelog.
+            with contextlib.suppress(Exception):
+                from app.handlers.admin.updater import notify_finished
+                await notify_finished(app, bot, me.username)
+
+        startup_task = asyncio.create_task(_post_start())
+        logger.info("Starting polling as @%s", me.username)
+        try:
+            await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+        finally:
+            startup_task.cancel()
+            with contextlib.suppress(Exception, asyncio.CancelledError):
+                await startup_task
     finally:
         await license_watch.stop(watcher)
         if license_server is not None:
