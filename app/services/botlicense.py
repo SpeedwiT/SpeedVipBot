@@ -72,6 +72,7 @@ CREATOR_MAX_TRIES = 5
 ONLINE_GRACE = 12 * 3600  # customer bots stop after this long without a signed answer of the license server
 CHECK_EVERY = 120  # seconds between online checks (bot process)
 MAX_SERVERS = 6
+DEFAULT_SERVER_PORT = 8787  # license server default port, used as a connection fallback
 
 
 class BotLicenseError(Exception):
@@ -522,10 +523,28 @@ async def add_servers(app: App, values: list[str], *, first: bool = False) -> li
     return merged
 
 
+def _candidates(url: str) -> list[str]:
+    """A base URL plus sensible fallbacks: when it has no explicit port, also try the default license
+    server port (8787). This rescues the common case where the seller handed out a bare domain/IP but
+    the server only listens on 8787 (no reverse proxy)."""
+    from urllib.parse import urlsplit
+
+    out = [url]
+    parts = urlsplit(url)
+    if parts.hostname and parts.port is None and parts.path in ("", "/"):
+        out.append(f"{parts.scheme}://{parts.hostname}:{DEFAULT_SERVER_PORT}")
+    return out
+
+
 async def server_call(app: App, path: str, body: dict) -> dict:
-    """POST to the seller's license server (each known address in turn); raises BotLicenseError("server")
-    when none can be reached. The address that answered moves to the front."""
-    urls = await server_urls(app)
+    """POST to the seller's license server (each known address, plus a default-port fallback, in turn);
+    raises BotLicenseError("server") when none can be reached. The address that answered moves to the
+    front."""
+    urls: list[str] = []
+    for base in await server_urls(app):
+        for cand in _candidates(base):
+            if cand not in urls:
+                urls.append(cand)
     if not urls:
         raise BotLicenseError("server")
     for url in urls:

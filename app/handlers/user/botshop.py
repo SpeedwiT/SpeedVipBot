@@ -328,8 +328,17 @@ async def cb_host(call: CallbackQuery, callback_data: ServiceCB, app: App, sessi
                                  ManagedBot.status != mstates.STATUS_REMOVED).limit(1)
     )
     if hosted is not None:
-        await call.answer(t.HOST_ALREADY.format(status=t.HOST_STATUS_FA.get(hosted.status, hosted.status)),
-                          show_alert=True)
+        # Open a full status screen (not a popup — popups can't render HTML, which leaked the tags).
+        tz = app.config.tz
+        username = f"@{hosted.bot_username}" if hosted.bot_username else "—"
+        seen = f"🕒 آخرین فعالیت: {jdatetime_str(hosted.last_seen_at, tz)}\n" if hosted.last_seen_at else ""
+        expiry = f"📅 اعتبار میزبانی تا: {jdatetime_str(hosted.expires_at, tz)}\n" if hosted.expires_at else ""
+        text = t.HOST_STATUS.format(
+            username=username,
+            status=t.HOST_STATUS_FA.get(hosted.status, hosted.status),
+            seen=seen, expiry=expiry,
+        )
+        await render(call, app, text, Kb().back(ServiceCB(kind=KIND.value, id=service.id)).markup())
         return
     if await msvc.at_capacity(app, session):
         await call.answer(t.HOST_FULL, show_alert=True)
