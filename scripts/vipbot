@@ -777,6 +777,14 @@ managed_provision() {
   local slug=$1 token=$2 admin=$3 image=${4:-} secret=$5 pgpw=$6 redispw=$7 license=${8:-} site=${9:-0}
   local dir="$MANAGED_ROOT/$slug" tz; tz=$(env_get TIMEZONE Asia/Tehran)
   [[ -n $image ]] || image="speedvipbot:latest"
+  # The license server runs in the seller's own bot container and is published on the host at
+  # LICENSE_SERVER_PORT. A hosted tenant is a separate compose project, so it reaches the seller's
+  # license server through the Docker host gateway (host.docker.internal, mapped below). Without this,
+  # a tenant's license code (especially a not-yet-bound one) can never be verified and the bot keeps
+  # asking for a license.
+  local lport lsrv
+  lport=$(env_get LICENSE_SERVER_PORT 8787); lport=${lport:-8787}
+  lsrv="http://host.docker.internal:$lport"
   mkdir -p -- "$dir"
   umask 077
   cat >"$dir/.env" <<EOF
@@ -792,6 +800,7 @@ REDIS_HOST=redis
 REDIS_PORT=6379
 REDIS_PASSWORD=$redispw
 LICENSE_CODE=$license
+LICENSE_SERVER=$lsrv
 TIMEZONE=$tz
 EOF
   cat >"$dir/docker-compose.yml" <<EOF
@@ -805,6 +814,8 @@ x-app: &app
     REDIS_HOST: redis
     REDIS_PORT: "6379"
     TZ: \${TIMEZONE:-Asia/Tehran}
+  extra_hosts:
+    - "host.docker.internal:host-gateway"   # reach the seller's published license server from this tenant
   restart: unless-stopped
   logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
 services:
