@@ -128,6 +128,9 @@ class K:
     SITE_GOOGLE_CLIENT_ID = "site_google_client_id"  # website Google OAuth client id (set from the bot)
     SITE_GOOGLE_SECRET = "site_google_secret"  # website Google OAuth client secret (secret; set from the bot)
     BOT_USERNAME = "bot_username"  # this bot's own @username (learned from getMe); used by the website Telegram login
+    BOT_OWNER = "bot_owner"  # current owner's Telegram id (reassigned by an ownership transfer; 0 = the .env admin)
+    BOT_DEMOTED = "bot_demoted"  # Telegram ids demoted from admin by an ownership transfer (excluded from admins)
+    BOT_TRANSFER = "bot_transfer"  # pending ownership transfer: {code, from, at}
     SITE_STATS = "site_stats"  # website hero stats: {"uptime": "99.9", "orders": 0, "users": 0, "auto": true}
     SITE_BOTTOM_NAV = "site_bottom_nav"  # website: show the glassy mobile bottom navigation bar
     MONITOR_CARD_STYLE = "monitor_card_style"  # monitoring image style: intel | cyber | mono | pro
@@ -224,6 +227,9 @@ DEFAULTS: dict[str, Any] = {
     ),
     K.CREATOR_IDS: [],
     K.BOT_LOCKED: False,
+    K.BOT_OWNER: 0,
+    K.BOT_DEMOTED: [],
+    K.BOT_TRANSFER: {},
     K.BOT_LOCK_REASON: "",
     K.BOT_LICENSE_CLOCK: 0,
     K.BOT_REMOTE_LOCK: "",

@@ -56,9 +56,11 @@ class App:
             async with self.session_factory() as session:
                 rows = (await session.execute(select(Admin.user_id))).scalars().all()
             creators = await self.settings.get("creator_ids") or []
-            self._admins = frozenset(rows) | frozenset(int(x) for x in creators)
+            demoted = frozenset(int(x) for x in (await self.settings.get("bot_demoted") or []))
+            # .env super admins, panel admins and creators, minus anyone an ownership transfer demoted.
+            self._admins = ((self.config.admin_ids | frozenset(rows) | frozenset(int(x) for x in creators)) - demoted)
             self._admins_at = time.monotonic()
-        return self.config.admin_ids | self._admins
+        return self._admins
 
     async def is_admin(self, user_id: int | None) -> bool:
         return user_id is not None and user_id in await self.admin_ids()

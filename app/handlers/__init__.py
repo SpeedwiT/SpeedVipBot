@@ -6,7 +6,7 @@ from aiogram import Router
 
 
 def get_routers() -> list[Router]:
-    from app.handlers import botlicense, fallback
+    from app.handlers import botlicense, fallback, transfer
     from app.handlers.admin import admins as admin_admins
     from app.handlers.admin import backup as admin_backup
     from app.handlers.admin import data as admin_data
@@ -43,6 +43,7 @@ def get_routers() -> list[Router]:
 
     return [
         botlicense.router,
+        transfer.router,
         admin_home.router,
         admin_users.router,
         admin_broadcast.router,
