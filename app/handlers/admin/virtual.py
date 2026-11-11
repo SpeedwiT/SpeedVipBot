@@ -654,8 +654,12 @@ async def show_order(event: Event, app: App, session: AsyncSession, service: Ser
     delivery = ""
     if order is not None and order.reject_reason and service.status == ServiceStatus.CANCELLED.value:
         delivery = t.ADMIN_REJECTED.format(reason=esc(order.reject_reason))
-    elif order is not None and order.delivery_text:
-        delivery = t.ADMIN_DELIVERY.format(text=esc(fit(order.delivery_text, 1500)), date=jdatetime_str(order.delivered_at, tz))
+    elif order is not None and (order.delivery_text or order.delivery_file_id):
+        shown_text = order.delivery_text or t.DELIVERY_FILE_ONLY
+        delivery = t.ADMIN_DELIVERY.format(text=esc(fit(shown_text, 1500)), date=jdatetime_str(order.delivered_at, tz))
+        if order.delivery_file_id:
+            kind = t.DELIVERY_FILE_KIND_PHOTO if order.delivery_file_type == "photo" else t.DELIVERY_FILE_KIND_DOCUMENT
+            delivery += t.ADMIN_DELIVERY_FILE.format(kind=kind)
     text = t.ORDER_CARD.format(
         id=service.id, user=await _user_line(session, service.user_id), title=esc(service.title),
         status=common.SERVICE_STATUS.get(service.status, service.status), price=money(service.price),
@@ -775,18 +779,38 @@ async def cb_order_action(
     await render(call, app, text, kb.form_step(kb.AgsCB(action="order", id=service.id)))
 
 
-@router.message(VirtualAdmin.deliver, F.text, NOT_COMMAND)
-async def msg_deliver(message: Message, app: App, session: AsyncSession, state: FSMContext, bot: Bot) -> None:
+def _attachment_of(message: Message) -> tuple[str | None, str | None]:
+    """Extract an optional Telegram attachment the admin included with the delivery message.
+
+    Returns ``(file_id, file_type)`` with ``file_type`` ∈ ``"photo"`` / ``"document"`` (or
+    ``(None, None)`` for a plain text delivery)."""
+    if message.photo:
+        return message.photo[-1].file_id, "photo"
+    if message.document:
+        return message.document.file_id, "document"
+    return None, None
+
+
+async def _do_deliver(
+    message: Message, app: App, session: AsyncSession, state: FSMContext, bot: Bot,
+    *, text: str, file_id: str | None, file_type: str | None,
+) -> None:
     service_id = int((await state.get_data()).get("order_id") or 0)
-    text = (message.text or "").strip()
-    if not text or len(text) > vs.DELIVERY_MAX:
+    if not text and not file_id:
+        prompt = t.ASK_DELIVERY.format(id=service_id)
+        await render(message, app, _with_note(t.ERR_TEXT, prompt), kb.form_step(kb.AgsCB(action="order", id=service_id)))
+        return
+    if len(text) > vs.DELIVERY_MAX:
         error = t.ERR_LONG.format(max=vs.DELIVERY_MAX)
         prompt = t.ASK_DELIVERY.format(id=service_id)
         await render(message, app, _with_note(error, prompt), kb.form_step(kb.AgsCB(action="order", id=service_id)))
         return
     await state.clear()
     try:
-        service, first = await vs.deliver(session, service_id, text, message.from_user.id if message.from_user else None)
+        service, first = await vs.deliver(
+            session, service_id, text or "", message.from_user.id if message.from_user else None,
+            file_id=file_id, file_type=file_type,
+        )
     except vs.VirtualError:
         await render(message, app, t.ALREADY_HANDLED, kb.back_to_section())
         return
@@ -794,19 +818,49 @@ async def msg_deliver(message: Message, app: App, session: AsyncSession, state: 
     product = await session.get(Product, service.product_id) if service.product_id else None
     number_app = vs.number_app(product)
     await session.commit()
+    body_text = text or t.DELIVERY_FILE_ONLY
     if first:
         expires_line = t.ORDER_EXPIRES_LINE.format(date=jdate(expires, app.config.tz)) if expires else ""
-        note = t.DELIVERED_USER.format(title=esc(title), expires_line=expires_line, text=esc(text))
+        note = t.DELIVERED_USER.format(title=esc(title), expires_line=expires_line, text=esc(body_text))
     else:
-        note = t.DELIVERY_UPDATED_USER.format(title=esc(title), text=esc(text))
+        note = t.DELIVERY_UPDATED_USER.format(title=esc(title), text=esc(body_text))
     markup = kb.order_registered(service_id)
     if number_app:  # virtual number: the login guide and the "get login code" button right away
         note += t.NUMBER_GUIDE.format(app=vs.NUMBER_APPS[number_app])
         markup = kb.order_view(service_id, get_code=True)
-    await safe_send(bot, user_id, note, markup)
+    if file_id:
+        sender = bot.send_photo if file_type == "photo" else bot.send_document
+        try:
+            await sender(user_id, file_id, caption=note, reply_markup=markup, parse_mode="HTML")
+        except Exception:
+            # Telegram rejected the caption (too long, media gone, ...) → send the file and the
+            # note separately so the buyer still ends up with both halves of the delivery.
+            try:
+                await sender(user_id, file_id)
+            except Exception:
+                pass
+            await safe_send(bot, user_id, note, markup)
+    else:
+        await safe_send(bot, user_id, note, markup)
     service = await _order(session, service_id)
     if service is not None:
         await show_order(message, app, session, service, t.DELIVERED if first else t.DELIVERY_UPDATED)
+
+
+@router.message(VirtualAdmin.deliver, F.photo)
+@router.message(VirtualAdmin.deliver, F.document)
+async def msg_deliver_media(message: Message, app: App, session: AsyncSession, state: FSMContext, bot: Bot) -> None:
+    """The admin sent a photo/document (possibly with a caption) as the delivery."""
+    file_id, file_type = _attachment_of(message)
+    text = (message.caption or "").strip()
+    await _do_deliver(message, app, session, state, bot, text=text, file_id=file_id, file_type=file_type)
+
+
+@router.message(VirtualAdmin.deliver, F.text, NOT_COMMAND)
+async def msg_deliver(message: Message, app: App, session: AsyncSession, state: FSMContext, bot: Bot) -> None:
+    """Plain-text delivery (no attachment)."""
+    text = (message.text or "").strip()
+    await _do_deliver(message, app, session, state, bot, text=text, file_id=None, file_type=None)
 
 
 @router.message(VirtualAdmin.reject, F.text, NOT_COMMAND)

@@ -141,6 +141,10 @@ class VirtualOrder(TimestampMixin, Base):
     service_id: Mapped[int] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), primary_key=True)
     customer_input: Mapped[str | None] = mapped_column(Text)  # what the product asked for (e.g. @username, email)
     delivery_text: Mapped[str | None] = mapped_column(Text)  # what the admin delivered (account info, note)
+    # Optional Telegram file the admin attached with the delivery text (screenshot, PDF, archive).
+    # `delivery_file_type` is "photo" or "document" so the sender picks the right API.
+    delivery_file_id: Mapped[str | None] = mapped_column(String(256))
+    delivery_file_type: Mapped[str | None] = mapped_column(String(16))
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     delivered_by: Mapped[int | None]
     reject_reason: Mapped[str | None] = mapped_column(Text)

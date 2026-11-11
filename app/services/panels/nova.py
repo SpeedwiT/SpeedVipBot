@@ -57,10 +57,12 @@ OVPN_PANEL_REF_PREFIX = "ovpn:"
 """Prefix stored on ``VpnAccount.panel_ref`` to mark a client that lives in Nova's OpenVPN plugin
 instead of (or in addition to) an xray inbound."""
 
-OPENVPN_CREATE_TIMEOUT = 90.0
+OPENVPN_CREATE_TIMEOUT = 180.0
 """The OpenVPN plugin shells out to easy-rsa for every ``client/add``, which routinely takes
-30–60 s on first invocation (CA init, key generation, index rebuild). The panel-wide default of
-20 s times out mid-cert every time, so OpenVPN-only endpoints use this longer deadline."""
+60–120 s on a busy host (CA init on first use, key generation, index rebuild, writable mount
+syncs). The panel-wide default of 20 s times out mid-cert every time, and even 90 s wasn't
+enough on the live Nova build. OpenVPN-only endpoints use a 3-minute deadline so the buyer sees
+a single success message instead of an error that a background retry then fixes."""
 
 WG_PANEL_REF_PREFIX = "wg:"
 """Prefix stored on ``VpnAccount.panel_ref`` to mark a WireGuard-mode Nova client (xray inbound
