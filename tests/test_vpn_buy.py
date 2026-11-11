@@ -294,20 +294,20 @@ async def test_username_taken_on_panel_is_rejected_at_entry(tg, session, app, pa
     assert "تایید و پرداخت" in tg.screen().text and "<code>ali99</code>" in tg.screen().text
 
 
-async def test_username_suffixed_on_panel_race(tg, session, app, panel_state):
-    """If a name is free at the name step but taken on the panel by the time we provision (a race), the
-    bot still delivers under a suffixed name instead of failing."""
+async def test_username_taken_on_panel_refunds_and_asks_for_a_new_name(tg, session, app, panel_state):
+    """If the chosen name is free at the name step but taken on the panel at creation time (a race),
+    refund and ask the buyer to pick a different name — never silently rename the buyer's config."""
     await setup_shop(session, app)
     panel_state.ghost.add("ali12")  # invisible to the entry check, but create will reject it once
+    balance_before = (await fresh(session, User, tg.user_id)).balance
     await _to_confirm(tg)
     await tg.click(texts.BTN_PAY)
     screen = tg.screen()
-    assert screen.kind == "photo" and "روی سرور موجود بود" in screen.text
-    service_id = (await session.execute(select(VpnAccount.service_id))).scalar_one()
-    account = await fresh(session, VpnAccount, service_id)
-    assert account.username.startswith("ali12_") and valid_username(account.username)
-    service = await fresh(session, Service, account.service_id)
-    assert service.title.startswith(account.username)
+    assert "نام کاربری تکراری" in screen.text and "ali12" in screen.text
+    # the service was marked failed and the money went back to the wallet
+    service = (await session.execute(select(Service))).scalar_one()
+    assert service.status == ServiceStatus.FAILED.value
+    assert (await fresh(session, User, tg.user_id)).balance == balance_before
 
 
 # ---------------------------------------------------------------- delivery problems
