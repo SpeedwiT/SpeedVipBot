@@ -168,14 +168,25 @@ async def _locked_order(session: AsyncSession, service_id: int) -> tuple[Service
     return service, order
 
 
-async def deliver(session: AsyncSession, service_id: int, text: str, admin_id: int | None) -> tuple[Service, bool]:
-    """Deliver a pending order (or replace the delivery text of a delivered one). Returns (service, first)."""
+async def deliver(
+    session: AsyncSession, service_id: int, text: str, admin_id: int | None,
+    *, file_id: str | None = None, file_type: str | None = None,
+) -> tuple[Service, bool]:
+    """Deliver a pending order (or replace the delivery text of a delivered one).
+
+    An optional Telegram file can ride with the text so the buyer gets a photo / document /
+    archive alongside the written account info. ``file_type`` is ``"photo"`` or ``"document"``
+    (empty / unknown values are stored as None so the delivery is text-only).
+
+    Returns (service, first)."""
     service, order = await _locked_order(session, service_id)
     first = service.status == ServiceStatus.PENDING.value
     if not first and service.status not in (ServiceStatus.ACTIVE.value, ServiceStatus.EXPIRED.value):
         raise VirtualError("handled")
     order.delivery_text = text[:DELIVERY_MAX]
     order.delivered_by = admin_id
+    order.delivery_file_id = file_id or None
+    order.delivery_file_type = file_type if file_type in ("photo", "document") else None
     if first:
         moment = now()
         order.delivered_at = moment
