@@ -353,6 +353,11 @@ KB_MODE_REPLY_TOAST = "⌨️ دکمه‌های منوی اصلی به زیر ک
 KB_MODE_INLINE_TOAST = "✨ دکمه‌ها به حالت شیشه‌ای (اینلاین) برگشت."
 KB_MODE_REPLY_APPLIED = "⌨️ از این پس دکمه‌های منوی اصلی زیر کیبورد نمایش داده می‌شوند."
 KB_MODE_INLINE_APPLIED = "✨ حالت شیشه‌ای فعال شد."
+# reply mode: keep the keyboard always open vs. let users collapse it
+BTN_KB_PERSIST_ON = "کیبورد: چسبان (همیشه باز) 📌"   # current = persistent; tap to make it collapsible
+BTN_KB_PERSIST_OFF = "کیبورد: قابل‌بستن 🔽"          # current = collapsible; tap to make it sticky
+KB_PERSIST_ON_TOAST = "📌 کیبورد همیشه باز می‌ماند (کاربر نمی‌تواند ببندد)."
+KB_PERSIST_OFF_TOAST = "🔽 کاربر می‌تواند کیبورد را ببندد و تایپ کند؛ با /menu دوباره باز می‌شود."
 BTN_SETTINGS_BACK = "بازگشت به تنظیمات ⏮"
 
 SETTINGS_HOME = (
