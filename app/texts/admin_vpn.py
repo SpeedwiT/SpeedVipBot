@@ -652,3 +652,19 @@ RESET_ALL_CONFIRM = (
 )
 RESET_ALL_NONE = "ℹ️ هیچ کاربری تاکنون اکانت تست نگرفته است."
 RESET_ALL_DONE = "✅ اکانت تست {count} کاربر ریست شد"
+
+# ---- manual delivery of a VPN order ----
+BTN_DELIVER = "📤 تحویل سرویس به خریدار"
+DELIVER_ASK = (
+    "📤 <b>تحویل سرویس {username} (#{service_id})</b>\n\n"
+    "محتوای تحویل را همین‌جا بفرست؛ هر چه بفرستی برای خریدار ارسال می‌شود:\n"
+    "• متن کانفیگ (vless/vmess/…)\n"
+    "• لینک ساب (Subscription)\n"
+    "• عکس QR یا فایل\n\n"
+    "برای لغو /cancel را بزن."
+)
+DELIVER_DONE = "✅ سرویس برای خریدار ارسال و فعال شد."
+DELIVER_USER_HEADER = "✅ <b>سرویس شما آماده شد</b>\n\n{body}"
+DELIVER_USER_CAPTION = "✅ سرویس شما آماده شد"
+DELIVER_NOT_FOUND = "❗️ این سفارش پیدا نشد یا قبلاً تحویل شده است."
+DELIVER_SEND_FAILED = "⚠️ ارسال به خریدار ناموفق بود (شاید ربات را بلاک کرده). دوباره تلاش کن."

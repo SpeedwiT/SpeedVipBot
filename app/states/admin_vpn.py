@@ -72,3 +72,9 @@ class TestReset(StatesGroup):
 
     user = State()
     confirm = State()
+
+
+class ManualDeliver(StatesGroup):
+    """Admin sends the config / sub link / QR to deliver a manual VPN order to the buyer."""
+
+    content = State()
