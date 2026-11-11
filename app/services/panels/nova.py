@@ -121,20 +121,84 @@ def _looks_like_wireguard_conf(text: str) -> bool:
     return "[Interface]" in text and "PrivateKey" in text and "[Peer]" in text
 
 
+def _conf_from_wireguard_uri(uri: str) -> str | None:
+    """Convert a ``wireguard://PRIVATEKEY@host:port?publickey=…&address=…&dns=…`` share link
+    (Nova / 3x-ui WireGuard inbounds serve these, one per line, inside a base64 sub) into the
+    plain ``[Interface] … [Peer] …`` config text WireGuard apps expect.
+
+    Returns None if the URL is not a wireguard:// share link or is missing a key field."""
+    from urllib.parse import parse_qs, unquote, urlsplit
+
+    uri = (uri or "").strip()
+    if not uri.lower().startswith("wireguard://"):
+        return None
+    parts = urlsplit(uri)
+    private_key = unquote(parts.username or "")
+    if not private_key or not parts.hostname or not parts.port:
+        return None
+    qs = parse_qs(parts.query, keep_blank_values=False)
+    public_key = (qs.get("publickey") or qs.get("publicKey") or [""])[0]
+    address = (qs.get("address") or [""])[0]
+    dns = (qs.get("dns") or [""])[0]
+    mtu = (qs.get("mtu") or [""])[0]
+    preshared = (qs.get("presharedkey") or qs.get("presharedKey") or [""])[0]
+    keepalive = (qs.get("keepalive") or qs.get("persistentKeepalive") or [""])[0]
+    allowed_ips = (qs.get("allowedips") or qs.get("allowedIPs") or ["0.0.0.0/0, ::/0"])[0]
+
+    interface_lines = [f"PrivateKey = {private_key}"]
+    if address:
+        interface_lines.append(f"Address = {address}")
+    if dns:
+        interface_lines.append(f"DNS = {dns}")
+    if mtu and mtu.isdigit():
+        interface_lines.append(f"MTU = {mtu}")
+
+    peer_lines = []
+    if public_key:
+        peer_lines.append(f"PublicKey = {public_key}")
+    if preshared:
+        peer_lines.append(f"PresharedKey = {preshared}")
+    peer_lines.append(f"AllowedIPs = {allowed_ips}")
+    peer_lines.append(f"Endpoint = {parts.hostname}:{parts.port}")
+    if keepalive and keepalive.isdigit() and int(keepalive) > 0:
+        peer_lines.append(f"PersistentKeepalive = {keepalive}")
+
+    return "[Interface]\n" + "\n".join(interface_lines) + "\n\n[Peer]\n" + "\n".join(peer_lines) + "\n"
+
+
 def _try_decode_sub_body(body: str) -> str | None:
-    """3x-ui style subscriptions normally return a base64-encoded blob (one config URI per line).
-    WireGuard inbounds may still serve the raw .conf — try the raw body first, then a base64 decode."""
-    body = body.strip()
+    """Pull a WireGuard ``.conf`` body out of a subscription response. Accepts:
+
+    * Raw ``[Interface] … [Peer] …`` text (newer Nova / 3x-ui builds)
+    * A base64-encoded blob of share-link URIs — the first ``wireguard://…`` line wins and is
+      converted on the fly.
+    * A single ``wireguard://…`` URI with no envelope.
+
+    Returns None when no WireGuard config can be extracted."""
+    body = (body or "").strip()
     if not body:
         return None
     if _looks_like_wireguard_conf(body):
         return body
+
+    # Does it already carry a wireguard:// URI as-is?
+    for line in body.splitlines():
+        conf = _conf_from_wireguard_uri(line.strip())
+        if conf:
+            return conf
+
+    # Otherwise try a base64 decode (Nova serves subs base64 by default).
     try:
-        decoded = base64.b64decode(body, validate=False).decode("utf-8", errors="ignore")
+        padded = body + "=" * (-len(body) % 4)
+        decoded = base64.b64decode(padded, validate=False).decode("utf-8", errors="ignore")
     except Exception:
         return None
     if _looks_like_wireguard_conf(decoded):
         return decoded
+    for line in decoded.splitlines():
+        conf = _conf_from_wireguard_uri(line.strip())
+        if conf:
+            return conf
     return None
 
 
