@@ -56,6 +56,8 @@ ERROR_MESSAGES = {
     "rate_limited": "درخواست‌ها زیاد است؛ یک دقیقه دیگر تلاش کنید.",
     "bad_request": "درخواست نامعتبر است.",
     "no_source": "بسته‌ی نصب روی سرور فروشنده در دسترس نیست.",
+    "not_hosted": "این ربات روی سرور میزبانی پیدا نشد.",
+    "provider_busy": "سرویس میزبانی موقتاً در دسترس نیست؛ چند دقیقه بعد دوباره تلاش کنید.",
 }
 
 
@@ -430,6 +432,37 @@ async def version(request: web.Request, app: App, data: dict[str, Any]) -> web.R
     return _json_response({"ok": True, "build": build})
 
 
+@_guarded
+async def managed_update(request: web.Request, app: App, data: dict[str, Any]) -> web.Response:
+    """A hosted tenant asks its provider (this seller) to update it. We verify the license + bot id,
+    find the tenant and enqueue a rebuild job for the provider's agent."""
+    bot_id = _bot_id(data.get("bot_id"))
+    if bot_id is None:
+        return _error("bad_request")
+    code, item = await _issued(app, data.get("code"))
+    problem = _usable(code, item, bot_id)
+    if problem:
+        return _error(problem)
+    from app.db.models import ManagedBot
+    from app.db.models import managed as mstates
+    from app.services import managed as msvc
+
+    async with app.session_factory() as session:
+        mb = await session.scalar(
+            select(ManagedBot).where(ManagedBot.bot_id == bot_id, ManagedBot.status != mstates.STATUS_REMOVED).limit(1)
+        )
+        if mb is None:
+            return _error("not_hosted")
+        if not msvc.agent_ready(app):
+            return _error("provider_busy", 503)
+        try:
+            await msvc.update(app, mb, by=0)
+            await session.commit()
+        except OSError:
+            return _error("provider_busy", 503)
+    return _json_response({"ok": True})
+
+
 _public: dict[int, str] = {}  # id(app) -> address set in the panel / found automatically (sync access)
 
 
@@ -551,6 +584,7 @@ def create_web_app(app: App, vendor_bot: str = "") -> web.Application:
     webapp.router.add_post("/api/v1/activate", activate)
     webapp.router.add_post("/api/v1/check", check)
     webapp.router.add_post("/api/v1/version", version)
+    webapp.router.add_post("/api/v1/managed_update", managed_update)
     return webapp
 
 

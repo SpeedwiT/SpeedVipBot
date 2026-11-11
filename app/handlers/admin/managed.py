@@ -102,6 +102,22 @@ async def cb_refresh(call: CallbackQuery, app: App, session: AsyncSession) -> No
     await show_section(call, app, session)
 
 
+@router.callback_query(MgCB.filter(F.action == "update_all"))
+async def cb_update_all(call: CallbackQuery, app: App, session: AsyncSession) -> None:
+    """Rebuild every hosted bot with the latest image (run after updating the seller's own bot)."""
+    n = 0
+    if managed.agent_ready(app):
+        for b in await _bots(session):
+            if b.status == M.STATUS_REMOVED:
+                continue
+            with contextlib.suppress(OSError):
+                await managed.update(app, b, by=call.from_user.id)
+                n += 1
+        await session.commit()
+    await call.answer(t.UPDATE_ALL_DONE.format(n=n) if n else t.UPDATE_ALL_NONE, show_alert=True)
+    await show_section(call, app, session)
+
+
 @router.callback_query(MgCB.filter(F.action == "capacity"))
 async def cb_capacity(call: CallbackQuery, state: FSMContext, app: App) -> None:
     await state.set_state(ManagedForm.capacity)

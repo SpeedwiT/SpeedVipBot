@@ -249,6 +249,14 @@ async def provision(app: App, managed: ManagedBot, *, by: int = 0) -> str:
     return await enqueue(app, managed, "provision", by=by)
 
 
+async def update(app: App, managed: ManagedBot, *, by: int = 0) -> str:
+    """Rebuild the tenant with the current image/template (picks up a new speedvipbot build)."""
+    managed.status = M.STATUS_PROVISIONING
+    managed.desired = M.DESIRED_RUNNING
+    managed.last_error = None
+    return await enqueue(app, managed, "update", by=by)
+
+
 async def start(app: App, managed: ManagedBot, *, by: int = 0) -> str:
     managed.desired = M.DESIRED_RUNNING
     managed.suspended = False

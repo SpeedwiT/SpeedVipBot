@@ -66,6 +66,9 @@ class Settings(BaseSettings):
     # Project source as seen in the container (read-only bind mount; packages and update checks use it)
     source_dir: str = "/app/source"
     control_dir: str = "/app/control"  # requests to the host updater (vipbot agent) and its status
+    # True for a bot hosted on the seller's server (a managed tenant): it has no host agent of its own,
+    # so host-level actions (restart, update) are routed to the provider instead of a local agent.
+    managed: bool = False
 
     # ---- AI (OpenRouter, OpenAI-compatible API) ----
     openrouter_api_key: SecretStr | None = None

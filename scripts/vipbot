@@ -806,6 +806,7 @@ REDIS_PORT=6379
 REDIS_PASSWORD=$redispw
 LICENSE_CODE=$license
 LICENSE_SERVER=$lsrv
+MANAGED=1
 TIMEZONE=$tz
 EOF
   cat >"$dir/docker-compose.yml" <<EOF

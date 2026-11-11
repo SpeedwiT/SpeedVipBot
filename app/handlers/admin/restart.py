@@ -17,6 +17,7 @@ from app.keyboards.common import AdminCB, RestartCB
 from app.services import botlicense as bl
 from app.services import updater
 from app.texts import admin as t
+from app.texts import updater as ut
 from app.ui.buttons import Kb, green, red
 from app.ui.screen import render
 
@@ -43,6 +44,14 @@ async def cb_home(call: CallbackQuery, app: App) -> None:
 @router.callback_query(RestartCB.filter(F.do == "all"))
 async def cb_restart(call: CallbackQuery, app: App, bot: Bot) -> None:
     if not await _allowed(call, app):
+        return
+    if app.config.managed:  # hosted tenant: ask the provider to rebuild/restart it
+        try:
+            await bl.request_managed_update(app)
+        except bl.BotLicenseError:
+            await render(call, app, ut.MANAGED_FAILED, Kb().back(AdminCB(section="home")).markup())
+            return
+        await render(call, app, ut.MANAGED_REQUESTED, Kb().back(AdminCB(section="home")).markup())
         return
     if not updater.agent_installed(app):
         await render(call, app, t.RESTART_NO_AGENT, Kb().back(AdminCB(section="home")).markup())
