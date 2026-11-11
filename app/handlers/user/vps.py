@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.context import App
 from app.db.enums import ProductKind, ServiceStatus, VpsAction
-from app.db.models import Service, User, VpsRequest
+from app.db.models import Product, Service, User, VpsRequest
 from app.filters import IsPrivate
 from app.keyboards import vps as kb
 from app.keyboards.common import MenuCB, ServiceCB, insufficient_balance
@@ -200,7 +200,7 @@ async def _show_plan(
         return
     product, category = found
     quote = await _quote(session, state, user.id, f"p{product.id}", product.price)
-    options = await svc.os_options(app, enabled_only=True)
+    options = await svc.plan_os_options(app, product)
     tokens = [o["token"] for o in options]
     text = svc.plan_card(product, category, tokens, quote, options=options)
     await render(event, app, _with_notice(notice, text), kb.plan_details(product))
@@ -293,7 +293,10 @@ async def choose_os(call: CallbackQuery, callback_data: kb.VpsCB, app: App, sess
     if not svc.in_stock(product):
         await _alert(call, T.PLAN_SOLD_OUT_ALERT)
         return
-    options = await svc.os_options(app, enabled_only=True)
+    options = await svc.plan_os_options(app, product)
+    if not options:
+        await _alert(call, T.PLAN_OS_EMPTY)
+        return
     tokens = [opt["token"] for opt in options]
     text = T.CHOOSE_OS.format(
         plan=esc(product.title),
@@ -322,7 +325,7 @@ async def os_details(
         await _alert(call, T.PLAN_UNAVAILABLE)
         return
     product, _ = found
-    options = await svc.os_options(app, enabled_only=True)
+    options = await svc.plan_os_options(app, product)
     if callback_data.arg not in {o["token"] for o in options}:
         await _alert(call, T.BAD_OS)
         return
@@ -347,7 +350,7 @@ async def confirm_order(
         await _alert(call, T.PLAN_UNAVAILABLE)
         return
     product, category = found
-    options = await svc.os_options(app, enabled_only=True)
+    options = await svc.plan_os_options(app, product)
     if callback_data.arg not in {o["token"] for o in options}:
         await _alert(call, T.BAD_OS)
         return
@@ -776,7 +779,11 @@ async def new_request(
         return
     await state.set_state(None)
     if action == VpsAction.REBUILD.value:
-        options = await svc.os_options(app, enabled_only=True)
+        product = await session.get(Product, service.product_id) if service.product_id else None
+        options = await svc.plan_os_options(app, product) if product else await svc.os_options(app, enabled_only=True)
+        if not options:
+            await _alert(call, T.PLAN_OS_EMPTY)
+            return
         tokens = [o["token"] for o in options]
         current = service.vps.os_version if service.vps else None
         text = T.REBUILD_CHOOSE_OS.format(
@@ -792,13 +799,18 @@ async def new_request(
         await render(call, app, text, kb.cancel_to(kb.XsCB(action="manage", id=service.id)))
 
 
+async def _plan_options_for_service(app: App, session: AsyncSession, service: Service) -> list[dict]:
+    product = await session.get(Product, service.product_id) if service.product_id else None
+    return await svc.plan_os_options(app, product) if product else await svc.os_options(app, enabled_only=True)
+
+
 @router.callback_query(kb.XrCB.filter(F.action == "osdetails"))
 async def rebuild_os_details(call: CallbackQuery, callback_data: kb.XrCB, app: App, session: AsyncSession, user: User) -> None:
     """Show rich OS description before the rebuild confirmation prompt."""
     service = await _active_server(call, session, user, callback_data.sid)
     if service is None:
         return
-    options = await svc.os_options(app, enabled_only=True)
+    options = await _plan_options_for_service(app, session, service)
     if callback_data.v not in {o["token"] for o in options}:
         await _alert(call, T.BAD_OS)
         return
@@ -816,7 +828,7 @@ async def rebuild_os(call: CallbackQuery, callback_data: kb.XrCB, app: App, sess
     service = await _active_server(call, session, user, callback_data.sid)
     if service is None:
         return
-    options = await svc.os_options(app, enabled_only=True)
+    options = await _plan_options_for_service(app, session, service)
     if callback_data.v not in {o["token"] for o in options}:
         await _alert(call, T.BAD_OS)
         return
@@ -845,7 +857,9 @@ async def submit_simple(
     version = None
     if action == VpsAction.REBUILD.value:
         version = callback_data.v
-        if version not in await svc.os_versions(app):
+        service = await svc.get_own_server(session, user.id, callback_data.sid)
+        options = await _plan_options_for_service(app, session, service) if service else []
+        if version not in {o["token"] for o in options}:
             await _alert(call, T.BAD_OS)
             return
     await _submit(call, app, session, state, user, bot, callback_data.sid, action, os_version=version)

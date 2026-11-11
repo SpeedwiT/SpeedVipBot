@@ -235,6 +235,24 @@ async def os_versions(app: App) -> list[str]:
     return [opt["token"] for opt in await os_options(app, enabled_only=True)]
 
 
+def plan_os_tokens(product: Product) -> list[str]:
+    """Explicit OS allow-list the admin set on this plan. Empty / missing = every globally-enabled OS."""
+    specs = product.specs or {}
+    tokens = specs.get("os_tokens") or []
+    return [str(t).strip() for t in tokens if str(t).strip()]
+
+
+async def plan_os_options(app: App, product: Product) -> list[dict[str, Any]]:
+    """OS options the buyer sees for this plan: the per-plan allow-list intersected with globally-enabled OSes.
+    If the plan has no allow-list, every globally-enabled OS is offered."""
+    globally_enabled = await os_options(app, enabled_only=True)
+    allow = plan_os_tokens(product)
+    if not allow:
+        return globally_enabled
+    allowed = set(allow)
+    return [opt for opt in globally_enabled if opt["token"] in allowed]
+
+
 async def save_os_options(app: App, options: list[dict[str, Any]]) -> None:
     """Persist the full list and keep the legacy Ubuntu-only list in sync for old installs."""
     await app.settings.set(K.VPS_OS_OPTIONS, options)
@@ -733,7 +751,8 @@ async def place_order(
         raise VpsError("unavailable")
     if not in_stock(product):
         raise VpsError("sold_out")
-    if os_version not in await os_versions(app):
+    allowed = [o["token"] for o in await plan_os_options(app, product)]
+    if os_version not in allowed:
         raise VpsError("bad_os")
     quote = await quote_price(session, user_id=user_id, kind=ProductKind.VPS, base_price=product.price, code=code)
     result = await checkout(

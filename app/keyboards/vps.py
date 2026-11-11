@@ -495,6 +495,7 @@ def admin_plans(plans: list[Product], locations: dict[int, Category], category_i
 def admin_plan(product: Product, field_buttons: list[tuple[str, str]]) -> InlineKeyboardMarkup:
     kb = Kb()
     kb.rows([blue(label, AxpCB(action="edit", id=product.id, arg=key)) for key, label in field_buttons], width=2)
+    kb.row(blue(T.BTN_PLAN_OS_PICK, AxpCB(action="os", id=product.id)))
     toggle = (
         red(T.BTN_DEACTIVATE, AxpCB(action="toggle", id=product.id))
         if product.is_active
@@ -503,6 +504,20 @@ def admin_plan(product: Product, field_buttons: list[tuple[str, str]]) -> Inline
     kb.row(toggle, blue(T.BTN_DUPLICATE, AxpCB(action="dup", id=product.id)))
     kb.row(red(T.BTN_DELETE, AxpCB(action="del", id=product.id)))
     return kb.back(AxCB(action="plans", id=product.category_id or 0)).markup()
+
+
+def admin_plan_os_pick(product: Product, options: list[dict], selected: list[str] | None) -> InlineKeyboardMarkup:
+    """Multi-select screen for the OSes available on one plan. Empty allow-list = every globally-enabled OS is offered."""
+    selected_set = set(selected or [])
+    all_mode = not selected
+    kb = Kb()
+    for opt in options:
+        marker = "🟢" if (all_mode or opt["token"] in selected_set) else "⚪️"
+        label = f"{marker} {opt['label']}"
+        kb.row(blue(label, AxpCB(action="ostog", id=product.id, arg=opt["token"])))
+    kb.row(green(T.BTN_PLAN_OS_ALL, AxpCB(action="osall", id=product.id)))
+    kb.back(AxpCB(action="view", id=product.id))
+    return kb.markup()
 
 
 def admin_pending(services: list[Service]) -> InlineKeyboardMarkup:
