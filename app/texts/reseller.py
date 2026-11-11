@@ -65,7 +65,8 @@ DELIVERY_AUTO = "تحویل آنی ⚡"
 DELIVERY_MANUAL = "تحویل توسط پشتیبانی"
 STATUS_PENDING = "⏳ در انتظار تحویل"
 NO_VALUE = "—"
-PANEL_TYPE_LABELS = {"marzban": "Marzban", "pasarguard": "Pasarguard", "xui": "3x-ui", "hmpanel": "HMPanel"}
+PANEL_TYPE_LABELS = {"marzban": "Marzban", "pasarguard": "Pasarguard", "xui": "3x-ui",
+                     "hmpanel": "HMPanel", "nova": "Nova-X Panel"}
 
 # ======================================================================= user: menu & shop
 HOME = (

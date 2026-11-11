@@ -322,10 +322,14 @@ class XuiClient(HttpPanelClient):
 
     # ======================================================================== shared helpers
 
+    def _panel_label(self) -> str:
+        """Family-aware label for error messages ('Nova Panel', 'HMPanel', '3x-ui panel', ...)."""
+        return {"nova": "Nova Panel", "hmpanel": "HMPanel"}.get(self.panel.type, "3x-ui panel")
+
     def _inbound_ids(self) -> list[int]:
         ids = int_list(self.options.get("inbound_ids"))
         if not ids:
-            raise PanelError("no inbounds selected for this 3x-ui panel (options.inbound_ids)")
+            raise PanelError(f"no inbounds selected for this {self._panel_label()} (options.inbound_ids)")
         return ids
 
     async def _inbounds(self) -> list[dict[str, Any]]:
