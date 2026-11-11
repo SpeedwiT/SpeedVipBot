@@ -77,6 +77,7 @@ PANEL_TYPE_BUTTONS = (
     (PanelType.XUI.value, t.BTN_TYPE_XUI),
     (PanelType.PASARGUARD.value, t.BTN_TYPE_PASARGUARD),
     (PanelType.HMPANEL.value, t.BTN_TYPE_HMPANEL),
+    (PanelType.NOVA.value, t.BTN_TYPE_NOVA),
 )
 
 
