@@ -461,6 +461,21 @@ class NovaClient(XuiClient):
 
     # ----- public panel-client API (routes by delivery mode) ----------------------
 
+    async def _wireguard_inbound_ids(self) -> list[int]:
+        """IDs of every xray inbound whose protocol is ``wireguard``. Used to route a WG-mode sale
+        to the right inbound even when the admin left the panel's `inbound_ids` pointing at V2Ray
+        inbounds (which would otherwise hand the buyer a VLESS sub, not a WireGuard one)."""
+        inbounds = await self._inbounds()
+        wg_ids: list[int] = []
+        for ib in inbounds:
+            protocol = str(ib.get("protocol") or "").strip().lower()
+            if protocol == "wireguard":
+                try:
+                    wg_ids.append(int(ib["id"]))
+                except (TypeError, ValueError, KeyError):
+                    continue
+        return wg_ids
+
     async def create_user(self, spec: VpnUserSpec) -> VpnUserInfo:
         mode = self._delivery(spec)
         if mode == NOVA_DELIVERY_OPENVPN:
@@ -479,20 +494,40 @@ class NovaClient(XuiClient):
             info = self._openvpn_info(spec.username, row, fallback_expire=spec.expire_at, fallback_limit=spec.data_limit_bytes)
             return await self._attach_openvpn_file(info, password=password)
 
-        # xray / wireguard → the parent XuiClient flow.
-        info = await super().create_user(spec)
         if mode == NOVA_DELIVERY_WIREGUARD:
-            # Mark the account so the delivery handler picks the WG template, then try to attach a
-            # .conf from the subscription URL. 3x-ui / Nova returns the sub either as raw
-            # ``[Interface]…`` text (newer builds) or as a base64 blob (one config line, no
-            # separators) — we try both before giving up. When nothing comes back, the delivery
-            # still shows the sub link so the buyer can import it from the WireGuard app directly.
+            # Nova's WireGuard support lives on xray inbounds with protocol "wireguard".
+            # The panel-wide `inbound_ids` normally points at V2Ray inbounds (what the admin
+            # picked in the inbound picker), so a WG-mode order routed through the default
+            # xray path hands the buyer a VLESS sub, not a WireGuard one.
+            # We fetch the live inbound list and temporarily narrow `inbound_ids` to only the
+            # WG inbounds for the duration of the create, then restore it.
+            wg_ids = await self._wireguard_inbound_ids()
+            if not wg_ids:
+                raise PanelError(
+                    "Nova panel has no WireGuard inbound: add an inbound with protocol=wireguard "
+                    "on the panel, then re-try (or pick the V2Ray / OpenVPN mode for this plan).",
+                )
+            original_ids = self.options.get("inbound_ids")
+            self.options["inbound_ids"] = wg_ids
+            try:
+                info = await super().create_user(spec)
+            finally:
+                if original_ids is None:
+                    self.options.pop("inbound_ids", None)
+                else:
+                    self.options["inbound_ids"] = original_ids
+            # Mark the account so the delivery handler picks the WG template, then try to rebuild
+            # a .conf from the subscription (the sub returns one wireguard:// URI per line, base64
+            # or raw). A missing conf leaves the delivery still showing the sub link.
             info.panel_ref = f"{WG_PANEL_REF_PREFIX}{info.panel_ref or ''}"
             with contextlib.suppress(Exception):
                 conf = await self._try_fetch_wireguard_conf(info.sub_url) if info.sub_url else None
                 if conf:
                     info.links = [*info.links, pack_wireguard_file(info.username, conf)]
             return info
+
+        # xray mode: the parent XuiClient flow, unchanged.
+        info = await super().create_user(spec)
         if self._panel_openvpn_mirror():
             # Legacy "give every xray user an OpenVPN too" mode. Keep it best-effort so a broken
             # mirror never fails the main (xray) sale.
