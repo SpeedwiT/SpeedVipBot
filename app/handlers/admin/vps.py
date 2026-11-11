@@ -1527,6 +1527,69 @@ SUBMITTERS: dict[str, Callable[[Ctx], Awaitable[None]]] = {
     "req_reply": _submit_req_reply,
 }
 
+# =====================================================================================  per-plan OS allow-list
+
+
+async def _show_plan_os(call: CallbackQuery, app: App, session: AsyncSession, product_id: int, notice: str | None = None) -> None:
+    product = await session.get(Product, product_id)
+    if product is None:
+        await _show_plans(call, app, session, notice=T.PLAN_NOT_FOUND) if False else await call.answer(T.PLAN_NOT_FOUND, show_alert=True)
+        return
+    options = await svc.os_options(app, enabled_only=True)
+    selected = svc.plan_os_tokens(product)
+    summary = T.ADMIN_PLAN_OS_SUMMARY_ALL if not selected else T.ADMIN_PLAN_OS_SUMMARY_PICKED.format(count=len(selected))
+    text = T.ADMIN_PLAN_OS.format(title=esc(product.title), summary=summary)
+    if notice:
+        text = f"{notice}\n\n{text}"
+    await render(call, app, text, kb.admin_plan_os_pick(product, options, selected))
+
+
+@router.callback_query(kb.AxpCB.filter(F.action == "os"))
+async def plan_os(call: CallbackQuery, callback_data: kb.AxpCB, app: App, session: AsyncSession, state: FSMContext) -> None:
+    await state.clear()
+    await _show_plan_os(call, app, session, callback_data.id)
+
+
+@router.callback_query(kb.AxpCB.filter(F.action == "ostog"))
+async def plan_os_toggle(call: CallbackQuery, callback_data: kb.AxpCB, app: App, session: AsyncSession) -> None:
+    product = await session.get(Product, callback_data.id)
+    if product is None:
+        await call.answer(T.PLAN_NOT_FOUND, show_alert=True)
+        return
+    token = callback_data.arg
+    options = await svc.os_options(app, enabled_only=True)
+    if token not in {o["token"] for o in options}:
+        await call.answer(T.ADMIN_OS_NOT_FOUND, show_alert=True)
+        return
+    selected = svc.plan_os_tokens(product)
+    # "all mode" (empty list) means every token is implicitly ON: toggling one off means switching to an explicit
+    # list that holds every OTHER token.
+    if not selected:
+        selected = [o["token"] for o in options if o["token"] != token]
+    elif token in selected:
+        selected = [t for t in selected if t != token]
+    else:
+        selected = selected + [token]
+    specs = dict(product.specs or {})
+    specs["os_tokens"] = selected
+    product.specs = specs
+    await session.commit()
+    await _show_plan_os(call, app, session, product.id, notice=T.ADMIN_PLAN_OS_SAVED)
+
+
+@router.callback_query(kb.AxpCB.filter(F.action == "osall"))
+async def plan_os_all(call: CallbackQuery, callback_data: kb.AxpCB, app: App, session: AsyncSession) -> None:
+    product = await session.get(Product, callback_data.id)
+    if product is None:
+        await call.answer(T.PLAN_NOT_FOUND, show_alert=True)
+        return
+    specs = dict(product.specs or {})
+    specs.pop("os_tokens", None)
+    product.specs = specs
+    await session.commit()
+    await _show_plan_os(call, app, session, product.id, notice=T.ADMIN_PLAN_OS_RESET)
+
+
 # =====================================================================================  OS options
 
 
