@@ -991,6 +991,10 @@ class Delivery:
     text: str
     photo: bytes | None
     markup: InlineKeyboardMarkup
+    # `(payload, filename)` for a document-based delivery (Nova OpenVPN / WireGuard): the caller
+    # sends the file with `text` as its caption instead of a photo + separate document pair, so
+    # the buyer sees one atomic message with both the config file and the service card.
+    document: tuple[bytes, str] | None = None
 
 
 def _parse_ovpn_fields(body: str) -> dict[str, str]:
@@ -1065,35 +1069,49 @@ async def build_delivery(
         extra += texts.DELIVERY_PAID.format(code=esc(invoice_code))
 
     mode = _nova_mode_of(account)
-    if mode == "openvpn":
-        fields = _parse_ovpn_fields(_openvpn_file_body(account) or "")
-        text = texts.DELIVERY_NOVA_OVPN.format(
-            username=esc(account.username),
-            plan=esc(plan_label(plan, category)),
-            volume=fmt_volume(account.data_limit_gb),
-            used=fmt_used(account),
-            remaining=fmt_remaining(account),
-            duration=fmt_duration(account.days),
-            expiry=expiry,
-            extra=extra,
-            server=esc(fields["server"]),
-            port=esc(fields["port"]),
-            proto=esc(fields["proto"]),
-            password=esc(fields["password"] or "—"),
-        )
-        return Delivery(text, None, keyboards.delivered(service.id, None))
-    if mode == "wireguard":
-        text = texts.DELIVERY_NOVA_WG.format(
-            username=esc(account.username),
-            plan=esc(plan_label(plan, category)),
-            volume=fmt_volume(account.data_limit_gb),
-            used=fmt_used(account),
-            remaining=fmt_remaining(account),
-            duration=fmt_duration(account.days),
-            expiry=expiry,
-            link_block=texts.DELIVERY_LINK.format(link=esc(link)) if link else texts.DELIVERY_NO_LINK,
-        )
-        return Delivery(text, None, keyboards.delivered(service.id, link))
+    if mode in ("openvpn", "wireguard"):
+        from app.services.panels.nova import unpack_openvpn_file, unpack_wireguard_file
+
+        unpacker = unpack_openvpn_file if mode == "openvpn" else unpack_wireguard_file
+        document: tuple[bytes, str] | None = None
+        for raw in account.links or []:
+            unpacked = unpacker(raw)
+            if unpacked is not None:
+                filename, payload = unpacked
+                document = (payload, filename)
+                break
+        # Server location: the category carries the admin's chosen flag + title. The hard-coded
+        # "🇺🇸 OpenVPN" wasn't a real location and misled Iranian buyers; we now show whatever
+        # the admin named the category.
+        location_text = f"{category or ''}".strip() or texts.NONE
+        if mode == "openvpn":
+            fields = _parse_ovpn_fields(_openvpn_file_body(account) or "")
+            text = texts.DELIVERY_NOVA_OVPN.format(
+                username=esc(account.username),
+                plan=esc(plan_label(plan, category)),
+                location=esc(location_text),
+                volume=fmt_volume(account.data_limit_gb),
+                used=fmt_used(account),
+                remaining=fmt_remaining(account),
+                duration=fmt_duration(account.days),
+                expiry=expiry,
+                server=esc(fields["server"]),
+                port=esc(fields["port"]),
+                proto=esc(fields["proto"]),
+                password=esc(fields["password"] or "—"),
+            )
+        else:
+            text = texts.DELIVERY_NOVA_WG.format(
+                username=esc(account.username),
+                plan=esc(plan_label(plan, category)),
+                location=esc(location_text),
+                volume=fmt_volume(account.data_limit_gb),
+                used=fmt_used(account),
+                remaining=fmt_remaining(account),
+                duration=fmt_duration(account.days),
+                expiry=expiry,
+            )
+        return Delivery(text, None, keyboards.delivered(service.id, link), document=document)
 
     values = {
         "title": texts.DELIVERY_TITLE_TEST if account.is_test else texts.DELIVERY_TITLE,
@@ -1120,7 +1138,9 @@ async def build_delivery(
 
 async def send_attachments(bot: Bot, chat_id: int, account: VpnAccount) -> None:
     """Send config files (`file:openvpn:…` or `file:wireguard:…` markers inside `account.links[]`)
-    as Telegram documents. Nova-X Panel attaches profiles this way; silently no-ops otherwise."""
+    as Telegram documents. Only used when the delivery itself was a plain message (Xray mode); the
+    Nova OpenVPN / WireGuard templates ship the file as the message document itself via
+    `Delivery.document` and `send_delivery_to()`."""
     from aiogram.types import BufferedInputFile
 
     from app.services.panels.nova import unpack_openvpn_file, unpack_wireguard_file
@@ -1144,13 +1164,38 @@ async def send_attachments(bot: Bot, chat_id: int, account: VpnAccount) -> None:
             )
 
 
+async def send_delivery_to(bot: Bot, chat_id: int, delivery: Delivery) -> None:
+    """Send a prepared Delivery to a chat. Nova OpenVPN/WireGuard deliveries ride on a document
+    (the .ovpn or .conf) with the full service card as its caption, so the buyer sees one atomic
+    message. Everything else falls through to the generic safe_send."""
+    from aiogram.types import BufferedInputFile
+
+    from app.services.notify import safe_send
+
+    if delivery.document is not None:
+        payload, filename = delivery.document
+        with contextlib.suppress(Exception):
+            await bot.send_document(
+                chat_id,
+                BufferedInputFile(payload, filename=filename),
+                caption=delivery.text,
+                reply_markup=delivery.markup,
+                parse_mode="HTML",
+            )
+            return
+        # Falls back to a plain message on any Telegram-side failure (caption too long, file size, …)
+    await safe_send(bot, chat_id, delivery.text, delivery.markup, photo=delivery.photo)
+
+
 async def send_delivery(app: App, bot: Bot, session: AsyncSession, service: Service) -> None:
-    """Deliver from a background job (no screen to edit): a new message with the QR card."""
+    """Deliver from a background job (no screen to edit): a new message with the QR card, or the
+    config file with the service card as its caption for Nova OpenVPN / WireGuard orders."""
     delivery = await build_delivery(app, bot, session, service, invoice_code=await purchase_code(session, service))
-    await safe_send(bot, service.user_id, delivery.text, delivery.markup, photo=delivery.photo)
-    account = await session.get(VpnAccount, service.id)
-    if account is not None:
-        await send_attachments(bot, service.user_id, account)
+    await send_delivery_to(bot, service.user_id, delivery)
+    if delivery.document is None:
+        account = await session.get(VpnAccount, service.id)
+        if account is not None:
+            await send_attachments(bot, service.user_id, account)
 
 
 async def purchase_code(session: AsyncSession, service: Service) -> str | None:

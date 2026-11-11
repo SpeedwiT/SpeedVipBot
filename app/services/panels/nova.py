@@ -279,14 +279,19 @@ class NovaClient(XuiClient):
         return info
 
     def _password_for(self, spec: VpnUserSpec) -> str:
-        """Nova's OpenVPN plugin requires a password per client. Use the spec note (predictable for
-        tests) when present; otherwise derive a deterministic 12-char token from the username — the
-        buyer sees it printed inside the .ovpn header the delivery handler sends them."""
-        if spec.note:
-            return spec.note[:64]
-        import hashlib
-        digest = hashlib.sha256(f"nova-ovpn|{spec.username}".encode("utf-8")).hexdigest()
-        return digest[:12]
+        """Pick a short, contiguous random password for the OpenVPN client.
+
+        The spec's `note` is a bot-internal marker ("SpeedVipBot tg:... #..."), never a credential:
+        using it as a password put spaces and the raw Telegram ID into the user's `.ovpn` and made
+        for a password the buyer could not reasonably type. We always generate a fresh 14-character
+        random token here. Deterministic in tests where `spec.extras['ovpn_password']` is set."""
+        preset = str(spec.extras.get("ovpn_password") or "") if spec.extras else ""
+        if preset:
+            return preset[:64]
+        import secrets
+        import string
+        alphabet = string.ascii_lowercase + string.digits
+        return "".join(secrets.choice(alphabet) for _ in range(14))
 
     def _openvpn_info(
         self, username: str, row: dict[str, Any] | None = None, *, fallback_expire: datetime | None = None,

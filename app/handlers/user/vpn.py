@@ -596,8 +596,13 @@ async def _pay_purchase(
             renamed_from=outcome.renamed_from,
             invoice_code=invoice_code,
         )
-        await render(call, app, delivery.text, delivery.markup, photo=delivery.photo)
-        await vpn.send_attachments(bot, user.id, placed.account)
+        if delivery.document is not None:
+            # Nova OpenVPN / WireGuard: ship the config file with the service card as its caption
+            # so the buyer sees one atomic message instead of a message + a separately-attached file.
+            await vpn.send_delivery_to(bot, user.id, delivery)
+        else:
+            await render(call, app, delivery.text, delivery.markup, photo=delivery.photo)
+            await vpn.send_attachments(bot, user.id, placed.account)
         status = texts.ADMIN_STATUS_OK
     elif outcome.status == "no_panel":
         await session.commit()
@@ -976,10 +981,13 @@ async def _create_test(
         delivery = await vpn.build_delivery(
             app, bot, session, placed.service, category=order.category_title, renamed_from=outcome.renamed_from
         )
-        await render(event, app, delivery.text, delivery.markup, photo=delivery.photo)
-        # Nova OpenVPN / WireGuard tests carry a .ovpn / .conf file in account.links[]; ship it
-        # the same way the paid flow does so the free-trial feels just as complete.
-        await vpn.send_attachments(bot, user.id, placed.account)
+        if delivery.document is not None:
+            # Nova OpenVPN / WireGuard test: the config file rides as the document with the service
+            # card as caption, matching the paid flow.
+            await vpn.send_delivery_to(bot, user.id, delivery)
+        else:
+            await render(event, app, delivery.text, delivery.markup, photo=delivery.photo)
+            await vpn.send_attachments(bot, user.id, placed.account)
         await notify_admins(
             bot,
             app,
