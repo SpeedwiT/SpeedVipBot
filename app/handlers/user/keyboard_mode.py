@@ -38,19 +38,11 @@ async def is_reply_mode(app: App) -> bool:
     return str(await app.settings.get(K.KEYBOARD_MODE) or "inline") == "reply"
 
 
-# Telegram reply keyboards can't be colored, so we carry each button's inline style (green/blue/red)
-# as a matching colored square prefix, mirroring the bot's own emoji color mode.
-_SQUARE = {"success": "🟢", "primary": "🔵", "danger": "🔴"}
-
-
+# Reply-keyboard buttons carry the SAME native style (green/blue/red) as the glass/inline menu, so they
+# are coloured the same way automatically — no emoji markers.
 def _strip_square(text: str) -> str:
+    # Backward-compat: older persistent keyboards (cached on the client) may still carry a color square.
     return text.lstrip("🟢🔵🔴").strip()
-
-
-def _reply_label(text: str, style: str | None) -> str:
-    square = _SQUARE.get(style or "")
-    text = _strip_square(text)
-    return f"{square} {text}" if square else text
 
 
 def entries_from_markup(markup: InlineKeyboardMarkup) -> list[list[tuple[str, str, str, str]]]:
@@ -75,7 +67,7 @@ def entries_from_markup(markup: InlineKeyboardMarkup) -> list[list[tuple[str, st
 
 def reply_markup(rows: list[list[tuple[str, str, str, str]]]) -> ReplyKeyboardMarkup:
     keyboard = [
-        [KeyboardButton(text=_reply_label(label, style)) for (label, _kind, _value, style) in row]
+        [KeyboardButton(text=_strip_square(label), style=(style or None)) for (label, _kind, _value, style) in row]
         for row in rows
     ]
     return ReplyKeyboardMarkup(

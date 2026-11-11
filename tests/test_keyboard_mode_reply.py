@@ -17,12 +17,14 @@ async def test_reply_mode_shows_reply_keyboard_and_routes(app, tg: TgClient) -> 
     await tg.send("/start")
     last = tg.sent(SendMessage)[-1]
     assert isinstance(last.reply_markup, ReplyKeyboardMarkup)
-    labels = [b.text for row in last.reply_markup.keyboard for b in row]
-    # the main menu is now under the keyboard, and each button carries its color square
+    buttons = [b for row in last.reply_markup.keyboard for b in row]
+    labels = [b.text for b in buttons]
+    # the main menu is now under the keyboard; buttons carry a native color style, not an emoji square
     assert any(common.BTN_MY_SERVICES in label for label in labels)
-    assert any(label[0] in "🟢🔵🔴" for label in labels), labels
+    assert not any(label[:1] in "🟢🔵🔴" for label in labels), labels
+    assert any((b.style or "") in ("success", "primary", "danger") for b in buttons), labels
 
-    # tapping the actual decorated button text (square + label, as Telegram sends it back) routes
+    # tapping the actual button text (as Telegram sends it back) routes
     tapped = next(label for label in labels if common.BTN_MY_SERVICES in label)
     await tg.send(tapped)
     assert any(
