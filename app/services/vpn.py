@@ -1110,6 +1110,7 @@ async def build_delivery(
                 remaining=fmt_remaining(account),
                 duration=fmt_duration(account.days),
                 expiry=expiry,
+                link_block=texts.DELIVERY_LINK.format(link=esc(link)) if link else texts.DELIVERY_NO_LINK,
             )
         return Delivery(text, None, keyboards.delivered(service.id, link), document=document)
 

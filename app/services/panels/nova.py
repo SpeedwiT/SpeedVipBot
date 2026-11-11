@@ -117,8 +117,30 @@ def _is_openvpn_ref(panel_ref: str | None) -> bool:
     return bool(panel_ref) and str(panel_ref).startswith(OVPN_PANEL_REF_PREFIX)
 
 
+def _looks_like_wireguard_conf(text: str) -> bool:
+    return "[Interface]" in text and "PrivateKey" in text and "[Peer]" in text
+
+
+def _try_decode_sub_body(body: str) -> str | None:
+    """3x-ui style subscriptions normally return a base64-encoded blob (one config URI per line).
+    WireGuard inbounds may still serve the raw .conf — try the raw body first, then a base64 decode."""
+    body = body.strip()
+    if not body:
+        return None
+    if _looks_like_wireguard_conf(body):
+        return body
+    try:
+        decoded = base64.b64decode(body, validate=False).decode("utf-8", errors="ignore")
+    except Exception:
+        return None
+    if _looks_like_wireguard_conf(decoded):
+        return decoded
+    return None
+
+
 async def _fetch_sub_text(url: str, verify_ssl: bool = True) -> str | None:
-    """Fetch the raw body of a subscription URL (WireGuard inbounds return a .conf as text)."""
+    """Fetch the raw body of a subscription URL. Caller runs it through `_try_decode_sub_body`
+    to pull a WireGuard .conf out of the response (which may be base64-wrapped)."""
     import ssl
 
     import aiohttp
@@ -130,8 +152,12 @@ async def _fetch_sub_text(url: str, verify_ssl: bool = True) -> str | None:
         else:
             kwargs["ssl"] = ssl.create_default_context()
         timeout = aiohttp.ClientTimeout(total=10)
+        # Some panels serve a WG-formatted response only when the sub client asks for it, so hint
+        # we are a native WireGuard client; the ordinary v2ray / clash UA still falls through to
+        # the ordinary (base64) sub.
+        headers = {"User-Agent": "WireGuard/1.0 (nova-vpn-sales)", "Accept": "*/*"}
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get(url, **kwargs) as resp:
+            async with session.get(url, headers=headers, **kwargs) as resp:
                 if resp.status != 200:
                     return None
                 return await resp.text()
@@ -145,6 +171,39 @@ class NovaClient(XuiClient):
 
     async def _fetch_text(self, url: str) -> str | None:
         return await _fetch_sub_text(url, verify_ssl=bool(self.options.get("verify_ssl", True)))
+
+    async def _try_fetch_wireguard_conf(self, sub_url: str) -> str | None:
+        """Pull a WireGuard ``.conf`` body out of Nova's subscription endpoint.
+
+        The response shape varies by panel build (raw text on new ones, base64 on older) and by the
+        subscription path's own ``?format=`` switch, so we try a few variants in order:
+
+        1. ``{sub_url}?format=wireguard`` — the native hint if the panel honours it.
+        2. ``{sub_url}`` — the default sub body.
+        3. ``{sub_url}?format=wireguard&nokeepalive=1`` — some 3x-ui forks need the extra flag.
+
+        Each response goes through ``_try_decode_sub_body`` to handle both plain-text and base64
+        payloads. Returns the first valid ``[Interface]…[Peer]…`` body, or None if nothing matched."""
+        from urllib.parse import urlsplit, urlunsplit
+
+        parts = urlsplit(sub_url)
+        base_query = parts.query
+        candidates: list[str] = []
+        for extra in ("format=wireguard", "", "format=wireguard&nokeepalive=1"):
+            query = "&".join(q for q in (base_query, extra) if q)
+            candidates.append(urlunsplit(parts._replace(query=query)))
+        seen: set[str] = set()
+        for candidate in candidates:
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            body = await self._fetch_text(candidate)
+            if not body:
+                continue
+            decoded = _try_decode_sub_body(body)
+            if decoded:
+                return decoded
+        return None
 
     # ----- helpers ----------------------------------------------------------------
 
@@ -357,13 +416,15 @@ class NovaClient(XuiClient):
         # xray / wireguard → the parent XuiClient flow.
         info = await super().create_user(spec)
         if mode == NOVA_DELIVERY_WIREGUARD:
-            # Mark the account so the delivery handler picks the WG template, and attach a .conf
-            # fetched from the WireGuard-shaped subscription link (best-effort; a missing sub leaves
-            # the buyer the plain sub link in the delivery message).
+            # Mark the account so the delivery handler picks the WG template, then try to attach a
+            # .conf from the subscription URL. 3x-ui / Nova returns the sub either as raw
+            # ``[Interface]…`` text (newer builds) or as a base64 blob (one config line, no
+            # separators) — we try both before giving up. When nothing comes back, the delivery
+            # still shows the sub link so the buyer can import it from the WireGuard app directly.
             info.panel_ref = f"{WG_PANEL_REF_PREFIX}{info.panel_ref or ''}"
             with contextlib.suppress(Exception):
-                conf = await self._fetch_text(info.sub_url) if info.sub_url else None
-                if conf and "Interface" in conf:
+                conf = await self._try_fetch_wireguard_conf(info.sub_url) if info.sub_url else None
+                if conf:
                     info.links = [*info.links, pack_wireguard_file(info.username, conf)]
             return info
         if self._panel_openvpn_mirror():
