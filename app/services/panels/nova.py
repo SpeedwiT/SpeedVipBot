@@ -67,9 +67,8 @@ class NovaClient(XuiClient):
     # ----- helpers ----------------------------------------------------------------
 
     def _openvpn_enabled(self) -> bool:
-        """The admin opts into OpenVPN mirroring per panel (Panel.settings['openvpn_enabled'])."""
-        settings = self.panel.settings or {}
-        return bool(settings.get("openvpn_enabled"))
+        """The admin opts into OpenVPN mirroring per panel (Panel.options['openvpn_enabled'])."""
+        return bool(self.options.get("openvpn_enabled"))
 
     @staticmethod
     def _expiry_ms(spec: VpnUserSpec | None, info: VpnUserInfo | None = None) -> int:
@@ -84,7 +83,7 @@ class NovaClient(XuiClient):
     @staticmethod
     def _total_gb(spec: VpnUserSpec | None, info: VpnUserInfo | None = None) -> int:
         """Nova expects a GB integer. 0 = unlimited."""
-        limit = (spec.data_limit_bytes if spec else None) if spec else None
+        limit = spec.data_limit_bytes if spec else None
         if limit is None and info is not None:
             limit = info.data_limit_bytes
         if not limit:
