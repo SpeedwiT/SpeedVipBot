@@ -31,6 +31,7 @@ async def _buy(tg, version: str = "24.04"):
     await tg.click("2CPU")
     await tg.click(T.BTN_BUY_SERVER)
     await tg.click(version)
+    await tg.click(T.BTN_OS_CONFIRM)  # OS details step: confirm the chosen OS
     await tg.click(T.BTN_PAY_ORDER)
 
 
@@ -71,7 +72,8 @@ async def test_catalogue_location_plans_and_details(tg, session):
     await tg.click("1,300,000")
     card = tg.screen().text
     for expected in ("🇩🇪 آلمان - فرانکفورت", "Hetzner · پرایوت", "2 هسته", "4 گیگابایت", "80 گیگابایت NVMe",
-                     "1 Gbps", "IPv6", "KVM", "Ubuntu (22.04 / 24.04 / 26.04)", "30 روز (ماهانه)", "1,300,000 تومان",
+                     "1 Gbps", "IPv6", "KVM", "Ubuntu 22.04 LTS / Ubuntu 24.04 LTS / Ubuntu 26.04 LTS / Windows Server 2022",
+                     "30 روز (ماهانه)", "1,300,000 تومان",
                      "تحویل پس از آماده‌سازی توسط تیم فنی"):
         assert expected in card, expected
     labels = tg.screen().labels()
@@ -109,7 +111,7 @@ async def test_full_purchase_delivery_and_panel(tg, admin, session, mock_session
 
     # admin got the order with a deliver button
     note = admin.screen_with(T.BTN_DELIVER)
-    assert "سفارش جدید سرور مجازی" in note.text and "Ubuntu 24.04" in note.text
+    assert "سفارش جدید سرور مجازی" in note.text and "Ubuntu 24.04 LTS" in note.text
     await admin.click(T.BTN_DELIVER)
     await admin.send("not-an-ip")
     assert T.E_IP in admin.screen().text and common.BTN_CANCEL in admin.screen().labels()
@@ -139,7 +141,7 @@ async def test_full_purchase_delivery_and_panel(tg, admin, session, mock_session
     panel = tg.screen()
     for expected in ("🖥 <b>سرور #1</b>", "پرایوت · 2 vCPU · 4GB RAM · 80GB NVMe", "✅ فعال", "روز مانده",
                      "<code>178.83.226.52</code>", "<code>root</code>", "<code>Strong_Pass9</code>",
-                     "<code>ssh root@178.83.226.52 -p 22</code>", "Ubuntu 24.04", "تمدید: 1,300,000 تومان / ماهانه"):
+                     "<code>ssh root@178.83.226.52 -p 22</code>", "Ubuntu 24.04 LTS", "تمدید: 1,300,000 تومان / ماهانه"):
         assert expected in panel.text, expected
     labels = panel.labels()
     for expected in (common.BTN_RENEW_SERVICE, T.BTN_MANAGE, T.BTN_HEALTH, T.BTN_REFRESH, common.BTN_BACK):
@@ -170,6 +172,7 @@ async def test_purchase_with_discount_code(tg, session):
     assert "VPS10" in card and "1,170,000 تومان" in card
     await tg.click(T.BTN_BUY_SERVER)
     await tg.click("22.04")
+    await tg.click(T.BTN_OS_CONFIRM)
     assert "1,170,000 تومان" in tg.screen().text
     await tg.click(T.BTN_PAY_ORDER)
     user = await session.get(User, tg.user_id)
@@ -200,6 +203,7 @@ async def test_double_pay_click_charges_once(tg, session):
     await tg.click("2CPU")
     await tg.click(T.BTN_BUY_SERVER)
     await tg.click("24.04")
+    await tg.click(T.BTN_OS_CONFIRM)
     pay = tg.screen().find(T.BTN_PAY_ORDER).callback_data
     await tg.click_data(pay)
     await tg.click_data(pay)
@@ -218,6 +222,7 @@ async def test_last_stock_goes_to_one_buyer(tg, session):
         await client.click("2CPU")
         await client.click(T.BTN_BUY_SERVER)
         await client.click("24.04")
+        await client.click(T.BTN_OS_CONFIRM)
     await tg.click(T.BTN_PAY_ORDER)
     await other.click(T.BTN_PAY_ORDER)
     assert T.PLAN_SOLD_OUT_ALERT in other.alerts()
@@ -447,6 +452,8 @@ async def test_rebuild_request_flow_and_admin_done_with_new_password(tg, admin, 
     await tg.click(T.BTN_REQ_REBUILD)
     assert "(فعلی)" in " ".join(tg.screen().labels())
     await tg.click("26.04")
+    # OS details step: confirm the chosen OS
+    await tg.click(T.BTN_OS_CONFIRM)
     assert "تمام اطلاعات سرور پاک می‌شود" in tg.screen().text
     await tg.click(T.BTN_CONFIRM_REBUILD)
     request = (await session.execute(select(VpsRequest))).scalar_one()

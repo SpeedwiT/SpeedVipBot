@@ -38,6 +38,7 @@ BTN_ADM_PENDING = "سفارش‌های در انتظار 📥"
 BTN_ADM_REQUESTS = "درخواست‌ها 🛠"
 BTN_ADM_SERVERS = "همه سرورها 🖥"
 BTN_ADM_SEARCH = "جستجوی سرور 🔎"
+BTN_ADM_OSES = "سیستم‌عامل‌ها 🖥"
 BTN_ADM_HOME = "بخش سرور مجازی 🖥"
 BTN_ADD_LOCATION = "افزودن لوکیشن ➕"
 BTN_ADD_PLAN = "افزودن پلن ➕"
@@ -159,7 +160,7 @@ LTS = "LTS"
 # =====================================================================================  shop
 SHOP_HOME = (
     "🖥 <b>خرید سرور مجازی</b>\n\n"
-    "🐧 سیستم‌عامل: Ubuntu ({versions})\n"
+    "🖥 سیستم‌عامل: {versions}\n"
     "🛠 تحویل پس از آماده‌سازی توسط تیم فنی\n\n"
     "📍 لوکیشن مورد نظر را انتخاب کنید 👇"
 )
@@ -194,7 +195,7 @@ CARD_PORT = "🚀 پورت شبکه: {port}"
 CARD_IP = "🌐 آی‌پی: {ipv4} عدد IPv4{ipv6}"
 CARD_IPV6 = " + IPv6"
 CARD_VIRT = "🧩 مجازی‌سازی: {virt}"
-CARD_OS = "🐧 سیستم‌عامل: Ubuntu ({versions})"
+CARD_OS = "🖥 سیستم‌عامل: {versions}"
 CARD_PERIOD = "⏳ دوره: {days} روز ({period})"
 CARD_PRICE = "💰 قیمت: <b>{price}</b>"
 CARD_PRICE_OLD = "💰 قیمت: <s>{price}</s>"
@@ -206,22 +207,37 @@ CARD_NOTE = "🗺 {note}"
 CARD_DESCRIPTION = "\n📝 {description}"
 
 CHOOSE_OS = (
-    "🐧 <b>انتخاب سیستم‌عامل</b>\n\n"
-    "🖥 پلن: <b>{plan}</b> · {flag} {location}\n\n"
-    "نسخه‌ی Ubuntu مورد نظر را انتخاب کنید:\n"
-    "<i>💡 اگر مطمئن نیستید، Ubuntu {recommended} پیشنهاد ما است.</i>"
+    "🖥 <b>انتخاب سیستم‌عامل</b>\n\n"
+    "🧾 پلن: <b>{plan}</b> · {flag} {location}\n\n"
+    "سیستم‌عاملی که می‌خواهید روی سرور نصب شود را انتخاب کنید:\n"
+    "<i>💡 اگر مطمئن نیستید، <b>{recommended}</b> پیشنهاد ما است.</i>\n\n"
+    "🔎 با انتخاب هر گزینه می‌توانید جزئیات کامل آن را ببینید."
 )
-OS_BUTTON = "Ubuntu {version} 🐧"
-OS_BUTTON_LTS = "Ubuntu {version} LTS 🐧"
-OS_BUTTON_CURRENT = "Ubuntu {version} (فعلی) 🐧"
-BAD_OS = "❗️ این نسخه از سیستم‌عامل در دسترس نیست."
+OS_BUTTON = "{label} 🐧"
+OS_BUTTON_LTS = "{label} 🐧"
+OS_BUTTON_WINDOWS = "{label} 🪟"
+OS_BUTTON_DEBIAN = "{label} 🌀"
+OS_BUTTON_CURRENT = "{label} (فعلی) ✅"
+OS_DETAILS = (
+    "🖥 <b>{label}</b>\n\n"
+    "{description}\n\n"
+    "{family_note}"
+)
+OS_DETAILS_UBUNTU = "🐧 خانواده: Ubuntu Linux · دسترسی از طریق SSH"
+OS_DETAILS_WINDOWS = "🪟 خانواده: Windows Server · دسترسی از طریق Remote Desktop (RDP)"
+OS_DETAILS_DEBIAN = "🌀 خانواده: Debian GNU/Linux · دسترسی از طریق SSH"
+OS_DETAILS_UNKNOWN = "🖥 سیستم‌عامل انتخابی"
+OS_DETAILS_NO_DESCRIPTION = "<i>برای این سیستم‌عامل توضیحی ثبت نشده است.</i>"
+BTN_OS_CONFIRM = "✅ انتخاب و ادامه"
+BTN_OS_BACK = "⬅️ انتخاب سیستم‌عامل دیگر"
+BAD_OS = "❗️ این سیستم‌عامل در دسترس نیست."
 CONFIRM_ORDER = (
     "🧾 <b>تأیید نهایی سفارش</b>\n\n"
     "🖥 پلن: <b>{plan}</b>\n"
     "📍 لوکیشن: {flag} {location}\n"
     "⚙️ {specs}\n"
     "🏢 دیتاسنتر: {dc}\n"
-    "🐧 سیستم‌عامل: Ubuntu {os}\n"
+    "🖥 سیستم‌عامل: {os}\n"
     "⏳ مدت: {days} روز ({period})\n"
     f"{SEP}\n"
     "{price_lines}\n"
@@ -234,7 +250,7 @@ PRICE_FINAL_LINE = "💳 مبلغ قابل پرداخت: <b>{price}</b>"
 ORDER_DONE = (
     "✅ <b>سفارش #{id} با موفقیت ثبت شد</b>\n\n"
     "🖥 پلن: {plan} · {flag} {location}\n"
-    "🐧 سیستم‌عامل: Ubuntu {os}\n"
+    "🖥 سیستم‌عامل: {os}\n"
     "💳 مبلغ پرداختی: {price}\n"
     "🧾 کد پیگیری: <code>{code}</code>\n\n"
     "⏳ سرور شما در حال آماده‌سازی توسط تیم فنی است. به‌محض آماده شدن، اطلاعات ورود "
@@ -252,7 +268,7 @@ ADMIN_NEW_ORDER = (
     "📦 پلن: {plan}\n"
     "⚙️ {specs}\n"
     "🏢 دیتاسنتر: {dc}\n"
-    "🐧 سیستم‌عامل: Ubuntu {os}\n"
+    "🖥 سیستم‌عامل: {os}\n"
     "⏳ مدت: {days} روز\n"
     "💰 مبلغ پرداختی: {price}{discount}\n"
     "🧾 کد پیگیری: <code>{code}</code>\n\n"
@@ -281,7 +297,7 @@ PANEL_IP = "🌐 آی‌پی: <code>{ip}</code>"
 PANEL_USER_PASS = "👤 یوزر: <code>{user}</code> · 🔑 پسورد: <code>{password}</code>"
 PANEL_PORT = "🔌 پورت SSH: <code>{port}</code>"
 PANEL_SSH = "🔗 <code>{ssh}</code>"
-PANEL_OS = "🐧 سیستم‌عامل: Ubuntu {os}"
+PANEL_OS = "🖥 سیستم‌عامل: {os}"
 PANEL_NOTE = "📝 یادداشت: {note}"
 PANEL_OPEN_REQUEST = "📌 درخواست باز: {action} ({status})"
 PANEL_PREPARING = (
@@ -310,7 +326,7 @@ DELIVERED = (
     "👤 یوزر: <code>{user}</code>\n"
     "🔑 پسورد: <code>{password}</code>\n"
     "🔗 <code>{ssh}</code>\n"
-    "🐧 سیستم‌عامل: Ubuntu {os}\n"
+    "🖥 سیستم‌عامل: {os}\n"
     f"{SEP}\n"
     "📅 انقضا: {date} ({days} روز)\n"
     "{note}"
@@ -365,10 +381,10 @@ ADMIN_RENEWED_REACTIVATE = "\n\n⚠️ <b>این سرور منقضی شده بو
 # =====================================================================================  requests (user)
 MANAGE = (
     "⚙️ <b>مدیریت سرور #{id}</b>\n"
-    "🌐 <code>{ip}</code> · 🐧 Ubuntu {os}\n\n"
+    "🌐 <code>{ip}</code> · 🖥 {os}\n\n"
     "این سرور توسط تیم فنی مدیریت می‌شود. درخواست خود را انتخاب کنید تا مستقیماً برای تیم فنی ثبت شود؛ "
     "نتیجه‌ی هر مرحله برایتان ارسال می‌شود و از «درخواست‌های من» قابل پیگیری است.\n\n"
-    "💿 <b>ری‌بیلد:</b> نصب مجدد Ubuntu (تمام اطلاعات پاک می‌شود)\n"
+    "💿 <b>ری‌بیلد / تغییر سیستم‌عامل:</b> نصب مجدد سیستم‌عامل (تمام اطلاعات پاک می‌شود)\n"
     "🔁 <b>ریبوت:</b> راه‌اندازی مجدد سرور\n"
     "⏻ <b>خاموش</b> / ▶️ <b>روشن:</b> تغییر وضعیت روشن بودن سرور\n"
     "🛠 <b>تغییر تنظیمات:</b> مثل hostname، rDNS یا فایروال\n"
@@ -383,16 +399,17 @@ OPEN_EXISTS = (
     "{request}"
 )
 REBUILD_CHOOSE_OS = (
-    "💿 <b>ری‌بیلد سرور #{id}</b>\n\n"
-    "نسخه‌ی Ubuntu که می‌خواهید روی سرور نصب شود را انتخاب کنید:\n"
-    "🐧 نسخه‌ی فعلی: Ubuntu {os}"
+    "💿 <b>تغییر سیستم‌عامل سرور #{id}</b>\n\n"
+    "سیستم‌عامل جدیدی که می‌خواهید روی سرور نصب شود را انتخاب کنید:\n"
+    "🖥 سیستم‌عامل فعلی: <b>{os}</b>\n\n"
+    "<i>💡 با زدن هر دکمه، جزئیات کامل آن سیستم‌عامل نمایش داده می‌شود.</i>"
 )
 REBUILD_CONFIRM = (
-    "⚠️ <b>هشدار: ری‌بیلد سرور #{id}</b>\n\n"
-    "🐧 سیستم‌عامل جدید: <b>Ubuntu {os}</b>\n\n"
-    "❗️ با ری‌بیلد، <b>تمام اطلاعات سرور پاک می‌شود</b> و سیستم‌عامل از نو نصب خواهد شد. "
+    "⚠️ <b>هشدار: تغییر سیستم‌عامل سرور #{id}</b>\n\n"
+    "🖥 سیستم‌عامل جدید: <b>{os}</b>\n\n"
+    "❗️ با تغییر سیستم‌عامل / ری‌بیلد، <b>تمام اطلاعات سرور پاک می‌شود</b> و سیستم‌عامل از نو نصب خواهد شد. "
     "این کار قابل بازگشت نیست؛ قبل از تأیید از اطلاعات مهم خود نسخه‌ی پشتیبان تهیه کنید.\n\n"
-    "پس از انجام، پسورد جدید سرور برایتان ارسال می‌شود."
+    "پس از انجام، اطلاعات ورود جدید سرور برایتان ارسال می‌شود."
 )
 POWER_CONFIRM = {
     "restart": (
@@ -445,7 +462,7 @@ REQUEST_CREATED = (
     "📍 وضعیت: ⏳ در انتظار بررسی\n\n"
     "درخواست شما برای تیم فنی ارسال شد. نتیجه‌ی هر مرحله در همین ربات به شما اطلاع داده می‌شود."
 )
-REQUEST_CREATED_OS = "🐧 سیستم‌عامل: Ubuntu {os}\n"
+REQUEST_CREATED_OS = "🖥 سیستم‌عامل: {os}\n"
 FORM_EXPIRED = "❗️ مهلت این فرم تمام شده است؛ لطفاً دوباره از منوی مدیریت سرور اقدام کنید."
 MY_REQUESTS = "📋 <b>درخواست‌های سرور #{id}</b>\n\n{lines}\n\nبرای مشاهده‌ی جزئیات، روی درخواست بزنید 👇"
 MY_REQUESTS_EMPTY = "📋 <b>درخواست‌های سرور #{id}</b>\n\nهنوز درخواستی برای این سرور ثبت نکرده‌اید."
@@ -462,7 +479,7 @@ REQUEST_DETAIL = (
     "{details}"
     "{reply}"
 )
-REQUEST_DETAIL_OS = "🐧 سیستم‌عامل: Ubuntu {os}\n"
+REQUEST_DETAIL_OS = "🖥 سیستم‌عامل: {os}\n"
 REQUEST_DETAIL_HANDLED = "🕒 آخرین بروزرسانی: {date}\n"
 REQUEST_DETAIL_DETAILS = "\n📝 <b>توضیحات شما:</b>\n{details}\n"
 REQUEST_DETAIL_PHOTO = "📷 تصویر پیوست شده است.\n"
@@ -481,7 +498,7 @@ ADMIN_NEW_REQUEST = (
     "👤 کاربر: {user} · <code>{user_id}</code>\n"
     "{details}"
 )
-ADMIN_REQUEST_OS = "🐧 سیستم‌عامل درخواستی: Ubuntu {os} (فعلی: {current})\n"
+ADMIN_REQUEST_OS = "🖥 سیستم‌عامل درخواستی: {os} (فعلی: {current})\n"
 ADMIN_REQUEST_DETAILS = "\n📝 توضیحات کاربر:\n{details}"
 ADMIN_REQUEST_CANCELLED = "🚫 کاربر درخواست <b>#{rid}</b> ({action}) سرور #{id} را لغو کرد."
 
@@ -493,7 +510,7 @@ USER_REQ_IN_PROGRESS = (
 USER_REQ_DONE = "✅ <b>درخواست #{rid} انجام شد</b>\n\n📌 {icon} {action} · سرور #{id}{note}"
 USER_REQ_DONE_REBUILD = (
     "✅ <b>ری‌بیلد سرور #{id} انجام شد</b> (درخواست #{rid})\n\n"
-    "🐧 سیستم‌عامل جدید: Ubuntu {os}\n"
+    "🖥 سیستم‌عامل جدید: {os}\n"
     "🔐 <b>اطلاعات ورود جدید</b> (لمس = کپی)\n"
     "🌐 آی‌پی: <code>{ip}</code>\n"
     "👤 یوزر: <code>{user}</code>\n"
@@ -678,7 +695,7 @@ PLAN_DELETED = "✅ پلن حذف شد."
 # pending orders
 ADMIN_PENDING = "📥 <b>سفارش‌های در انتظار تحویل</b> ({count})\n\n{lines}\n\nبرای تحویل، سفارش را انتخاب کنید:"
 ADMIN_PENDING_EMPTY = "📥 <b>سفارش‌های در انتظار تحویل</b>\n\n✨ همه‌ی سفارش‌ها تحویل داده شده‌اند."
-ADMIN_PENDING_LINE = "⏳ <b>#{id}</b> · {plan} · {flag} {location} · Ubuntu {os} · {date}"
+ADMIN_PENDING_LINE = "⏳ <b>#{id}</b> · {plan} · {flag} {location} · {os} · {date}"
 ADMIN_PENDING_BUTTON = "#{id} · {plan} · {flag}"
 
 # servers
@@ -707,7 +724,7 @@ ADMIN_SERVER = (
     f"{SEP}\n"
     "🌐 آی‌پی: {ip} · 🔌 پورت: {port}\n"
     "👤 یوزر: {username} · 🔑 پسورد: {password}\n"
-    "🐧 Ubuntu {os}\n"
+    "🖥 {os}\n"
     "📝 یادداشت (نمایش به کاربر): {note}"
     "{open}"
 )
@@ -771,7 +788,7 @@ ADMIN_REQUEST = (
     f"{SEP}\n"
     "🖥 سرور: #{id} · {flag} {location}\n"
     "⚙️ {specs}\n"
-    "🌐 آی‌پی: {ip} · پورت {port} · Ubuntu {current_os}\n"
+    "🌐 آی‌پی: {ip} · پورت {port} · {current_os}\n"
     "📌 وضعیت سرور: {server_status}\n"
     "👤 کاربر: {user} · <code>{user_id}</code>\n"
     "{photo}"
@@ -870,7 +887,7 @@ P_SRV_PASS = (
 F_SRV_NOTE = "یادداشت"
 P_SRV_NOTE = "📝 یادداشتی برای کاربر بنویسید (روی صفحه‌ی سرور نمایش داده می‌شود):"
 F_SRV_OS = "سیستم‌عامل"
-P_SRV_OS = "🐧 نسخه‌ی Ubuntu نصب‌شده را انتخاب کنید:"
+P_SRV_OS = "🖥 سیستم‌عاملی که روی سرور نصب است را انتخاب کنید:"
 F_EXTEND_DAYS = "تعداد روز"
 P_EXTEND_DAYS = "➕ چند روز به انقضای سرور اضافه شود؟"
 F_REQ_PASS = "پسورد جدید"
@@ -896,3 +913,72 @@ E_USERNAME = "❗️ یوزرنیم معتبر نیست؛ فقط حروف کوچ
 E_PASSWORD = "❗️ پسورد باید {min} تا {max} کاراکتر و بدون فاصله باشد."
 E_YES_NO = "❗️ لطفاً یکی از دکمه‌های «بله» یا «خیر» را انتخاب کنید."
 E_CHOICE = "❗️ لطفاً یکی از گزینه‌ها را انتخاب کنید."
+
+# =====================================================================================  admin OS management
+ADMIN_OS_HOME = (
+    "🖥 <b>مدیریت سیستم‌عامل‌های سرور</b>\n\n"
+    "هر سیستم‌عامل می‌تواند جداگانه فعال یا غیرفعال شود؛ موارد غیرفعال در خرید و تغییر OS "
+    "به مشتریان نمایش داده نمی‌شوند.\n\n"
+    "{lines}\n\n"
+    "برای افزودن سیستم‌عامل جدید، دکمهٔ پایین را بزنید."
+)
+ADMIN_OS_EMPTY = (
+    "🖥 <b>مدیریت سیستم‌عامل‌های سرور</b>\n\n"
+    "هنوز سیستم‌عاملی ثبت نشده است. برای افزودن، دکمهٔ «افزودن سیستم‌عامل» را بزنید."
+)
+ADMIN_OS_LINE = "{state} {label}"
+ADMIN_OS_STATE_ON = "🟢"
+ADMIN_OS_STATE_OFF = "⛔️"
+ADMIN_OS_ITEM = (
+    "🖥 <b>{label}</b>\n\n"
+    "{description}\n\n"
+    "🔖 شناسه: <code>{token}</code>\n"
+    "👪 خانواده: {family}\n"
+    "🔢 نسخه: {version}\n"
+    "📍 وضعیت: {state}"
+)
+ADMIN_OS_ITEM_NO_DESC = "<i>توضیحی ثبت نشده است.</i>"
+ADMIN_OS_STATE_ACTIVE = "🟢 فعال (در دسترس مشتریان)"
+ADMIN_OS_STATE_INACTIVE = "⛔️ غیرفعال (مخفی از مشتریان)"
+BTN_OS_ADD = "➕ افزودن سیستم‌عامل"
+BTN_OS_TOGGLE_ON = "🟢 فعال‌سازی"
+BTN_OS_TOGGLE_OFF = "⛔️ غیرفعال‌سازی"
+BTN_OS_EDIT_LABEL = "✏️ ویرایش عنوان"
+BTN_OS_EDIT_DESC = "📝 ویرایش توضیحات"
+BTN_OS_DEL = "🗑 حذف"
+ADMIN_OS_DEL_CONFIRM = (
+    "🗑 <b>حذف سیستم‌عامل</b>\n\n"
+    "آیا از حذف «{label}» مطمئن هستید؟ بعد از حذف، این گزینه در خرید و تغییر OS به مشتریان نشان داده نمی‌شود."
+)
+ADMIN_OS_DELETED = "✅ سیستم‌عامل حذف شد."
+ADMIN_OS_ENABLED = "🟢 سیستم‌عامل فعال شد."
+ADMIN_OS_DISABLED = "⛔️ سیستم‌عامل غیرفعال شد."
+ADMIN_OS_NOT_FOUND = "❗️ این سیستم‌عامل پیدا نشد."
+ADMIN_OS_ADD_FAMILY = (
+    "➕ <b>افزودن سیستم‌عامل — مرحلهٔ ۱ از ۴</b>\n\n"
+    "خانوادهٔ سیستم‌عامل را انتخاب کنید:"
+)
+ADMIN_OS_ADD_VERSION = (
+    "➕ <b>افزودن سیستم‌عامل — مرحلهٔ ۲ از ۴</b>\n\n"
+    "شمارهٔ نسخه را وارد کنید (مثلاً <code>24.04</code> برای Ubuntu یا <code>2022</code> برای Windows):"
+)
+ADMIN_OS_ADD_LABEL = (
+    "➕ <b>افزودن سیستم‌عامل — مرحلهٔ ۳ از ۴</b>\n\n"
+    "یک عنوان نمایشی برای این سیستم‌عامل وارد کنید (مثلاً <code>Ubuntu 24.04 LTS</code> یا <code>Windows Server 2022</code>):\n\n"
+    "<i>پیشنهاد: {suggestion}</i>"
+)
+ADMIN_OS_ADD_DESCRIPTION = (
+    "➕ <b>افزودن سیستم‌عامل — مرحلهٔ ۴ از ۴</b>\n\n"
+    "یک توضیح کامل وارد کنید؛ این متن هنگام انتخاب سیستم‌عامل به مشتری نمایش داده می‌شود. "
+    "اگر توضیحی لازم نیست، «ـ» بفرستید."
+)
+ADMIN_OS_EDIT_LABEL = "✏️ عنوان جدید را وارد کنید:"
+ADMIN_OS_EDIT_DESC = "📝 توضیحات جدید را وارد کنید (یا «ـ» برای خالی کردن):"
+ADMIN_OS_ADDED = "✅ سیستم‌عامل جدید اضافه شد."
+ADMIN_OS_UPDATED = "✅ تغییرات ذخیره شد."
+ADMIN_OS_DUPLICATE = "❗️ سیستم‌عاملی با این مشخصات قبلاً اضافه شده است."
+BTN_OS_FAMILY_UBUNTU = "🐧 Ubuntu"
+BTN_OS_FAMILY_WINDOWS = "🪟 Windows Server"
+BTN_OS_FAMILY_DEBIAN = "🌀 Debian"
+E_OS_VERSION = "❗️ نسخه معتبر نیست. فقط عدد، نقطه و خط تیره مجاز است (حداکثر ۲۰ کاراکتر)."
+E_OS_LABEL = "❗️ عنوان باید بین ۲ تا ۸۰ کاراکتر باشد."

@@ -28,3 +28,13 @@ class AdminVpsForm(StatesGroup):
 
 class AdminVpsSearch(StatesGroup):
     query = State()
+
+
+class AdminVpsOs(StatesGroup):
+    """Admin: add / edit a VPS OS option."""
+
+    version = State()
+    label = State()
+    description = State()
+    edit_label = State()
+    edit_description = State()

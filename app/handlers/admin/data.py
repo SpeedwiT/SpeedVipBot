@@ -34,6 +34,7 @@ from app.filters import IsAdmin, IsPrivate
 from app.keyboards import data as kb
 from app.keyboards.common import AdminCB, AdminListCB
 from app.keyboards.data import DataCB
+from app.services import vps as vps_svc
 from app.services import export as exporter
 from app.services.expiry import reset_reminders
 from app.services.panels import base as panels_base
@@ -275,7 +276,7 @@ async def _details(app: App, session: AsyncSession, service: Service) -> str:
         ).scalar_one()
         specs = "، ".join(f"{esc(k)}: {esc(v)}" for k, v in (vps.specs or {}).items()) or t.NONE
         return t.VPS_DETAILS.format(
-            ip=esc(vps.ip_address or "—"), port=vps.ssh_port, user=esc(vps.username), os=esc(vps.os_version),
+            ip=esc(vps.ip_address or "—"), port=vps.ssh_port, user=esc(vps.username), os=esc(vps_svc.os_display(None, vps.os_version)),
             specs=fit(specs, 400), requests=open_requests,
         )
     if service.kind == "domain":
