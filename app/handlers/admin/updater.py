@@ -66,6 +66,11 @@ def _last(app: App, status: updater.AgentStatus | None) -> str:
 
 
 async def show_section(event: CallbackQuery, app: App, note: str = "") -> None:
+    if app.config.managed:  # hosted tenant: updates go through the provider, not a local agent
+        text = t.MANAGED_SECTION.format(version=__version__)
+        kb = Kb().row(green(t.BTN_MANAGED_UPDATE, UpCB(action="provider"))).back(AdminCB(section="home"))
+        await render(event, app, f"{note}\n\n{text}" if note else text, kb.markup())
+        return
     status = updater.read_status(app)
     text = t.SECTION.format(
         version=__version__, build=esc(updater.current_build(app)),
@@ -160,6 +165,20 @@ async def cb_confirm(call: CallbackQuery, app: App) -> None:
         await show_section(call, app, t.WRITE_FAILED)
         return
     await render(call, app, t.STARTED, Kb().row(blue(t.BTN_UP_REFRESH, UpCB(action="home"))).markup())
+
+
+@router.callback_query(UpCB.filter(F.action == "provider"))
+async def cb_provider_update(call: CallbackQuery, app: App) -> None:
+    """Hosted tenant: ask the provider to rebuild/update this bot."""
+    if not await _allowed(app, call.from_user.id):
+        await call.answer(t.NOT_ALLOWED, show_alert=True)
+        return
+    try:
+        await bl.request_managed_update(app)
+    except bl.BotLicenseError:
+        await show_section(call, app, t.MANAGED_FAILED)
+        return
+    await render(call, app, t.MANAGED_REQUESTED, Kb().back(AdminCB(section="home")).markup())
 
 
 logger = logging.getLogger(__name__)

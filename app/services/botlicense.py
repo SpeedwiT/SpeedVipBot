@@ -619,6 +619,24 @@ async def activate(app: App, session: AsyncSession, text: str | None, *, user_id
     return item
 
 
+async def request_managed_update(app: App) -> None:
+    """Hosted tenant → ask the provider (seller's license server) to rebuild/update this bot. Raises
+    BotLicenseError on failure (e.g. 'server' when the provider is unreachable)."""
+    raw = (app.config.license_code or "").strip()
+    if not raw:
+        async with app.session_factory() as session:
+            row = await session.scalar(
+                select(BotLicenseActivation).order_by(BotLicenseActivation.activated_at.desc()).limit(1)
+            )
+            raw = row.code if row else ""
+    if not raw:
+        raise BotLicenseError("invalid")
+    reply = await server_call(app, "/api/v1/managed_update", {"code": _clean(raw), "bot_id": app.config.bot_id})
+    if not reply.get("ok"):
+        error = str(reply.get("error") or "server")
+        raise BotLicenseError(error if error in SERVER_ERRORS else "server")
+
+
 async def online_check(app: App) -> dict | None:
     """Ask the license server whether this bot's licenses are still valid; applies revocations and the
     seller's lock. Returns the verified answer, or None when there is nothing to check / no server."""
