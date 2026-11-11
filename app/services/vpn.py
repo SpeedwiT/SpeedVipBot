@@ -727,7 +727,15 @@ async def provision(
                     )
                 )
             else:
-                info, renamed_from = await _create_renamed(session, client, spec, account)
+                # Never silently rename a buyer's config: if the chosen name clashes on the panel at
+                # creation time, fail the order so the handler refunds and the buyer can try a
+                # different name. "name_taken" is a distinct outcome so the UI doesn't suggest
+                # waiting for a retry (which would never succeed against the same name).
+                logger.info(
+                    "VPN provisioning refused: username %s already exists on panel %s",
+                    spec.username, panel.id,
+                )
+                return ProvisionResult("name_taken", "username already exists on the panel")
     except Exception as exc:  # PanelError, timeouts, unexpected client bugs: never lose the order
         logger.warning("VPN provisioning failed for service %s on panel %s: %r", service.id, panel.id, exc)
         return ProvisionResult("error", short_error(exc))

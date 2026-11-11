@@ -603,6 +603,19 @@ async def _pay_purchase(
         text = texts.DELIVERY_MANUAL.format(username=esc(placed.account.username), code=invoice_code)
         await render(call, app, text, keyboards.after_order())
         status = texts.ADMIN_STATUS_MANUAL
+    elif outcome.status == "name_taken":
+        # Retrying against the same name would fail the same way, so refund right now and tell the
+        # buyer to pick a different name. We also skip the admin "sale" notification because the
+        # service was never delivered.
+        amount = await vpn.fail_and_refund(
+            session, placed.service, reason="نام کاربری انتخاب‌شده قبلاً روی پنل ثبت شده است",
+        )
+        await session.commit()
+        text = texts.DELIVERY_NAME_TAKEN_REFUNDED.format(
+            username=esc(placed.account.username), amount=money(amount),
+        )
+        await render(call, app, text, keyboards.failed_order())
+        return
     elif await vpn.enqueue_retry(app, placed.service.id, 1):
         await session.commit()
         text = texts.DELIVERY_QUEUED.format(username=esc(placed.account.username), code=invoice_code)
