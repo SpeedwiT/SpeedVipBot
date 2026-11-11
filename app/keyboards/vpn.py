@@ -44,6 +44,7 @@ class VFlowCB(CallbackData, prefix="vf"):
 
 class VTestCB(CallbackData, prefix="vt"):
     id: int  # category id
+    mode: str = ""  # Nova test flow only: "xray" | "openvpn" | "wireguard" (empty = category pick)
 
 
 class VRenewCB(CallbackData, prefix="vr"):

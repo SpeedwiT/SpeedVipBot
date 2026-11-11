@@ -27,12 +27,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.context import App
 from app.db.enums import InvoiceKind, ProductKind, ServiceStatus
-from app.db.models import Category, Product, Service, User, VpnAccount
+from app.db.models import Category, Panel, Product, Service, User, VpnAccount
 from app.filters import IsPrivate
 from app.keyboards import common as common_kb
 from app.keyboards import vpn as keyboards
 from app.keyboards.common import MenuCB, ServiceCB
 from app.keyboards.vpn import VCatCB, VFlowCB, VPlanCB, VRenewCB, VTestCB
+from app.ui.buttons import Kb, blue
 from app.services import purchase
 from app.services import vpn
 from app.services.notify import notify_admins
@@ -881,6 +882,13 @@ async def cb_test(call: CallbackQuery, state: FSMContext, app: App, session: Asy
     await render(call, app, text, keyboards.test_categories(categories))
 
 
+_NOVA_TEST_MODES = (
+    ("xray", "📦 V2Ray / Xray"),
+    ("openvpn", "🔐 OpenVPN"),
+    ("wireguard", "🛡 WireGuard"),
+)
+
+
 @router.callback_query(VTestCB.filter())
 async def cb_test_category(
     call: CallbackQuery, callback_data: VTestCB, state: FSMContext, app: App, session: AsyncSession, user: User
@@ -893,7 +901,18 @@ async def cb_test_category(
     except vpn.OrderError as exc:
         await _alert(call, exc.message)
         return
-    await state.set_data({"flow": "test", "cid": order.category_id})
+    panel = await session.get(Panel, order.panel_id) if order.panel_id else None
+    # On Nova the buyer first picks which protocol they want the test on (Xray / OpenVPN /
+    # WireGuard). On every other panel type we skip the picker and go straight to the username step.
+    if panel is not None and panel.type == "nova" and not callback_data.mode:
+        kb = Kb()
+        for value, label in _NOVA_TEST_MODES:
+            kb.row(blue(label, VTestCB(id=callback_data.id, mode=value)))
+        kb.back(MenuCB(action="test"))
+        await render(call, app, texts.TEST_PICK_MODE, kb.markup())
+        return
+    mode = (callback_data.mode or "xray").lower()
+    await state.set_data({"flow": "test", "cid": order.category_id, "nova_mode": mode})
     await state.set_state(VpnStates.username)
     await _ask_username(call, app, order)
 
@@ -935,10 +954,20 @@ async def _create_test(
             await state.clear()
             await _problem(event, app, exc.message, keyboards.back_only(MenuCB(action="home")))
             return
+        data = await state.get_data()
+        nova_mode = str(data.get("nova_mode") or "").lower() or None
         await state.clear()
         await render(event, app, texts.PROCESSING)
-        outcome = await vpn.provision(app, session, placed.service)
+        outcome = await vpn.provision(app, session, placed.service, nova_delivery=nova_mode)
         if not outcome.ok:
+            if outcome.status == "name_taken":
+                # Panel-side race: the chosen name was taken at creation time. Drop the attempt and
+                # bounce the buyer back to the username step so they can pick another name.
+                await session.rollback()
+                await _ask_username(
+                    event, app, order, error=texts.USERNAME_TAKEN.format(value=esc(username)),
+                )
+                return
             await session.rollback()  # nothing is kept; the user may try again later
             await render(event, app, texts.TEST_FAILED, keyboards.back_only(MenuCB(action="home")))
             return
@@ -948,6 +977,9 @@ async def _create_test(
             app, bot, session, placed.service, category=order.category_title, renamed_from=outcome.renamed_from
         )
         await render(event, app, delivery.text, delivery.markup, photo=delivery.photo)
+        # Nova OpenVPN / WireGuard tests carry a .ovpn / .conf file in account.links[]; ship it
+        # the same way the paid flow does so the free-trial feels just as complete.
+        await vpn.send_attachments(bot, user.id, placed.account)
         await notify_admins(
             bot,
             app,
