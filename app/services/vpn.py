@@ -89,6 +89,32 @@ def fmt_duration(days: int) -> str:
     return texts.DAYS.format(n=days) if days else texts.UNLIMITED
 
 
+def fmt_bytes(n: int) -> str:
+    """Human-readable byte count (GB with one decimal above 1 GB, else MB / KB / bytes)."""
+    n = max(0, int(n or 0))
+    if n >= 1024 ** 3:
+        value = n / (1024 ** 3)
+        return f"{value:.2f} گیگابایت" if value < 10 else f"{value:.1f} گیگابایت"
+    if n >= 1024 ** 2:
+        return f"{n // (1024 ** 2)} مگابایت"
+    if n >= 1024:
+        return f"{n // 1024} کیلوبایت"
+    return f"{n} بایت"
+
+
+def fmt_used(account: VpnAccount) -> str:
+    return fmt_bytes(int(getattr(account, "used_bytes", 0) or 0))
+
+
+def fmt_remaining(account: VpnAccount) -> str:
+    """Remaining quota in human form. Unlimited plans report '∞'."""
+    if not account.data_limit_gb:
+        return texts.UNLIMITED
+    total = int(account.data_limit_gb) * (1024 ** 3)
+    used = int(getattr(account, "used_bytes", 0) or 0)
+    return fmt_bytes(max(0, total - used))
+
+
 def fmt_users(count: int) -> str:
     return texts.USERS.format(n=count) if count else texts.UNLIMITED
 
@@ -703,12 +729,21 @@ async def provision(
     if panel is None:
         return ProvisionResult("no_panel")
     now = utcnow()
+    # Nova panels let the admin pick delivery mode (xray / openvpn / wireguard) on each product.
+    # The choice rides along in `spec.extras` so NovaClient can route create/get/renew/delete
+    # to the right endpoint without leaking the plumbing into XuiClient.
+    extras: dict[str, Any] = {}
+    if panel.type == "nova" and service.product_id:
+        product = await session.get(Product, service.product_id)
+        mode = ((product.specs or {}).get("nova_delivery") if product else None) or "xray"
+        extras["nova_delivery"] = str(mode).lower()
     spec = VpnUserSpec(
         username=account.username,
         data_limit_bytes=gb_to_bytes(account.data_limit_gb) if account.data_limit_gb else None,
         expire_at=now + timedelta(days=account.days) if account.days else None,
         user_limit=account.user_limit or 0,
         note=f"SpeedVipBot tg:{service.user_id} #{service.id}",
+        extras=extras,
     )
     renamed_from: str | None = None
     try:
@@ -952,6 +987,51 @@ class Delivery:
     markup: InlineKeyboardMarkup
 
 
+def _parse_ovpn_fields(body: str) -> dict[str, str]:
+    """Pull the four display fields out of an .ovpn profile: server host, port, protocol, and the
+    stored credentials (which our NovaClient writes into the comment header on creation)."""
+    server, port, proto, user, pw = "-", "-", "-", "", ""
+    for raw in body.splitlines():
+        line = raw.strip()
+        if line.startswith("remote "):
+            parts = line.split()
+            if len(parts) >= 2:
+                server = parts[1]
+            if len(parts) >= 3 and parts[2].isdigit():
+                port = parts[2]
+        elif line.startswith("proto "):
+            proto = line.split(None, 1)[1].strip()
+        elif line.startswith("# username:"):
+            user = line.split(":", 1)[1].strip()
+        elif line.startswith("# password:"):
+            pw = line.split(":", 1)[1].strip()
+    return {"server": server, "port": port, "proto": proto, "user": user, "password": pw}
+
+
+def _nova_mode_of(account: VpnAccount) -> str:
+    """Pick the Nova delivery template from the `VpnAccount.panel_ref` prefix set at creation."""
+    from app.services.panels.nova import OVPN_PANEL_REF_PREFIX
+
+    ref = str(account.panel_ref or "")
+    if ref.startswith(OVPN_PANEL_REF_PREFIX):
+        return "openvpn"
+    if ref.startswith(texts.WG_PANEL_REF_PREFIX):
+        return "wireguard"
+    return "xray"
+
+
+def _openvpn_file_body(account: VpnAccount) -> str | None:
+    """Decode the stored .ovpn body from `account.links[]` (first file marker wins)."""
+    from app.services.panels.nova import unpack_openvpn_file
+
+    for raw in account.links or []:
+        unpacked = unpack_openvpn_file(raw)
+        if unpacked is not None:
+            _, payload = unpacked
+            return payload.decode("utf-8", errors="ignore")
+    return None
+
+
 async def build_delivery(
     app: App,
     bot: Bot,
@@ -962,7 +1042,10 @@ async def build_delivery(
     renamed_from: str | None = None,
     invoice_code: str | None = None,
 ) -> Delivery:
-    """The "your service is ready" screen: details + subscription link + the designed QR card."""
+    """The "your service is ready" screen: details + subscription link + the designed QR card.
+
+    Nova-X Panel products deliver via per-mode templates (OpenVPN / WireGuard with their own
+    credentials and files), the rest keep the generic xray template with the QR card."""
     account = await session.get(VpnAccount, service.id)
     assert account is not None
     plan, plan_category = await describe_plan(session, service, account)
@@ -974,6 +1057,38 @@ async def build_delivery(
         extra += texts.DELIVERY_RENAMED.format(old=esc(renamed_from), new=esc(account.username))
     if invoice_code:
         extra += texts.DELIVERY_PAID.format(code=esc(invoice_code))
+
+    mode = _nova_mode_of(account)
+    if mode == "openvpn":
+        fields = _parse_ovpn_fields(_openvpn_file_body(account) or "")
+        text = texts.DELIVERY_NOVA_OVPN.format(
+            username=esc(account.username),
+            plan=esc(plan_label(plan, category)),
+            volume=fmt_volume(account.data_limit_gb),
+            used=fmt_used(account),
+            remaining=fmt_remaining(account),
+            duration=fmt_duration(account.days),
+            expiry=expiry,
+            extra=extra,
+            server=esc(fields["server"]),
+            port=esc(fields["port"]),
+            proto=esc(fields["proto"]),
+            password=esc(fields["password"] or "—"),
+        )
+        return Delivery(text, None, keyboards.delivered(service.id, None))
+    if mode == "wireguard":
+        text = texts.DELIVERY_NOVA_WG.format(
+            username=esc(account.username),
+            plan=esc(plan_label(plan, category)),
+            volume=fmt_volume(account.data_limit_gb),
+            used=fmt_used(account),
+            remaining=fmt_remaining(account),
+            duration=fmt_duration(account.days),
+            expiry=expiry,
+            link_block=texts.DELIVERY_LINK.format(link=esc(link)) if link else texts.DELIVERY_NO_LINK,
+        )
+        return Delivery(text, None, keyboards.delivered(service.id, link))
+
     values = {
         "title": texts.DELIVERY_TITLE_TEST if account.is_test else texts.DELIVERY_TITLE,
         "username": esc(account.username),
@@ -998,23 +1113,28 @@ async def build_delivery(
 
 
 async def send_attachments(bot: Bot, chat_id: int, account: VpnAccount) -> None:
-    """Send config files (`file:openvpn:…` markers inside `account.links[]`) as Telegram documents.
-
-    Nova-X Panel attaches OpenVPN profiles this way; silently no-ops when no file markers are set."""
+    """Send config files (`file:openvpn:…` or `file:wireguard:…` markers inside `account.links[]`)
+    as Telegram documents. Nova-X Panel attaches profiles this way; silently no-ops otherwise."""
     from aiogram.types import BufferedInputFile
 
-    from app.services.panels.nova import unpack_openvpn_file
+    from app.services.panels.nova import unpack_openvpn_file, unpack_wireguard_file
 
     for raw in list(account.links or []):
-        unpacked = unpack_openvpn_file(raw)
-        if unpacked is None:
-            continue
-        filename, payload = unpacked
+        ovpn = unpack_openvpn_file(raw)
+        if ovpn is not None:
+            filename, payload = ovpn
+            caption = texts.DELIVERY_OPENVPN_FILE
+        else:
+            wg = unpack_wireguard_file(raw)
+            if wg is None:
+                continue
+            filename, payload = wg
+            caption = texts.DELIVERY_WIREGUARD_FILE
         with contextlib.suppress(Exception):
             await bot.send_document(
                 chat_id,
                 BufferedInputFile(payload, filename=filename),
-                caption=texts.DELIVERY_OPENVPN_FILE,
+                caption=caption,
             )
 
 

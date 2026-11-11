@@ -1281,6 +1281,11 @@ async def show_plan(event: Message | CallbackQuery, app: App, session: AsyncSess
     def edit(label: str, key: str):
         return blue(label, AvPlanCB(action="edit", id=pid, arg=key))
 
+    # Nova panels can deliver the same plan as Xray / OpenVPN / WireGuard — so give the admin
+    # a dedicated picker that only appears when the plan's panel is Nova.
+    panel = await session.get(Panel, plan.panel_id) if plan.panel_id else None
+    is_nova = panel is not None and panel.type == "nova"
+
     kb = (
         Kb()
         .row(edit(t.BTN_EDIT_TITLE, "title"), edit(t.BTN_EDIT_PRICE, "price"))
@@ -1288,6 +1293,11 @@ async def show_plan(event: Message | CallbackQuery, app: App, session: AsyncSess
         .row(edit(t.BTN_EDIT_USERS, "user_limit"), edit(t.BTN_EDIT_STOCK, "stock"))
         .row(edit(t.BTN_EDIT_PANEL, "panel_id"), edit(t.BTN_EDIT_DESC, "description"))
         .row(edit(t.BTN_EDIT_CATEGORY, "category_id"))
+    )
+    if is_nova:
+        kb.row(blue(t.BTN_NOVA_DELIVERY, AvPlanCB(action="nova", id=pid)))
+    kb = (
+        kb
         .row(
             blue(t.BTN_MOVE_UP, AvPlanCB(action="move", id=pid, arg="up")) if position > 0 else None,
             blue(t.BTN_MOVE_DOWN, AvPlanCB(action="move", id=pid, arg="down")) if position < len(siblings) - 1 else None,
@@ -1353,6 +1363,55 @@ async def cb_plan_edit(call: CallbackQuery, callback_data: AvPlanCB, app: App, s
         await show_plan(call, app, session, plan)
         return
     await start_edit(call, app, session, state, "plan", plan, callback_data.arg)
+
+
+# =============================================================== Nova delivery mode picker
+
+
+_NOVA_MODES = [
+    ("xray", "📦 V2Ray / Xray (VLESS · VMess · Trojan · Shadowsocks)"),
+    ("openvpn", "🔐 OpenVPN"),
+    ("wireguard", "🛡 WireGuard"),
+]
+
+
+def _current_nova_delivery(plan: Product) -> str:
+    return str((plan.specs or {}).get("nova_delivery") or "xray").lower()
+
+
+@router.callback_query(AvPlanCB.filter(F.action == "nova"))
+async def cb_plan_nova(call: CallbackQuery, callback_data: AvPlanCB, app: App, session: AsyncSession) -> None:
+    plan = await _plan_or_back(call, app, session, callback_data.id)
+    if plan is None:
+        return
+    current = _current_nova_delivery(plan)
+    kb = Kb()
+    for value, label in _NOVA_MODES:
+        marker = "🟢" if value == current else "⚪️"
+        kb.row(blue(f"{marker} {label}", AvPlanCB(action="novaset", id=plan.id, arg=value)))
+    kb.back(AvPlanCB(action="view", id=plan.id))
+    await render(call, app, t.NOVA_DELIVERY_PICK.format(title=esc(plan.title)), kb.markup())
+
+
+@router.callback_query(AvPlanCB.filter(F.action == "novaset"))
+async def cb_plan_nova_set(call: CallbackQuery, callback_data: AvPlanCB, app: App, session: AsyncSession) -> None:
+    plan = await _plan_or_back(call, app, session, callback_data.id, lock=True)
+    if plan is None:
+        return
+    value = (callback_data.arg or "xray").lower()
+    if value not in {mode for mode, _ in _NOVA_MODES}:
+        await _toast(call, common.NOT_FOUND)
+        await show_plan(call, app, session, plan)
+        return
+    specs = dict(plan.specs or {})
+    if value == "xray":
+        specs.pop("nova_delivery", None)
+    else:
+        specs["nova_delivery"] = value
+    plan.specs = specs
+    await session.flush()
+    await _toast(call, t.SAVED)
+    await show_plan(call, app, session, plan)
 
 
 @router.callback_query(AvPlanCB.filter(F.action == "toggle"))
