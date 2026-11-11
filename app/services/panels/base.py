@@ -10,9 +10,10 @@ Contract:
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from app.core.context import App
@@ -46,6 +47,9 @@ class VpnUserSpec:
     expire_at: datetime | None  # None = never
     user_limit: int = 0  # simultaneous devices / IPs; 0 = unlimited (if the panel supports it)
     note: str = ""
+    # Panel-specific hints (e.g. `nova_delivery: openvpn | xray | wireguard`) — frozen dataclass,
+    # so wrap in `types.MappingProxyType` when passing a non-empty value to keep it immutable.
+    extras: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass
