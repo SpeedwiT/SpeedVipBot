@@ -746,13 +746,25 @@ async def provision(
             info = await _call(client.create_user(spec))
         except UserExists:
             if adopt_existing:
+                # When the first attempt created the client on the panel but its response was lost
+                # (common on Nova OpenVPN whose easy-rsa shell-out can take ~45 s and times out the
+                # wrapper), the retry lands here with an empty account.panel_ref. Synthesize the
+                # mode-specific marker so NovaClient.renew_user still picks the right endpoint
+                # instead of falling back to the xray flow.
+                panel_ref_hint = account.panel_ref
+                if not panel_ref_hint and panel.type == "nova":
+                    hint_mode = extras.get("nova_delivery")
+                    if hint_mode == "openvpn":
+                        panel_ref_hint = f"ovpn:{spec.username}"
+                    elif hint_mode == "wireguard":
+                        panel_ref_hint = f"wg:{spec.username}"
                 info = await _call(
                     client.renew_user(
                         spec.username,
                         data_limit_bytes=spec.data_limit_bytes,
                         expire_at=spec.expire_at,
                         reset_usage=True,
-                        panel_ref=account.panel_ref,
+                        panel_ref=panel_ref_hint,
                     )
                 )
             else:

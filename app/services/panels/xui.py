@@ -269,11 +269,15 @@ class XuiClient(HttpPanelClient):
     def _auth_failed(resp: Response) -> bool:
         return resp.status in (401, 403, 404) or 300 <= resp.status < 400 or (resp.ok and resp.is_html)
 
-    async def _call(self, method: str, path: str, *, json_body: Any = None) -> Response:
-        """Authenticated call; a reused session that looks logged out is renewed once and the call retried."""
+    async def _call(self, method: str, path: str, *, json_body: Any = None, timeout_s: float | None = None) -> Response:
+        """Authenticated call; a reused session that looks logged out is renewed once and the call retried.
+
+        `timeout_s` overrides the per-call total timeout (default 20s). Nova's OpenVPN plugin can
+        take ~30-60s on first `client/add` while easy-rsa generates the certificate, so callers that
+        drive it pass a longer deadline through this knob."""
         auth, fresh = await self._auth()
         resp = await self._raw(method, path, headers=self._headers(auth), json_body=json_body,
-                               allow_redirects=False, isolated=True)
+                               allow_redirects=False, isolated=True, timeout_s=timeout_s)
         retry = self._auth_failed(resp) and not fresh
         if auth.via_api_token and resp.status == 401:
             if not (self.panel.username and self.password):
@@ -285,7 +289,7 @@ class XuiClient(HttpPanelClient):
             drop_auth(self.key, auth)
             auth, _ = await self._auth(refresh=True, stale=auth)
             resp = await self._raw(method, path, headers=self._headers(auth), json_body=json_body,
-                                   allow_redirects=False, isolated=True)
+                                   allow_redirects=False, isolated=True, timeout_s=timeout_s)
         if resp.cookies and not auth.via_api_token:
             auth.cookies.update(resp.cookies)  # the panel may roll the session cookie
         if resp.status == 401 or 300 <= resp.status < 400:
@@ -293,9 +297,10 @@ class XuiClient(HttpPanelClient):
             raise PanelError(f"{method} {path}: not logged in (HTTP {resp.status}) - check username/password")
         return resp
 
-    async def _obj(self, method: str, path: str, action: str, *, json_body: Any = None, missing_ok: bool = False) -> Any:
+    async def _obj(self, method: str, path: str, action: str, *, json_body: Any = None, missing_ok: bool = False,
+                   timeout_s: float | None = None) -> Any:
         """`obj` of a successful `{"success": true, ...}` answer; XuiFailure on `success: false`."""
-        resp = await self._call(method, path, json_body=json_body)
+        resp = await self._call(method, path, json_body=json_body, timeout_s=timeout_s)
         if resp.status == 404:
             if missing_ok:
                 return None

@@ -57,6 +57,11 @@ OVPN_PANEL_REF_PREFIX = "ovpn:"
 """Prefix stored on ``VpnAccount.panel_ref`` to mark a client that lives in Nova's OpenVPN plugin
 instead of (or in addition to) an xray inbound."""
 
+OPENVPN_CREATE_TIMEOUT = 90.0
+"""The OpenVPN plugin shells out to easy-rsa for every ``client/add``, which routinely takes
+30–60 s on first invocation (CA init, key generation, index rebuild). The panel-wide default of
+20 s times out mid-cert every time, so OpenVPN-only endpoints use this longer deadline."""
+
 WG_PANEL_REF_PREFIX = "wg:"
 """Prefix stored on ``VpnAccount.panel_ref`` to mark a WireGuard-mode Nova client (xray inbound
 with a wireguard protocol). The actual xray UUID follows the prefix."""
@@ -187,7 +192,10 @@ class NovaClient(XuiClient):
             "expiryTime": self._expiry_ms(spec.expire_at),
             "limitIp": int(spec.user_limit or 0),
         }
-        await self._obj("POST", "/panel/api/openvpn/client/add", "add openvpn client", json_body=body)
+        await self._obj(
+            "POST", "/panel/api/openvpn/client/add", "add openvpn client",
+            json_body=body, timeout_s=OPENVPN_CREATE_TIMEOUT,
+        )
 
     async def _openvpn_update(
         self, username: str, *, data_limit_bytes: int | None, expire_at: datetime | None,
@@ -202,7 +210,10 @@ class NovaClient(XuiClient):
             body["limitIp"] = int(user_limit)
         if enable is not None:
             body["enable"] = bool(enable)
-        await self._obj("POST", "/panel/api/openvpn/client/update", "update openvpn client", json_body=body)
+        await self._obj(
+            "POST", "/panel/api/openvpn/client/update", "update openvpn client",
+            json_body=body, timeout_s=OPENVPN_CREATE_TIMEOUT,
+        )
 
     async def _openvpn_reset(self, username: str) -> None:
         with contextlib.suppress(PanelError, UserNotFound):
