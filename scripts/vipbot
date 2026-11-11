@@ -671,6 +671,11 @@ agent_restart() {
 
 action_agent() {
   local request="$CONTROL_DIR/request.json" body id action
+  # Heartbeat: refresh the marker the bot's panel reads, so a once-installed agent always shows as
+  # installed (and a lost agent.json self-heals on the next timer run).
+  mkdir -p -- "$CONTROL_DIR" 2>/dev/null || true
+  printf '{"installed":true,"at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$CONTROL_DIR/agent.json" 2>/dev/null || true
+  chown "$APP_UID:$APP_UID" -- "$CONTROL_DIR/agent.json" 2>/dev/null || true
   agent_managed  # process any hosted-bot jobs on every run
   if [[ ! -f $request ]]; then
     return 0
@@ -3225,10 +3230,12 @@ main() {
     "")
       INTERACTIVE=1
       preflight
+      agent_setup >/dev/null 2>&1 || true  # self-heal: ensure the in-bot updater agent is installed
       main_menu
       ;;
     status)
       preflight
+      agent_setup >/dev/null 2>&1 || true  # self-heal the updater agent so the bot's panel sees it
       action_status
       ;;
     backup)
@@ -3274,6 +3281,7 @@ main() {
         esac
       done
       preflight
+      agent_setup >/dev/null 2>&1 || true  # make sure the agent is installed before/after updates
       action_update
       ;;
     agent)

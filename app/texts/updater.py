@@ -25,7 +25,7 @@ SECTION = (
 SOURCE_GIT = "گیت‌هاب (نسخه‌ی سازنده)"
 SOURCE_PACKAGE = "سرور لایسنس فروشنده"
 AGENT_OK = "✅ فعال"
-AGENT_MISSING = "⚠️ نصب نشده — یک بار روی سرور دستور <code>vipbot agent setup</code> را بزنید"
+AGENT_MISSING = "⚠️ نصب نشده — روی سرور یک‌بار <code>sudo vipbot agent setup</code> (یا <code>sudo vipbot restart</code>) را بزنید؛ بعد دوباره امتحان کنید"
 LAST_NONE = ""
 LAST_CHECK_NEW = (
     "\n🆕 <b>آپدیت جدید موجود است</b> ({at})\n"
