@@ -91,8 +91,13 @@ STEP_OF = {
 
 
 # Panel types whose users must be attached to chosen inbounds (no "all inbounds" default).
-NEEDS_INBOUNDS = frozenset({PanelType.XUI.value, PanelType.HMPANEL.value})
-SUB_URL_HINTS = {PanelType.XUI.value: t.PANEL_ASK_SUB_URL_XUI, PanelType.HMPANEL.value: t.PANEL_ASK_SUB_URL_HM}
+# Nova-X Panel is a 3x-ui v3 fork, so it wears the same clothes as XUI in this picker: inbound-ids,
+# the same sub-URL shape, the same manual-id fallback, everything.
+XUI_FAMILY = frozenset({PanelType.XUI.value, PanelType.NOVA.value})
+NEEDS_INBOUNDS = frozenset({*XUI_FAMILY, PanelType.HMPANEL.value})
+SUB_URL_HINTS = {PanelType.XUI.value: t.PANEL_ASK_SUB_URL_XUI,
+                 PanelType.NOVA.value: t.PANEL_ASK_SUB_URL_XUI,
+                 PanelType.HMPANEL.value: t.PANEL_ASK_SUB_URL_HM}
 
 
 def data_type(data: dict[str, Any]) -> str:
@@ -154,7 +159,7 @@ def normalize_url(text: str | None, panel_type: str | None = None) -> str | None
     if parts.scheme.lower() not in ("http", "https") or not parts.hostname or parts.username or parts.password:
         return None
     path = parts.path.rstrip("/")
-    if panel_type == PanelType.XUI.value:
+    if panel_type in XUI_FAMILY:
         path = _cut_suffix(path, "/panel")
         if path.lower().endswith("/login"):
             path = path[: -len("/login")]
@@ -318,7 +323,7 @@ def build_options(
     options["verify_ssl"] = bool(verify_ssl)
     chosen = [inbounds[i] for i in sorted(set(selected)) if 0 <= i < len(inbounds)]
     labels: dict[str, str] = {}
-    if panel_type == PanelType.XUI.value:
+    if panel_type in XUI_FAMILY:
         ids: list[int] = []
         if manual_ids:
             ids = [int(i) for i in manual_ids]
@@ -381,7 +386,7 @@ async def _validate(
         return (value, None) if value else (None, t.ERR_URL)
     if field == "sub_url":
         value = normalize_url(text)
-        if value and panel_type in (PanelType.XUI.value, PanelType.HMPANEL.value):
+        if value and panel_type in NEEDS_INBOUNDS:
             value = strip_client_sub_id(value).rstrip("/")  # a pasted client link -> its base
         return (value, None) if value else (None, t.ERR_URL)
     if field == "username":
@@ -980,7 +985,7 @@ async def connect_and_fetch(event: Message | CallbackQuery, app: App, session: A
 
 
 async def _show_failed(event: Message | CallbackQuery, app: App, data: dict[str, Any]) -> None:
-    is_xui = data.get("type") == PanelType.XUI.value
+    is_xui = data.get("type") in XUI_FAMILY
     is_hm = data.get("type") == PanelType.HMPANEL.value
     if data.get("mode") == "edit":
         options = t.CONNECT_FAILED_OPTIONS_EDIT
@@ -1011,7 +1016,7 @@ async def _show_pick(event: Message | CallbackQuery, app: App, data: dict[str, A
     panel_type = data.get("type")
     word = _word(panel_type)
     cancel = _cancel_cb(data)
-    if not items and panel_type == PanelType.XUI.value:
+    if not items and panel_type in XUI_FAMILY:
         kb = (
             Kb()
             .row(blue(t.BTN_REFETCH, AvPanelFormCB(action="refetch")))
@@ -1097,7 +1102,7 @@ async def cb_save_without_test(call: CallbackQuery, app: App, session: AsyncSess
 @router.callback_query(AvPanelFormCB.filter(F.action == "manual"), StateFilter(PanelInbounds.failed, PanelInbounds.pick))
 async def cb_manual(call: CallbackQuery, app: App, state: FSMContext) -> None:
     data = await state.get_data()
-    if data.get("type") != PanelType.XUI.value:
+    if data.get("type") not in XUI_FAMILY:
         await _toast(call, common.NOT_ALLOWED)
         return
     await state.update_data(inbounds=[], selected=[], manual_ids=[])

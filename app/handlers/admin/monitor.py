@@ -31,7 +31,8 @@ logger = logging.getLogger(__name__)
 router = Router(name="admin.monitor")
 router.callback_query.filter(IsAdmin(), IsPrivate())
 
-PANEL_TYPE_LABEL = {"xui": "3x-ui", "marzban": "مرزبان", "pasarguard": "پاسارگارد", "hmpanel": "HmPanel"}
+PANEL_TYPE_LABEL = {"xui": "3x-ui", "marzban": "مرزبان", "pasarguard": "پاسارگارد",
+                    "hmpanel": "HmPanel", "nova": "Nova-X Panel"}
 
 
 async def _panels(session: AsyncSession) -> list[Panel]:
