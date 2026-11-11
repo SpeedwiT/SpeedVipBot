@@ -89,19 +89,6 @@ def fmt_duration(days: int) -> str:
     return texts.DAYS.format(n=days) if days else texts.UNLIMITED
 
 
-def fmt_bytes(n: int) -> str:
-    """Human-readable byte count (GB with one decimal above 1 GB, else MB / KB / bytes)."""
-    n = max(0, int(n or 0))
-    if n >= 1024 ** 3:
-        value = n / (1024 ** 3)
-        return f"{value:.2f} گیگابایت" if value < 10 else f"{value:.1f} گیگابایت"
-    if n >= 1024 ** 2:
-        return f"{n // (1024 ** 2)} مگابایت"
-    if n >= 1024:
-        return f"{n // 1024} کیلوبایت"
-    return f"{n} بایت"
-
-
 def fmt_used(account: VpnAccount) -> str:
     return fmt_bytes(int(getattr(account, "used_bytes", 0) or 0))
 
@@ -715,12 +702,16 @@ async def _create_renamed(
 
 
 async def provision(
-    app: App, session: AsyncSession, service: Service, *, adopt_existing: bool = False
+    app: App, session: AsyncSession, service: Service, *,
+    adopt_existing: bool = False, nova_delivery: str | None = None,
 ) -> ProvisionResult:
     """Create the service's user on its panel and store the result (no commit).
 
     `adopt_existing` (delivery retries): a UserExists error means an earlier timed-out attempt
     created the user, so its limits are set again with renew_user instead of picking a new name.
+
+    `nova_delivery` (test flows): the caller already knows which Nova protocol the buyer picked
+    (`xray` / `openvpn` / `wireguard`); test accounts have no Product to read it from.
     """
     account = await session.get(VpnAccount, service.id)
     if account is None:
@@ -733,10 +724,13 @@ async def provision(
     # The choice rides along in `spec.extras` so NovaClient can route create/get/renew/delete
     # to the right endpoint without leaking the plumbing into XuiClient.
     extras: dict[str, Any] = {}
-    if panel.type == "nova" and service.product_id:
-        product = await session.get(Product, service.product_id)
-        mode = ((product.specs or {}).get("nova_delivery") if product else None) or "xray"
-        extras["nova_delivery"] = str(mode).lower()
+    if panel.type == "nova":
+        if nova_delivery:
+            extras["nova_delivery"] = nova_delivery.lower()
+        elif service.product_id:
+            product = await session.get(Product, service.product_id)
+            mode = ((product.specs or {}).get("nova_delivery") if product else None) or "xray"
+            extras["nova_delivery"] = str(mode).lower()
     spec = VpnUserSpec(
         username=account.username,
         data_limit_bytes=gb_to_bytes(account.data_limit_gb) if account.data_limit_gb else None,

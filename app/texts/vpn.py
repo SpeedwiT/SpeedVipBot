@@ -263,6 +263,13 @@ DELIVERY_FAILED_REFUNDED = (
 TEST_DISABLED = "⛔️ اکانت تست در حال حاضر فعال نیست."
 TEST_USED = "❗️ شما قبلاً از اکانت تست استفاده کرده‌اید."
 TEST_CATEGORIES = "🔑 <b>اکانت تست</b>\n\nحجم: {volume} · مدت: {duration}\n\nیک دسته‌بندی انتخاب کنید:"
+TEST_PICK_MODE = (
+    "🧭 <b>پروتکل اکانت تست</b>\n\n"
+    "این دسته‌بندی روی پنل نوا ارائه می‌شود. لطفاً پروتکلی را که می‌خواهید اکانت تست روی آن ساخته شود انتخاب کنید:\n\n"
+    "• <b>V2Ray / Xray</b> — VLESS / VMess / Trojan / Shadowsocks با لینک ساب و QR\n"
+    "• <b>OpenVPN</b> — فایل <code>.ovpn</code> با یوزرنیم و پسوورد اختصاصی\n"
+    "• <b>WireGuard</b> — فایل <code>.conf</code> آماده برای نرم‌افزار WireGuard"
+)
 TEST_UNAVAILABLE = (
     "🔑 <b>اکانت تست</b>\n\n"
     "📭 در حال حاضر اکانت تست برای هیچ دسته‌بندی در دسترس نیست.\n"

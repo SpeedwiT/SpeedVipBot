@@ -1,0 +1,166 @@
+"""Nova-X Panel delivery helpers: .ovpn parsing, mode detection and the rich-template rendering.
+
+These exercise the pure-Python glue that selects a delivery template per Nova mode and packs
+config files into `VpnAccount.links[]` markers; the FakeClient used elsewhere intentionally
+bypasses NovaClient (it monkeypatches `get_client`), so we test the pieces directly."""
+
+from __future__ import annotations
+
+import pytest
+
+from app.services import vpn as vpn_service
+from app.services.panels.nova import (
+    OPENVPN_FILE_PREFIX,
+    OVPN_PANEL_REF_PREFIX,
+    WG_PANEL_REF_PREFIX,
+    pack_openvpn_file,
+    pack_wireguard_file,
+    unpack_openvpn_file,
+    unpack_wireguard_file,
+)
+
+
+class _Account:
+    """Stand-in for VpnAccount — only the fields the delivery helpers read."""
+
+    def __init__(
+        self,
+        *,
+        username: str = "ud0e735ebae",
+        panel_ref: str | None = None,
+        links: list[str] | None = None,
+        used_bytes: int = 0,
+        data_limit_gb: int = 30,
+        days: int = 30,
+    ) -> None:
+        self.username = username
+        self.panel_ref = panel_ref
+        self.links = links or []
+        self.used_bytes = used_bytes
+        self.data_limit_gb = data_limit_gb
+        self.days = days
+
+
+SAMPLE_OVPN = (
+    "# username: ud0e735ebae\n"
+    "# password: 74d782923e5fadbffcb652e1\n"
+    "\n"
+    "client\n"
+    "dev tun\n"
+    "proto tcp\n"
+    "remote 94.184.6.3 1194\n"
+    "resolv-retry infinite\n"
+    "nobind\n"
+    "persist-key\n"
+    "persist-tun\n"
+    "<ca>...</ca>\n"
+    "<cert>...</cert>\n"
+    "<key>...</key>\n"
+)
+
+SAMPLE_WG_CONF = (
+    "[Interface]\n"
+    "PrivateKey = YL5dz8...\n"
+    "Address = 10.66.66.3/32\n"
+    "DNS = 1.1.1.1\n"
+    "\n"
+    "[Peer]\n"
+    "PublicKey = PK...\n"
+    "AllowedIPs = 0.0.0.0/0\n"
+    "Endpoint = 94.184.6.3:51820\n"
+    "PersistentKeepalive = 25\n"
+)
+
+
+# ---- .ovpn parsing ---------------------------------------------------------------
+
+
+def test_parse_ovpn_fields_extracts_server_port_proto_and_credentials() -> None:
+    fields = vpn_service._parse_ovpn_fields(SAMPLE_OVPN)
+    assert fields["server"] == "94.184.6.3"
+    assert fields["port"] == "1194"
+    assert fields["proto"] == "tcp"
+    assert fields["user"] == "ud0e735ebae"
+    assert fields["password"] == "74d782923e5fadbffcb652e1"
+
+
+def test_parse_ovpn_fields_is_tolerant_of_missing_lines() -> None:
+    fields = vpn_service._parse_ovpn_fields("client\ndev tun\n")
+    # No remote / no proto / no credential comments → sentinels, never a KeyError
+    assert fields["server"] == "-" and fields["port"] == "-" and fields["proto"] == "-"
+    assert fields["user"] == "" and fields["password"] == ""
+
+
+# ---- file marker roundtrips -----------------------------------------------------
+
+
+@pytest.mark.parametrize("client_name,extension,body", [
+    ("ud0e735ebae", "ovpn", SAMPLE_OVPN),
+    ("u8577300f7a", "conf", SAMPLE_WG_CONF),
+])
+def test_file_markers_roundtrip_through_links_storage(client_name: str, extension: str, body: str) -> None:
+    pack = pack_openvpn_file if extension == "ovpn" else pack_wireguard_file
+    unpack = unpack_openvpn_file if extension == "ovpn" else unpack_wireguard_file
+    link = pack(client_name, body)
+    assert link.startswith("file:")
+    filename, payload = unpack(link)
+    assert filename == f"{client_name}.{extension}"
+    assert payload.decode("utf-8") == body
+
+
+def test_unpack_rejects_the_other_kind_of_marker() -> None:
+    ovpn_link = pack_openvpn_file("alice", SAMPLE_OVPN)
+    wg_link = pack_wireguard_file("alice", SAMPLE_WG_CONF)
+    assert unpack_wireguard_file(ovpn_link) is None
+    assert unpack_openvpn_file(wg_link) is None
+    # And anything that isn't a file marker at all is also rejected cleanly.
+    assert unpack_openvpn_file("vless://uuid@host.example.com:443") is None
+    assert unpack_wireguard_file("https://sub.example.com/sub/token") is None
+
+
+# ---- mode routing ---------------------------------------------------------------
+
+
+def test_nova_mode_of_reads_panel_ref_prefix_and_falls_back_to_xray() -> None:
+    assert vpn_service._nova_mode_of(_Account(panel_ref=None)) == "xray"
+    assert vpn_service._nova_mode_of(_Account(panel_ref="ref-xui-uuid")) == "xray"
+    assert vpn_service._nova_mode_of(_Account(panel_ref=f"{OVPN_PANEL_REF_PREFIX}alice")) == "openvpn"
+    assert vpn_service._nova_mode_of(_Account(panel_ref=f"{WG_PANEL_REF_PREFIX}alice-uuid")) == "wireguard"
+
+
+def test_openvpn_file_body_reads_first_marker_in_links() -> None:
+    link = pack_openvpn_file("alice", SAMPLE_OVPN)
+    body = vpn_service._openvpn_file_body(_Account(links=[
+        "vless://whatever",  # ordinary xray link, should be skipped
+        link,
+    ]))
+    assert body == SAMPLE_OVPN
+    assert vpn_service._openvpn_file_body(_Account(links=["vless://whatever"])) is None
+
+
+# ---- human-friendly bytes/remaining --------------------------------------------
+
+
+@pytest.mark.parametrize("value,expected_suffix", [
+    (0, "مگ"),
+    (512, "مگ"),
+    (5 * 1024**2, "مگ"),
+    (5 * 1024**3, "گیگ"),
+])
+def test_fmt_bytes_scales_by_unit(value: int, expected_suffix: str) -> None:
+    out = vpn_service.fmt_bytes(value)
+    assert out.endswith(expected_suffix)
+
+
+def test_fmt_remaining_tracks_used_bytes() -> None:
+    account = _Account(data_limit_gb=30, used_bytes=5 * 1024**3)
+    remaining = vpn_service.fmt_remaining(account)
+    # 25 GB left — the exact float formatting changes with the helper's rounding, we only care about
+    # the "25" prefix and the unit.
+    assert "25" in remaining and "گیگ" in remaining
+
+
+def test_fmt_remaining_unlimited_when_plan_has_no_quota() -> None:
+    account = _Account(data_limit_gb=0, used_bytes=10 * 1024**3)
+    # Unlimited plans report "∞" regardless of usage.
+    assert vpn_service.fmt_remaining(account) == vpn_service.texts.UNLIMITED
