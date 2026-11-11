@@ -596,6 +596,7 @@ async def _pay_purchase(
             invoice_code=invoice_code,
         )
         await render(call, app, delivery.text, delivery.markup, photo=delivery.photo)
+        await vpn.send_attachments(bot, user.id, placed.account)
         status = texts.ADMIN_STATUS_OK
     elif outcome.status == "no_panel":
         await session.commit()
@@ -1120,12 +1121,14 @@ async def cb_service_links(
     if owned is None:
         return
     service, account = owned
-    if not account.links:
+    from app.services.panels.nova import OPENVPN_FILE_PREFIX
+    display_links = [link for link in (account.links or []) if not link.startswith(OPENVPN_FILE_PREFIX)]
+    if not display_links:
         await _alert(call, texts.NO_LINK)
         return
     items: list[str] = []
     total = 0
-    for index, link in enumerate(account.links, 1):
+    for index, link in enumerate(display_links, 1):
         line = f"{index}. <code>{esc(link)}</code>"
         if total + len(line) > 3300:
             items.append(texts.LINKS_MORE.format(n=len(account.links) - index + 1))
@@ -1133,6 +1136,7 @@ async def cb_service_links(
         items.append(line)
         total += len(line)
     text = texts.LINKS.format(username=esc(account.username), links="\n\n".join(items))
+    await vpn.send_attachments(call.bot, call.from_user.id, account)
     await render(call, app, text, keyboards.back_to_service(service.id))
 
 

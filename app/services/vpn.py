@@ -16,6 +16,7 @@ import secrets
 import string
 from collections.abc import Awaitable
 from dataclasses import dataclass, replace
+import contextlib
 from datetime import datetime, timedelta, timezone
 from typing import Any, TypeVar
 
@@ -988,10 +989,34 @@ async def build_delivery(
     return Delivery(text, photo, keyboards.delivered(service.id, link))
 
 
+async def send_attachments(bot: Bot, chat_id: int, account: VpnAccount) -> None:
+    """Send config files (`file:openvpn:…` markers inside `account.links[]`) as Telegram documents.
+
+    Nova-X Panel attaches OpenVPN profiles this way; silently no-ops when no file markers are set."""
+    from aiogram.types import BufferedInputFile
+
+    from app.services.panels.nova import unpack_openvpn_file
+
+    for raw in list(account.links or []):
+        unpacked = unpack_openvpn_file(raw)
+        if unpacked is None:
+            continue
+        filename, payload = unpacked
+        with contextlib.suppress(Exception):
+            await bot.send_document(
+                chat_id,
+                BufferedInputFile(payload, filename=filename),
+                caption=texts.DELIVERY_OPENVPN_FILE,
+            )
+
+
 async def send_delivery(app: App, bot: Bot, session: AsyncSession, service: Service) -> None:
     """Deliver from a background job (no screen to edit): a new message with the QR card."""
     delivery = await build_delivery(app, bot, session, service, invoice_code=await purchase_code(session, service))
     await safe_send(bot, service.user_id, delivery.text, delivery.markup, photo=delivery.photo)
+    account = await session.get(VpnAccount, service.id)
+    if account is not None:
+        await send_attachments(bot, service.user_id, account)
 
 
 async def purchase_code(session: AsyncSession, service: Service) -> str | None:
@@ -1007,7 +1032,6 @@ async def purchase_code(session: AsyncSession, service: Service) -> str | None:
 async def deliver_manual(session: AsyncSession, service: Service, account: VpnAccount, *, raw: str | None = None) -> None:
     """Activate a manually-delivered VPN order: start its period and (if a URL was sent) store it."""
     now = utcnow()
-    service.starts_at = service.starts_at or now
     days = account.days or 0
     service.expires_at = (now + timedelta(days=days)) if days else None
     service.status = ServiceStatus.ACTIVE.value

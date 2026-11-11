@@ -191,7 +191,7 @@ def register(panel_type: str):
 
 def get_client(panel: Panel, app: App) -> PanelClient:
     # Import the implementations so they register themselves.
-    from app.services.panels import hmpanel, marzban, pasarguard, xui  # noqa: F401
+    from app.services.panels import hmpanel, marzban, nova, pasarguard, xui  # noqa: F401
 
     try:
         cls = _REGISTRY[panel.type]

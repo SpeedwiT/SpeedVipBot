@@ -19,6 +19,7 @@ class PanelType(StrEnum):
     XUI = "xui"  # 3x-ui (MHSanaei) and forks that keep its API
     PASARGUARD = "pasarguard"
     HMPANEL = "hmpanel"  # HMPanel: reseller/management layer on top of 3x-ui (username/password login only)
+    NOVA = "nova"  # Nova-X Panel (github.com/NOVA-X-PANEL/NOVA-X-PANEL): 3x-ui v3 fork + OpenVPN plugin, config-sales only
 
 
 class InvoiceKind(StrEnum):

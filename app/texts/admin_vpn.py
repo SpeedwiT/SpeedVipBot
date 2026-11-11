@@ -25,6 +25,7 @@ BTN_RETRY = "تلاش مجدد 🔄"
 BTN_TYPE_MARZBAN = "Marzban"
 BTN_TYPE_XUI = "3x-ui (ثنایی)"
 BTN_TYPE_HMPANEL = "HMPanel"
+BTN_TYPE_NOVA = "Nova-X Panel (3x-ui + OpenVPN)"
 BTN_TYPE_PASARGUARD = "Pasarguard"
 BTN_SSL_ON = "فعال (پیشنهادی) 🔒"
 BTN_SSL_OFF = "غیرفعال (self-signed) 🔓"
@@ -119,8 +120,10 @@ CHECKED_AT = "🕒 آخرین بررسی: {time}"
 
 # ============================================================== panels
 
-PANEL_TYPE_NAMES = {"marzban": "Marzban", "xui": "3x-ui (ثنایی)", "pasarguard": "Pasarguard", "hmpanel": "HMPanel"}
-PANEL_TYPE_SHORT = {"marzban": "Marzban", "xui": "3x-ui", "pasarguard": "Pasarguard", "hmpanel": "HMPanel"}
+PANEL_TYPE_NAMES = {"marzban": "Marzban", "xui": "3x-ui (ثنایی)", "pasarguard": "Pasarguard",
+                    "hmpanel": "HMPanel", "nova": "Nova-X Panel"}
+PANEL_TYPE_SHORT = {"marzban": "Marzban", "xui": "3x-ui", "pasarguard": "Pasarguard",
+                    "hmpanel": "HMPanel", "nova": "Nova-X"}
 
 PANELS_TITLE = "🖧 <b>پنل‌های VPN</b>"
 PANELS_LIST = (
