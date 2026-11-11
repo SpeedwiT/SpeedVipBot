@@ -161,11 +161,21 @@ def plan_details(product: Product) -> InlineKeyboardMarkup:
     return kb.back(VpsCB(action="loc", id=product.category_id or 0)).markup()
 
 
-def choose_os(product_id: int, versions: list[str]) -> InlineKeyboardMarkup:
+def choose_os(product_id: int, tokens: list[str], options: list[dict] | None = None) -> InlineKeyboardMarkup:
     kb = Kb()
-    for version in versions:
-        kb.row(blue(svc.os_button_label(version), VpsCB(action="os", id=product_id, arg=version)))
+    for token in tokens:
+        kb.row(blue(svc.os_button_label(token, options=options), VpsCB(action="os", id=product_id, arg=token)))
     return kb.back(VpsCB(action="plan", id=product_id)).markup()
+
+
+def os_details(product_id: int, token: str) -> InlineKeyboardMarkup:
+    """Shown after the user taps an OS button — rich description, confirm or go back to the list."""
+    return (
+        Kb()
+        .row(green(T.BTN_OS_CONFIRM, VpsCB(action="osok", id=product_id, arg=token)))
+        .row(blue(T.BTN_OS_BACK, VpsCB(action="buy", id=product_id)))
+        .markup()
+    )
 
 
 def confirm_order(product_id: int, version: str, token: str) -> InlineKeyboardMarkup:
@@ -249,11 +259,20 @@ def open_request(service_id: int, request: VpsRequest) -> InlineKeyboardMarkup:
     return kb.back(XsCB(action="manage", id=service_id)).markup()
 
 
-def rebuild_os(service_id: int, versions: list[str], current: str | None) -> InlineKeyboardMarkup:
+def rebuild_os(service_id: int, tokens: list[str], current: str | None, options: list[dict] | None = None) -> InlineKeyboardMarkup:
     kb = Kb()
-    for version in versions:
-        kb.row(blue(svc.os_button_label(version, current), XrCB(action="os", sid=service_id, v=version)))
+    for token in tokens:
+        kb.row(blue(svc.os_button_label(token, current, options=options), XrCB(action="osdetails", sid=service_id, v=token)))
     return kb.back(XsCB(action="manage", id=service_id)).markup()
+
+
+def rebuild_os_details(service_id: int, token: str) -> InlineKeyboardMarkup:
+    return (
+        Kb()
+        .row(green(T.BTN_OS_CONFIRM, XrCB(action="os", sid=service_id, v=token)))
+        .row(blue(T.BTN_OS_BACK, XrCB(action="new", sid=service_id, arg=VpsAction.REBUILD.value)))
+        .markup()
+    )
 
 
 def confirm_request(service_id: int, action: str, version: str = "") -> InlineKeyboardMarkup:
@@ -359,10 +378,64 @@ def admin_home(counts: dict[str, int]) -> InlineKeyboardMarkup:
             blue(count_label(T.BTN_ADM_PENDING, counts.get("pending", 0)), AxCB(action="pending")),
             blue(count_label(T.BTN_ADM_REQUESTS, counts.get("requests", 0)), AxCB(action="reqs")),
         )
-        .row(blue(T.BTN_ADM_SERVERS, AxCB(action="servers")))
+        .row(blue(T.BTN_ADM_SERVERS, AxCB(action="servers")), blue(T.BTN_ADM_OSES, AxoCB(action="list")))
         .back(AdminCB(section="home"))
         .markup()
     )
+
+
+# =====================================================================================  admin OS management
+
+
+class AxoCB(CallbackData, prefix="axo"):
+    """Admin OS options. action: list | item | toggle | del | delok | add | family | editl | editd."""
+
+    action: str
+    token: str = ""
+    arg: str = ""
+
+
+def admin_oses(options: list[dict]) -> InlineKeyboardMarkup:
+    kb = Kb()
+    for opt in options:
+        state = T.ADMIN_OS_STATE_ON if opt["enabled"] else T.ADMIN_OS_STATE_OFF
+        kb.row(blue(f"{state} {opt['label']}", AxoCB(action="item", token=opt["token"])))
+    kb.row(green(T.BTN_OS_ADD, AxoCB(action="add")))
+    kb.back(AxCB(action="home"))
+    return kb.markup()
+
+
+def admin_os_item(opt: dict) -> InlineKeyboardMarkup:
+    toggle = T.BTN_OS_TOGGLE_OFF if opt["enabled"] else T.BTN_OS_TOGGLE_ON
+    toggle_btn = red(toggle, AxoCB(action="toggle", token=opt["token"])) if opt["enabled"] else green(toggle, AxoCB(action="toggle", token=opt["token"]))
+    return (
+        Kb()
+        .row(toggle_btn)
+        .row(blue(T.BTN_OS_EDIT_LABEL, AxoCB(action="editl", token=opt["token"])),
+             blue(T.BTN_OS_EDIT_DESC, AxoCB(action="editd", token=opt["token"])))
+        .row(red(T.BTN_OS_DEL, AxoCB(action="del", token=opt["token"])))
+        .back(AxoCB(action="list"))
+        .markup()
+    )
+
+
+def admin_os_del(token: str) -> InlineKeyboardMarkup:
+    return confirm_delete(AxoCB(action="delok", token=token), AxoCB(action="item", token=token))
+
+
+def admin_os_family_pick() -> InlineKeyboardMarkup:
+    return (
+        Kb()
+        .row(blue(T.BTN_OS_FAMILY_UBUNTU, AxoCB(action="family", arg=svc.OS_FAMILY_UBUNTU)))
+        .row(blue(T.BTN_OS_FAMILY_WINDOWS, AxoCB(action="family", arg=svc.OS_FAMILY_WINDOWS)))
+        .row(blue(T.BTN_OS_FAMILY_DEBIAN, AxoCB(action="family", arg=svc.OS_FAMILY_DEBIAN)))
+        .cancel(AxoCB(action="list"))
+        .markup()
+    )
+
+
+def admin_os_add_back() -> InlineKeyboardMarkup:
+    return Kb().cancel(AxoCB(action="list")).markup()
 
 
 def admin_back_home() -> InlineKeyboardButton:

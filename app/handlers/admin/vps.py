@@ -35,7 +35,7 @@ from app.keyboards.common import AdminCB
 from app.services import rates
 from app.services import vps as svc
 from app.services.notify import safe_send
-from app.states.vps import AdminVpsForm, AdminVpsSearch
+from app.states.vps import AdminVpsForm, AdminVpsOs, AdminVpsSearch
 from app.texts import common
 from app.texts import vps as T
 from app.ui.buttons import Kb, blue, green
@@ -356,7 +356,8 @@ async def _choices(app: App, session: AsyncSession, field: Field) -> list[tuple[
     if field.dynamic == "locations":
         return [(fit(f"{c.title} {c.icon or '📍'}", 32), c.id) for c, _, _ in await svc.all_locations(session)]
     if field.dynamic == "os":
-        return [(svc.os_button_label(v), v) for v in await svc.os_versions(app)]
+        options = await svc.os_options(app, enabled_only=True)
+        return [(svc.os_button_label(o["token"], options=options), o["token"]) for o in options]
     return list(field.choices)
 
 
@@ -966,7 +967,7 @@ async def pending(call: CallbackQuery, app: App, session: AsyncSession, state: F
                 plan=esc(specs.get("plan_title") or service.title),
                 flag=svc.flag_of(specs),
                 location=svc.location_name(specs),
-                os=esc(service.vps.os_version if service.vps else T.EMPTY_VALUE),
+                os=esc(svc.os_display(None, service.vps.os_version) if service.vps else T.EMPTY_VALUE),
                 date=jdatetime_str(service.created_at, app.config.tz),
             )
         )
@@ -1050,7 +1051,7 @@ async def _server_text(app: App, session: AsyncSession, service: Service) -> str
         port=f"<code>{server.ssh_port}</code>" if server else T.EMPTY_VALUE,
         username=f"<code>{esc(server.username)}</code>" if server else T.EMPTY_VALUE,
         password=f"<code>{esc(password)}</code>" if password else T.EMPTY_VALUE,
-        os=esc(server.os_version if server else T.EMPTY_VALUE),
+        os=esc(svc.os_display(None, server.os_version) if server else T.EMPTY_VALUE),
         note=_dash(server.admin_note if server else None),
         open=open_text,
     )
@@ -1351,7 +1352,7 @@ async def _show_request(event: Event, app: App, session: AsyncSession, request_i
         rid=request.id,
         icon=icon,
         action=action,
-        os=T.ADMIN_REQUEST_OS.format(os=esc(request.os_version), current=esc(server.os_version if server else "—"))
+        os=T.ADMIN_REQUEST_OS.format(os=esc(svc.os_display(None, request.os_version)), current=esc(svc.os_display(None, server.os_version) if server else "—"))
         if request.os_version
         else "",
         status=T.REQ_STATUS.get(request.status, request.status),
@@ -1363,7 +1364,7 @@ async def _show_request(event: Event, app: App, session: AsyncSession, request_i
         specs=esc(svc.spec_summary(specs)),
         ip=f"<code>{esc(server.ip_address)}</code>" if server and server.ip_address else T.EMPTY_VALUE,
         port=server.ssh_port if server else T.EMPTY_VALUE,
-        current_os=esc(server.os_version if server else T.EMPTY_VALUE),
+        current_os=esc(svc.os_display(None, server.os_version) if server else T.EMPTY_VALUE),
         server_status=T.STATUS.get(service.status, service.status) if service else T.EMPTY_VALUE,
         user=svc.user_display(user, request.user_id),
         user_id=request.user_id,
@@ -1465,7 +1466,7 @@ async def _submit_req_done(c: Ctx) -> None:
         server = service.vps
         text = T.USER_REQ_DONE_REBUILD.format(
             **info,
-            os=esc(server.os_version),
+            os=esc(svc.os_display(None, server.os_version)),
             ip=esc(server.ip_address),
             user=esc(server.username),
             password=esc(password or svc.server_password(c.app, server)),
@@ -1525,5 +1526,224 @@ SUBMITTERS: dict[str, Callable[[Ctx], Awaitable[None]]] = {
     "req_reject": _submit_req_reject,
     "req_reply": _submit_req_reply,
 }
+
+# =====================================================================================  OS options
+
+
+_FAMILY_LABELS = {
+    svc.OS_FAMILY_UBUNTU: "🐧 Ubuntu Linux",
+    svc.OS_FAMILY_WINDOWS: "🪟 Windows Server",
+    svc.OS_FAMILY_DEBIAN: "🌀 Debian",
+}
+
+
+def _family_label(family: str) -> str:
+    return _FAMILY_LABELS.get(family, family or "—")
+
+
+def _suggest_label(family: str, version: str) -> str:
+    if family == svc.OS_FAMILY_UBUNTU:
+        return f"Ubuntu {version}" + (" LTS" if svc.is_lts(version) else "")
+    if family == svc.OS_FAMILY_WINDOWS:
+        return f"Windows Server {version}"
+    if family == svc.OS_FAMILY_DEBIAN:
+        return f"Debian {version}"
+    return version
+
+
+def _valid_version(raw: str) -> bool:
+    raw = (raw or "").strip()
+    return bool(raw) and len(raw) <= 20 and all(c.isalnum() or c in ".-_" for c in raw)
+
+
+def _render_os_list(options: list[dict]) -> str:
+    if not options:
+        return T.ADMIN_OS_EMPTY
+    lines = [
+        T.ADMIN_OS_LINE.format(
+            state=T.ADMIN_OS_STATE_ON if o["enabled"] else T.ADMIN_OS_STATE_OFF,
+            label=esc(o["label"]),
+        )
+        for o in options
+    ]
+    return T.ADMIN_OS_HOME.format(lines="\n".join(lines))
+
+
+def _render_os_item(opt: dict) -> str:
+    return T.ADMIN_OS_ITEM.format(
+        label=esc(opt["label"]),
+        description=esc(opt["description"]) if opt["description"] else T.ADMIN_OS_ITEM_NO_DESC,
+        token=esc(opt["token"]),
+        family=esc(_family_label(opt["family"])),
+        version=esc(opt["version"] or "—"),
+        state=T.ADMIN_OS_STATE_ACTIVE if opt["enabled"] else T.ADMIN_OS_STATE_INACTIVE,
+    )
+
+
+@router.callback_query(kb.AxoCB.filter(F.action == "list"))
+async def os_list(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.clear()
+    options = await svc.os_options(app)
+    await render(call, app, _render_os_list(options), kb.admin_oses(options))
+
+
+@router.callback_query(kb.AxoCB.filter(F.action == "item"))
+async def os_item(call: CallbackQuery, callback_data: kb.AxoCB, app: App, state: FSMContext) -> None:
+    await state.clear()
+    options = await svc.os_options(app)
+    opt = next((o for o in options if o["token"] == callback_data.token), None)
+    if opt is None:
+        await call.answer(T.ADMIN_OS_NOT_FOUND, show_alert=True)
+        await render(call, app, _render_os_list(options), kb.admin_oses(options))
+        return
+    await render(call, app, _render_os_item(opt), kb.admin_os_item(opt))
+
+
+@router.callback_query(kb.AxoCB.filter(F.action == "toggle"))
+async def os_toggle(call: CallbackQuery, callback_data: kb.AxoCB, app: App) -> None:
+    options = await svc.os_options(app)
+    opt = next((o for o in options if o["token"] == callback_data.token), None)
+    if opt is None:
+        await call.answer(T.ADMIN_OS_NOT_FOUND, show_alert=True)
+        return
+    opt["enabled"] = not opt["enabled"]
+    await svc.save_os_options(app, options)
+    await call.answer(T.ADMIN_OS_ENABLED if opt["enabled"] else T.ADMIN_OS_DISABLED)
+    await render(call, app, _render_os_item(opt), kb.admin_os_item(opt))
+
+
+@router.callback_query(kb.AxoCB.filter(F.action == "del"))
+async def os_del(call: CallbackQuery, callback_data: kb.AxoCB, app: App) -> None:
+    options = await svc.os_options(app)
+    opt = next((o for o in options if o["token"] == callback_data.token), None)
+    if opt is None:
+        await call.answer(T.ADMIN_OS_NOT_FOUND, show_alert=True)
+        return
+    await render(call, app, T.ADMIN_OS_DEL_CONFIRM.format(label=esc(opt["label"])), kb.admin_os_del(opt["token"]))
+
+
+@router.callback_query(kb.AxoCB.filter(F.action == "delok"))
+async def os_delok(call: CallbackQuery, callback_data: kb.AxoCB, app: App) -> None:
+    options = [o for o in await svc.os_options(app) if o["token"] != callback_data.token]
+    await svc.save_os_options(app, options)
+    await call.answer(T.ADMIN_OS_DELETED)
+    await render(call, app, _render_os_list(options), kb.admin_oses(options))
+
+
+@router.callback_query(kb.AxoCB.filter(F.action == "add"))
+async def os_add(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.clear()
+    await state.set_state(AdminVpsOs.version)  # reserved; keyboards drive the picker below
+    await render(call, app, T.ADMIN_OS_ADD_FAMILY, kb.admin_os_family_pick())
+
+
+@router.callback_query(kb.AxoCB.filter(F.action == "family"))
+async def os_add_family(call: CallbackQuery, callback_data: kb.AxoCB, app: App, state: FSMContext) -> None:
+    family = callback_data.arg or svc.OS_FAMILY_UBUNTU
+    await state.set_state(AdminVpsOs.version)
+    await state.update_data(family=family)
+    await render(call, app, T.ADMIN_OS_ADD_VERSION, kb.admin_os_add_back())
+
+
+@router.message(AdminVpsOs.version)
+async def os_add_version(message: Message, app: App, state: FSMContext) -> None:
+    raw = to_en_digits((message.text or "").strip())
+    if not _valid_version(raw):
+        await render(message, app, f"{T.E_OS_VERSION}\n\n{T.ADMIN_OS_ADD_VERSION}", kb.admin_os_add_back())
+        return
+    data = await state.get_data()
+    family = data.get("family") or svc.OS_FAMILY_UBUNTU
+    await state.update_data(version=raw)
+    await state.set_state(AdminVpsOs.label)
+    suggestion = _suggest_label(family, raw)
+    await render(message, app, T.ADMIN_OS_ADD_LABEL.format(suggestion=esc(suggestion)), kb.admin_os_add_back())
+
+
+@router.message(AdminVpsOs.label)
+async def os_add_label(message: Message, app: App, state: FSMContext) -> None:
+    label = (message.text or "").strip()
+    if not (2 <= len(label) <= 80):
+        await render(message, app, f"{T.E_OS_LABEL}\n\n{T.ADMIN_OS_ADD_LABEL.format(suggestion='')}", kb.admin_os_add_back())
+        return
+    await state.update_data(label=label)
+    await state.set_state(AdminVpsOs.description)
+    await render(message, app, T.ADMIN_OS_ADD_DESCRIPTION, kb.admin_os_add_back())
+
+
+@router.message(AdminVpsOs.description)
+async def os_add_description(message: Message, app: App, state: FSMContext) -> None:
+    text = (message.text or "").strip()
+    description = "" if text in ("-", "ـ", "none", "") else text
+    data = await state.get_data()
+    family = data.get("family") or svc.OS_FAMILY_UBUNTU
+    version = data.get("version") or ""
+    label = data.get("label") or _suggest_label(family, version)
+    token = svc._os_token(family, version)
+    options = await svc.os_options(app)
+    if any(o["token"] == token for o in options):
+        await render(message, app, f"{T.ADMIN_OS_DUPLICATE}\n\n{_render_os_list(options)}", kb.admin_oses(options))
+        await state.clear()
+        return
+    options.append(
+        {"token": token, "family": family, "version": version, "label": label, "description": description, "enabled": True}
+    )
+    await svc.save_os_options(app, options)
+    await state.clear()
+    await render(message, app, f"{T.ADMIN_OS_ADDED}\n\n{_render_os_list(options)}", kb.admin_oses(options))
+
+
+@router.callback_query(kb.AxoCB.filter(F.action == "editl"))
+async def os_edit_label(call: CallbackQuery, callback_data: kb.AxoCB, app: App, state: FSMContext) -> None:
+    await state.set_state(AdminVpsOs.edit_label)
+    await state.update_data(edit_token=callback_data.token)
+    await render(call, app, T.ADMIN_OS_EDIT_LABEL, kb.admin_os_add_back())
+
+
+@router.message(AdminVpsOs.edit_label)
+async def os_edit_label_save(message: Message, app: App, state: FSMContext) -> None:
+    label = (message.text or "").strip()
+    if not (2 <= len(label) <= 80):
+        await render(message, app, T.E_OS_LABEL, kb.admin_os_add_back())
+        return
+    data = await state.get_data()
+    options = await svc.os_options(app)
+    for opt in options:
+        if opt["token"] == data.get("edit_token"):
+            opt["label"] = label
+            break
+    await svc.save_os_options(app, options)
+    await state.clear()
+    opt = next((o for o in options if o["token"] == data.get("edit_token")), None)
+    if opt is None:
+        await render(message, app, _render_os_list(options), kb.admin_oses(options))
+    else:
+        await render(message, app, f"{T.ADMIN_OS_UPDATED}\n\n{_render_os_item(opt)}", kb.admin_os_item(opt))
+
+
+@router.callback_query(kb.AxoCB.filter(F.action == "editd"))
+async def os_edit_desc(call: CallbackQuery, callback_data: kb.AxoCB, app: App, state: FSMContext) -> None:
+    await state.set_state(AdminVpsOs.edit_description)
+    await state.update_data(edit_token=callback_data.token)
+    await render(call, app, T.ADMIN_OS_EDIT_DESC, kb.admin_os_add_back())
+
+
+@router.message(AdminVpsOs.edit_description)
+async def os_edit_desc_save(message: Message, app: App, state: FSMContext) -> None:
+    text = (message.text or "").strip()
+    description = "" if text in ("-", "ـ", "none") else text
+    data = await state.get_data()
+    options = await svc.os_options(app)
+    for opt in options:
+        if opt["token"] == data.get("edit_token"):
+            opt["description"] = description
+            break
+    await svc.save_os_options(app, options)
+    await state.clear()
+    opt = next((o for o in options if o["token"] == data.get("edit_token")), None)
+    if opt is None:
+        await render(message, app, _render_os_list(options), kb.admin_oses(options))
+    else:
+        await render(message, app, f"{T.ADMIN_OS_UPDATED}\n\n{_render_os_item(opt)}", kb.admin_os_item(opt))
+
 
 __all__ = ["router"]

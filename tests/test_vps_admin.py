@@ -210,6 +210,7 @@ async def test_pending_list_and_refund(admin, app, session, mock_session):
     await tg.click("2CPU")
     await tg.click(T.BTN_BUY_SERVER)
     await tg.click("24.04")
+    await tg.click(T.BTN_OS_CONFIRM)
     await tg.click(T.BTN_PAY_ORDER)
 
     await _home(admin)

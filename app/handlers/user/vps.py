@@ -134,8 +134,8 @@ async def _show_shop(event: Message | CallbackQuery, app: App, session: AsyncSes
     if not infos:
         await render(event, app, _with_notice(notice, T.SHOP_EMPTY), kb.shop_empty())
         return
-    versions = await svc.os_versions(app)
-    text = T.SHOP_HOME.format(versions=" / ".join(versions))
+    options = await svc.os_options(app, enabled_only=True)
+    text = T.SHOP_HOME.format(versions=" / ".join(o["label"] for o in options))
     await render(event, app, _with_notice(notice, text), kb.shop_home(infos))
 
 
@@ -200,7 +200,9 @@ async def _show_plan(
         return
     product, category = found
     quote = await _quote(session, state, user.id, f"p{product.id}", product.price)
-    text = svc.plan_card(product, category, await svc.os_versions(app), quote)
+    options = await svc.os_options(app, enabled_only=True)
+    tokens = [o["token"] for o in options]
+    text = svc.plan_card(product, category, tokens, quote, options=options)
     await render(event, app, _with_notice(notice, text), kb.plan_details(product))
 
 
@@ -291,17 +293,52 @@ async def choose_os(call: CallbackQuery, callback_data: kb.VpsCB, app: App, sess
     if not svc.in_stock(product):
         await _alert(call, T.PLAN_SOLD_OUT_ALERT)
         return
-    versions = await svc.os_versions(app)
+    options = await svc.os_options(app, enabled_only=True)
+    tokens = [opt["token"] for opt in options]
     text = T.CHOOSE_OS.format(
         plan=esc(product.title),
         flag=category.icon or "📍",
         location=esc(category.title),
-        recommended=svc.recommended_os(versions),
+        recommended=esc(svc.os_display(options, svc.recommended_os(tokens, options))),
     )
-    await render(call, app, text, kb.choose_os(product.id, versions))
+    await render(call, app, text, kb.choose_os(product.id, tokens, options=options))
+
+
+def _family_note(family: str) -> str:
+    return {
+        svc.OS_FAMILY_UBUNTU: T.OS_DETAILS_UBUNTU,
+        svc.OS_FAMILY_WINDOWS: T.OS_DETAILS_WINDOWS,
+        svc.OS_FAMILY_DEBIAN: T.OS_DETAILS_DEBIAN,
+    }.get(family, T.OS_DETAILS_UNKNOWN)
 
 
 @router.callback_query(kb.VpsCB.filter(F.action == "os"))
+async def os_details(
+    call: CallbackQuery, callback_data: kb.VpsCB, app: App, session: AsyncSession, state: FSMContext, user: User
+) -> None:
+    """Shows the rich description of the picked OS before the final confirmation screen."""
+    found = await svc.get_plan(session, callback_data.id)
+    if found is None:
+        await _alert(call, T.PLAN_UNAVAILABLE)
+        return
+    product, _ = found
+    options = await svc.os_options(app, enabled_only=True)
+    if callback_data.arg not in {o["token"] for o in options}:
+        await _alert(call, T.BAD_OS)
+        return
+    if not svc.in_stock(product):
+        await _alert(call, T.PLAN_SOLD_OUT_ALERT)
+        return
+    opt = svc.os_option_sync(options, callback_data.arg)
+    text = T.OS_DETAILS.format(
+        label=esc(opt["label"]),
+        description=esc(opt["description"]) if opt["description"] else T.OS_DETAILS_NO_DESCRIPTION,
+        family_note=_family_note(opt["family"]),
+    )
+    await render(call, app, text, kb.os_details(product.id, callback_data.arg))
+
+
+@router.callback_query(kb.VpsCB.filter(F.action == "osok"))
 async def confirm_order(
     call: CallbackQuery, callback_data: kb.VpsCB, app: App, session: AsyncSession, state: FSMContext, user: User
 ) -> None:
@@ -310,7 +347,8 @@ async def confirm_order(
         await _alert(call, T.PLAN_UNAVAILABLE)
         return
     product, category = found
-    if callback_data.arg not in await svc.os_versions(app):
+    options = await svc.os_options(app, enabled_only=True)
+    if callback_data.arg not in {o["token"] for o in options}:
         await _alert(call, T.BAD_OS)
         return
     if not svc.in_stock(product):
@@ -326,7 +364,7 @@ async def confirm_order(
         location=esc(category.title),
         specs=esc(svc.spec_summary(specs)),
         dc=esc(svc.dc_text(specs)),
-        os=esc(callback_data.arg),
+        os=esc(svc.os_display(options, callback_data.arg)),
         days=days,
         period=svc.period_label(days),
         price_lines=svc.price_lines(quote),
@@ -363,7 +401,7 @@ async def pay_order(
             text = common.INSUFFICIENT_BALANCE.format(
                 balance=money(exc.balance), price=money(exc.required), missing=money(exc.missing)
             )
-            await render(call, app, text, insufficient_balance(exc.missing, kb.VpsCB(action="os", id=product_id, arg=version)))
+            await render(call, app, text, insufficient_balance(exc.missing, kb.VpsCB(action="osok", id=product_id, arg=version)))
             return
         except DiscountError as exc:
             await _set_code(state, f"p{product_id}", None)
@@ -392,7 +430,7 @@ async def pay_order(
         plan=esc(order.product.title),
         flag=flag,
         location=location_title,
-        os=esc(version),
+        os=esc(svc.os_display(None, version)),
         price=money(quote.final_price),
         code=invoice.code,
     )
@@ -408,7 +446,7 @@ async def pay_order(
         plan=esc(order.product.title),
         specs=esc(" · ".join(x for x in (svc.spec_summary(specs), specs.get("port_speed") or "") if x)),
         dc=esc(" · ".join(x for x in (svc.dc_text(specs), specs.get("virtualization") or "") if x)),
-        os=esc(version),
+        os=esc(svc.os_display(None, version)),
         days=order.days,
         price=money(quote.final_price),
         discount=T.ADMIN_ORDER_DISCOUNT.format(code=esc(quote.code)) if quote.code else "",
@@ -680,7 +718,7 @@ def _request_text(app: App, service_id: int, request: VpsRequest) -> str:
         id=service_id,
         icon=icon,
         action=action,
-        os=T.REQUEST_DETAIL_OS.format(os=esc(request.os_version)) if request.os_version else "",
+        os=T.REQUEST_DETAIL_OS.format(os=esc(svc.os_display(None, request.os_version))) if request.os_version else "",
         status=T.REQ_STATUS.get(request.status, request.status),
         created=jdatetime_str(request.created_at, app.config.tz),
         handled=T.REQUEST_DETAIL_HANDLED.format(date=jdatetime_str(request.handled_at, app.config.tz))
@@ -715,7 +753,7 @@ async def _show_manage(event: Message | CallbackQuery, app: App, session: AsyncS
     text = T.MANAGE.format(
         id=service.id,
         ip=esc(server.ip_address if server else T.EMPTY_VALUE),
-        os=esc(server.os_version if server else T.EMPTY_VALUE),
+        os=esc(svc.os_display(None, server.os_version) if server else T.EMPTY_VALUE),
         open=open_text,
     )
     await render(event, app, _with_notice(notice, text), kb.manage(service.id))
@@ -738,10 +776,13 @@ async def new_request(
         return
     await state.set_state(None)
     if action == VpsAction.REBUILD.value:
-        versions = await svc.os_versions(app)
+        options = await svc.os_options(app, enabled_only=True)
+        tokens = [o["token"] for o in options]
         current = service.vps.os_version if service.vps else None
-        text = T.REBUILD_CHOOSE_OS.format(id=service.id, os=esc(current or T.EMPTY_VALUE))
-        await render(call, app, text, kb.rebuild_os(service.id, versions, current))
+        text = T.REBUILD_CHOOSE_OS.format(
+            id=service.id, os=esc(svc.os_display(options, current) if current else T.EMPTY_VALUE)
+        )
+        await render(call, app, text, kb.rebuild_os(service.id, tokens, current, options=options))
     elif action in svc.SIMPLE_ACTIONS:
         await render(call, app, T.POWER_CONFIRM[action].format(id=service.id), kb.confirm_request(service.id, action))
     else:
@@ -751,19 +792,39 @@ async def new_request(
         await render(call, app, text, kb.cancel_to(kb.XsCB(action="manage", id=service.id)))
 
 
+@router.callback_query(kb.XrCB.filter(F.action == "osdetails"))
+async def rebuild_os_details(call: CallbackQuery, callback_data: kb.XrCB, app: App, session: AsyncSession, user: User) -> None:
+    """Show rich OS description before the rebuild confirmation prompt."""
+    service = await _active_server(call, session, user, callback_data.sid)
+    if service is None:
+        return
+    options = await svc.os_options(app, enabled_only=True)
+    if callback_data.v not in {o["token"] for o in options}:
+        await _alert(call, T.BAD_OS)
+        return
+    opt = svc.os_option_sync(options, callback_data.v)
+    text = T.OS_DETAILS.format(
+        label=esc(opt["label"]),
+        description=esc(opt["description"]) if opt["description"] else T.OS_DETAILS_NO_DESCRIPTION,
+        family_note=_family_note(opt["family"]),
+    )
+    await render(call, app, text, kb.rebuild_os_details(service.id, callback_data.v))
+
+
 @router.callback_query(kb.XrCB.filter(F.action == "os"))
 async def rebuild_os(call: CallbackQuery, callback_data: kb.XrCB, app: App, session: AsyncSession, user: User) -> None:
     service = await _active_server(call, session, user, callback_data.sid)
     if service is None:
         return
-    if callback_data.v not in await svc.os_versions(app):
+    options = await svc.os_options(app, enabled_only=True)
+    if callback_data.v not in {o["token"] for o in options}:
         await _alert(call, T.BAD_OS)
         return
     existing = await svc.open_request(session, service.id)
     if existing is not None:
         await _show_open_exists(call, app, service.id, existing)
         return
-    text = T.REBUILD_CONFIRM.format(id=service.id, os=esc(callback_data.v))
+    text = T.REBUILD_CONFIRM.format(id=service.id, os=esc(svc.os_display(options, callback_data.v)))
     await render(call, app, text, kb.confirm_request(service.id, VpsAction.REBUILD.value, callback_data.v))
 
 
@@ -834,7 +895,7 @@ async def _submit(
         id=service_id,
         icon=icon,
         action=name,
-        extra=T.REQUEST_CREATED_OS.format(os=esc(os_version)) if os_version else "",
+        extra=T.REQUEST_CREATED_OS.format(os=esc(svc.os_display(None, os_version))) if os_version else "",
     )
     await render(event, app, text, kb.request_created(service_id))
     service = await svc.get_server(session, service_id)
@@ -851,7 +912,10 @@ async def _notify_admins_request(bot: Bot, app: App, service: Service, request: 
         rid=request.id,
         icon=icon,
         action=name,
-        os=T.ADMIN_REQUEST_OS.format(os=esc(request.os_version), current=esc(server.os_version if server else "—"))
+        os=T.ADMIN_REQUEST_OS.format(
+            os=esc(svc.os_display(None, request.os_version)),
+            current=esc(svc.os_display(None, server.os_version) if server else "—"),
+        )
         if request.os_version
         else "",
         id=service.id,

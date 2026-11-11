@@ -87,7 +87,8 @@ class K:
     TEST_DAYS = "test_days"
 
     # ---- VPS / domains / reseller ----
-    VPS_OS_VERSIONS = "vps_os_versions"
+    VPS_OS_VERSIONS = "vps_os_versions"  # legacy: Ubuntu-only enabled-version list (kept for migration)
+    VPS_OS_OPTIONS = "vps_os_options"  # [{token, family, version, label, description, enabled}, ...]
     DOMAIN_ENABLED = "domain_enabled"
     DIAG_AUTO_HEAL = "diag_auto_heal"  # run health checks and apply safe fixes automatically
     UPDATE_AUTO_INSTALL = "update_auto_install"  # customer bots install new builds automatically (opt-in)
@@ -219,6 +220,75 @@ DEFAULTS: dict[str, Any] = {
     K.TEST_DATA_GB: 1,
     K.TEST_DAYS: 1,
     K.VPS_OS_VERSIONS: ["22.04", "24.04", "26.04"],
+    K.VPS_OS_OPTIONS: [
+        {
+            "token": "22.04",
+            "family": "ubuntu",
+            "version": "22.04",
+            "label": "Ubuntu 22.04 LTS",
+            "description": (
+                "نسخهٔ پایدار و محبوب لینوکس اوبونتو با پشتیبانی بلندمدت (LTS) تا سال ۲۰۲۷. "
+                "سازگاری گسترده با ابزارها و پنل‌های مدیریت سرور، مناسب هاست وب، دیتابیس و پروکسی."
+            ),
+            "enabled": True,
+        },
+        {
+            "token": "24.04",
+            "family": "ubuntu",
+            "version": "24.04",
+            "label": "Ubuntu 24.04 LTS",
+            "description": (
+                "جدیدترین نسخهٔ LTS اوبونتو با کرنل ۶.۸، پشتیبانی تا ۲۰۲۹ و بهینه‌سازی‌های جدید. "
+                "گزینهٔ پیشنهادی برای نصب تازه؛ تمام سرویس‌های مدرن روی آن تست شده‌اند."
+            ),
+            "enabled": True,
+        },
+        {
+            "token": "26.04",
+            "family": "ubuntu",
+            "version": "26.04",
+            "label": "Ubuntu 26.04 LTS",
+            "description": (
+                "نسخهٔ جدید و در حال عرضهٔ اوبونتو. در صورت فعال بودن روی پرووایدر، "
+                "آخرین امکانات کرنل و ابزارهای سیستم را خواهید داشت."
+            ),
+            "enabled": True,
+        },
+        {
+            "token": "windows-2022",
+            "family": "windows",
+            "version": "2022",
+            "label": "Windows Server 2022",
+            "description": (
+                "سرور ویندوز ۲۰۲۲ با رابط گرافیکی، ریموت دسکتاپ (RDP) و پشتیبانی از نرم‌افزارهای ویندوزی. "
+                "مناسب میزبانی اپلیکیشن‌های دات‌نت، تریدینگ و ابزارهای گرافیکی. پیش‌فرض: زبان انگلیسی، "
+                "فعال‌سازی اتوماتیک بعد از نصب."
+            ),
+            "enabled": True,
+        },
+        {
+            "token": "windows-2019",
+            "family": "windows",
+            "version": "2019",
+            "label": "Windows Server 2019",
+            "description": (
+                "نسخهٔ پایدار ویندوز سرور ۲۰۱۹ با پشتیبانی از RDP و نرم‌افزارهای قدیمی‌تر. "
+                "مناسب زمانی که به سازگاری با سرویس‌های قدیمی ویندوزی نیاز دارید."
+            ),
+            "enabled": False,
+        },
+        {
+            "token": "debian-12",
+            "family": "debian",
+            "version": "12",
+            "label": "Debian 12 (Bookworm)",
+            "description": (
+                "دبیان ۱۲؛ پایه‌ای که اوبونتو روی آن ساخته شده است. سبک، سریع و بسیار پایدار. "
+                "گزینهٔ خوب برای سرورهای کم‌مصرف و کسانی که می‌خواهند سیستم مینیمال داشته باشند."
+            ),
+            "enabled": False,
+        },
+    ],
     K.DOMAIN_ENABLED: True,
     K.MENU_DISABLED: [],
     K.DIAG_AUTO_HEAL: True,

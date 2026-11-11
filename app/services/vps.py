@@ -99,23 +99,157 @@ def is_lts(version: str) -> bool:
     return major.isdigit() and int(major) % 2 == 0 and minor == "04"
 
 
-def os_button_label(version: str, current: str | None = None) -> str:
-    if current and version == current:
-        return T.OS_BUTTON_CURRENT.format(version=version)
-    return (T.OS_BUTTON_LTS if is_lts(version) else T.OS_BUTTON).format(version=version)
+# ---- OS options (family + version, each individually toggleable) -------------------------
+#
+# Each option is stored as a dict {token, family, version, label, description, enabled}.
+# `token` is the opaque id written to the DB (VpsServer.os_version). Legacy records that hold
+# a bare version string like "22.04" are transparently treated as the matching Ubuntu entry.
+
+OS_FAMILY_UBUNTU = "ubuntu"
+OS_FAMILY_WINDOWS = "windows"
+OS_FAMILY_DEBIAN = "debian"
+
+
+def _os_token(family: str, version: str) -> str:
+    """Build the storage token: bare version for Ubuntu (back-compat with legacy records), `family-version` otherwise."""
+    if family == OS_FAMILY_UBUNTU:
+        return version
+    return f"{family}-{version}" if version else family
+
+
+def _parse_os_option(raw: Any) -> dict[str, Any] | None:
+    """Normalise one entry of the VPS_OS_OPTIONS list. `raw` may also be a bare version string (legacy)."""
+    if isinstance(raw, str):
+        version = raw.strip()
+        if not version:
+            return None
+        return {
+            "token": version,
+            "family": OS_FAMILY_UBUNTU,
+            "version": version,
+            "label": f"Ubuntu {version}" + (" LTS" if is_lts(version) else ""),
+            "description": "",
+            "enabled": True,
+        }
+    if not isinstance(raw, dict):
+        return None
+    family = str(raw.get("family") or "").strip().lower() or OS_FAMILY_UBUNTU
+    version = str(raw.get("version") or "").strip()
+    token = str(raw.get("token") or "").strip() or _os_token(family, version)
+    label = str(raw.get("label") or "").strip() or (
+        f"Ubuntu {version}" + (" LTS" if is_lts(version) else "") if family == OS_FAMILY_UBUNTU else token
+    )
+    description = str(raw.get("description") or "").strip()
+    enabled = bool(raw.get("enabled", True))
+    return {
+        "token": token,
+        "family": family,
+        "version": version,
+        "label": label,
+        "description": description,
+        "enabled": enabled,
+    }
+
+
+async def os_options(app: App, *, enabled_only: bool = False) -> list[dict[str, Any]]:
+    """Full list of configured OS options (admin view). `enabled_only=True` filters disabled ones."""
+    raw = await app.settings.get(K.VPS_OS_OPTIONS)
+    if not raw:
+        # Fall back to the legacy Ubuntu-only list if no structured options have been saved yet.
+        legacy = await app.settings.get(K.VPS_OS_VERSIONS) or DEFAULTS[K.VPS_OS_VERSIONS]
+        raw = [{"token": f"ubuntu-{v}", "family": OS_FAMILY_UBUNTU, "version": str(v), "enabled": True} for v in legacy]
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for entry in raw:
+        parsed = _parse_os_option(entry)
+        if parsed is None or parsed["token"] in seen:
+            continue
+        if enabled_only and not parsed["enabled"]:
+            continue
+        seen.add(parsed["token"])
+        result.append(parsed)
+    return result
+
+
+def _synth_option(token: str) -> dict[str, Any]:
+    """Build a plausible option dict for a token that is no longer in the configured list (e.g. legacy DB value)."""
+    token = (token or "").strip()
+    if not token:
+        token = "24.04"
+    head = token.split("-", 1)[0].lower()
+    if head in (OS_FAMILY_WINDOWS, OS_FAMILY_DEBIAN, OS_FAMILY_UBUNTU) and "-" in token:
+        family, _, version = token.partition("-")
+    else:
+        family, version = OS_FAMILY_UBUNTU, token  # bare "22.04"
+    family = family.lower()
+    if family == OS_FAMILY_WINDOWS:
+        label = f"Windows Server {version}" if version else "Windows Server"
+    elif family == OS_FAMILY_DEBIAN:
+        label = f"Debian {version}" if version else "Debian"
+    else:
+        label = f"Ubuntu {version}" + (" LTS" if is_lts(version) else "") if version else "Ubuntu"
+    return {"token": token, "family": family, "version": version, "label": label, "description": "", "enabled": False}
+
+
+async def os_option(app: App, token: str) -> dict[str, Any]:
+    """Return the dict for a token, synthesising a fallback label if the option was removed since."""
+    for opt in await os_options(app):
+        if opt["token"] == token:
+            return opt
+    return _synth_option(token)
+
+
+def os_option_sync(options: list[dict[str, Any]], token: str) -> dict[str, Any]:
+    """Pure-Python counterpart of `os_option` used by callers that already hold the full list."""
+    for opt in options:
+        if opt["token"] == token:
+            return opt
+    return _synth_option(token)
+
+
+def os_button_label(token: str, current: str | None = None, *, options: list[dict[str, Any]] | None = None) -> str:
+    opt = os_option_sync(options or [], token) if options is not None else _synth_option(token)
+    label = opt["label"] or token
+    if current and token == current:
+        return T.OS_BUTTON_CURRENT.format(label=label)
+    if opt["family"] == OS_FAMILY_WINDOWS:
+        return T.OS_BUTTON_WINDOWS.format(label=label)
+    if opt["family"] == OS_FAMILY_DEBIAN:
+        return T.OS_BUTTON_DEBIAN.format(label=label)
+    return (T.OS_BUTTON_LTS if is_lts(opt["version"]) else T.OS_BUTTON).format(label=label)
+
+
+def os_display(options: list[dict[str, Any]] | None, token: str) -> str:
+    """Human-readable label ('Ubuntu 22.04 LTS', 'Windows Server 2022') for display in cards/notifications."""
+    opt = os_option_sync(options or [], token) if options is not None else _synth_option(token)
+    return opt["label"] or token
+
+
+def os_description(options: list[dict[str, Any]] | None, token: str) -> str:
+    opt = os_option_sync(options or [], token) if options is not None else _synth_option(token)
+    return opt["description"] or ""
 
 
 async def os_versions(app: App) -> list[str]:
-    values = await app.settings.get(K.VPS_OS_VERSIONS) or DEFAULTS[K.VPS_OS_VERSIONS]
-    return [str(v).strip() for v in values if str(v).strip()]
+    """Tokens of enabled OS options (back-compat: callers kept the name 'versions')."""
+    return [opt["token"] for opt in await os_options(app, enabled_only=True)]
 
 
-def recommended_os(versions: list[str]) -> str:
-    lts = [v for v in versions if is_lts(v)]
-    # The newest LTS can be very fresh; recommend the one before it when there are several.
-    if len(lts) >= 2:
-        return lts[-2]
-    return (lts or versions or ["24.04"])[-1]
+async def save_os_options(app: App, options: list[dict[str, Any]]) -> None:
+    """Persist the full list and keep the legacy Ubuntu-only list in sync for old installs."""
+    await app.settings.set(K.VPS_OS_OPTIONS, options)
+    legacy = [opt["version"] for opt in options if opt["family"] == OS_FAMILY_UBUNTU and opt["enabled"] and opt["version"]]
+    if legacy:
+        await app.settings.set(K.VPS_OS_VERSIONS, legacy)
+
+
+def recommended_os(tokens: list[str], options: list[dict[str, Any]] | None = None) -> str:
+    """Pick the recommended OS token — the previous Ubuntu LTS if there are several, else the newest enabled."""
+    options = options or []
+    ubuntu_lts = [t for t in tokens if (opt := os_option_sync(options, t))["family"] == OS_FAMILY_UBUNTU and is_lts(opt["version"])]
+    if len(ubuntu_lts) >= 2:
+        return ubuntu_lts[-2]
+    return (ubuntu_lts or tokens or ["ubuntu-24.04"])[-1]
 
 
 def spec_summary(specs: dict[str, Any]) -> str:
@@ -211,7 +345,8 @@ def price_lines(quote: Quote) -> str:
     return T.PRICE_FINAL_LINE.format(price=money(quote.final_price))
 
 
-def plan_card(product: Product, category: Category, versions: list[str], quote: Quote | None = None) -> str:
+def plan_card(product: Product, category: Category, versions: list[str], quote: Quote | None = None,
+              *, options: list[dict[str, Any]] | None = None) -> str:
     specs = product.specs or {}
     lines = [T.CARD_TITLE.format(title=esc(product.title))]
     lines.append(T.CARD_LOCATION.format(flag=category.icon or "📍", location=esc(category.title)))
@@ -235,7 +370,7 @@ def plan_card(product: Product, category: Category, versions: list[str], quote: 
         )
     if specs.get("virtualization"):
         lines.append(T.CARD_VIRT.format(virt=esc(specs["virtualization"])))
-    lines.append(T.CARD_OS.format(versions=" / ".join(versions)))
+    lines.append(T.CARD_OS.format(versions=" / ".join(os_display(options, t) for t in versions)))
     lines.append(T.SEP)
     days = product.days or DEFAULT_DAYS
     lines.append(T.CARD_PERIOD.format(days=days, period=period_label(days)))
@@ -365,13 +500,13 @@ def panel_text(
         lines.append(T.PANEL_IP.format(ip=esc(server.ip_address)))
         lines.append(T.PANEL_USER_PASS.format(user=esc(server.username), password=esc(password or T.EMPTY_VALUE)))
         lines.append(T.PANEL_SSH.format(ssh=esc(ssh_command(server.username, server.ip_address or "", server.ssh_port))))
-        lines.append(T.PANEL_OS.format(os=esc(server.os_version)))
+        lines.append(T.PANEL_OS.format(os=esc(os_display(None, server.os_version))))
     elif status == ServiceStatus.PENDING.value:
         lines.append(T.PANEL_PREPARING)
         if server is not None:
-            lines.append(T.PANEL_OS.format(os=esc(server.os_version)))
+            lines.append(T.PANEL_OS.format(os=esc(os_display(None, server.os_version))))
     elif server is not None:
-        lines.append(T.PANEL_OS.format(os=esc(server.os_version)))
+        lines.append(T.PANEL_OS.format(os=esc(os_display(None, server.os_version))))
     if server is not None and server.admin_note:
         lines.append(T.PANEL_NOTE.format(note=esc(server.admin_note)))
     if open_req is not None:
