@@ -67,3 +67,17 @@ async def test_admin_toggle_flips_setting(app, admin: TgClient) -> None:
     assert str(await app.settings.get(K.KEYBOARD_MODE)) == "inline"
     # the settings button label reflects the active mode
     assert at.BTN_KB_INLINE and at.BTN_KB_REPLY
+
+
+async def test_keyboard_is_collapsible_by_default_and_persistent_when_set(app, tg: TgClient) -> None:
+    await app.settings.set(K.KEYBOARD_MODE, "reply")
+
+    await tg.send("/start")
+    last = tg.sent(SendMessage)[-1]
+    assert isinstance(last.reply_markup, ReplyKeyboardMarkup)
+    assert last.reply_markup.is_persistent is False  # users can collapse it and type
+
+    await app.settings.set(K.KEYBOARD_PERSISTENT, True)
+    await tg.send("/menu")
+    last = tg.sent(SendMessage)[-1]
+    assert last.reply_markup.is_persistent is True  # admin made it always-open

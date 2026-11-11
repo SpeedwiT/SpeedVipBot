@@ -267,15 +267,21 @@ def broadcast_progress(broadcast_id: int, running: bool) -> InlineKeyboardMarkup
 # ---------------------------------------------------------------- settings
 
 
-def settings_home(maintenance: bool, force_join: bool, reply_mode: bool = False) -> InlineKeyboardMarkup:
-    return (
+def settings_home(
+    maintenance: bool, force_join: bool, reply_mode: bool = False, persistent: bool = False
+) -> InlineKeyboardMarkup:
+    kb = (
         Kb()
         .row(blue(t.BTN_SET_SHOP, SettingsCB(action="shop")), blue(t.BTN_SET_WELCOME, SettingsCB(action="welcome")))
         .row(blue(t.BTN_SET_GROUP, SettingsCB(action="group")), blue(t.BTN_SET_SUPPORT, SettingsCB(action="support")))
         .row(green(t.BTN_MAINT_ON if maintenance else t.BTN_MAINT_OFF, SettingsCB(action="maint")))
         .row(green(t.BTN_FJ_ON if force_join else t.BTN_FJ_OFF, SettingsCB(action="force")))
         .row(blue(t.BTN_KB_REPLY if reply_mode else t.BTN_KB_INLINE, SettingsCB(action="kbmode")))
-        .row(blue(t.BTN_SET_COLORS, ColorModeCB(back="settings")), blue(t.BTN_SET_REMINDERS, SettingsCB(action="reminders")))
+    )
+    if reply_mode:  # only meaningful while the main menu is a reply keyboard
+        kb.row(blue(t.BTN_KB_PERSIST_ON if persistent else t.BTN_KB_PERSIST_OFF, SettingsCB(action="kbpersist")))
+    return (
+        kb.row(blue(t.BTN_SET_COLORS, ColorModeCB(back="settings")), blue(t.BTN_SET_REMINDERS, SettingsCB(action="reminders")))
         .row(admin_back())
         .markup()
     )

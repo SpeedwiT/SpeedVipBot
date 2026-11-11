@@ -65,17 +65,23 @@ def entries_from_markup(markup: InlineKeyboardMarkup) -> list[list[tuple[str, st
     return rows
 
 
-def reply_markup(rows: list[list[tuple[str, str, str, str]]]) -> ReplyKeyboardMarkup:
+def reply_markup(rows: list[list[tuple[str, str, str, str]]], *, persistent: bool = False) -> ReplyKeyboardMarkup:
     keyboard = [
         [KeyboardButton(text=_strip_square(label), style=(style or None)) for (label, _kind, _value, style) in row]
         for row in rows
     ]
+    # persistent=False lets the user collapse the keyboard (Telegram's keyboard toggle) and type freely;
+    # /menu brings it back. persistent=True keeps it always open.
     return ReplyKeyboardMarkup(
         keyboard=keyboard or [[KeyboardButton(text="/menu")]],
         resize_keyboard=True,
-        is_persistent=True,
+        is_persistent=persistent,
         input_field_placeholder="یک گزینه را انتخاب کن…",
     )
+
+
+async def is_persistent_kb(app: App) -> bool:
+    return bool(await app.settings.get(K.KEYBOARD_PERSISTENT))
 
 
 def _lookup(rows: list[list[tuple[str, str, str, str]]], text: str) -> tuple[str, str] | None:
@@ -99,7 +105,7 @@ async def show_home_reply(event: Message | CallbackQuery, app: App, text: str,
     """Send the home text with the persistent reply keyboard (it can't be attached via an edit)."""
     from app.ui import screen
 
-    markup = reply_markup(rows)
+    markup = reply_markup(rows, persistent=await is_persistent_kb(app))
     if isinstance(event, CallbackQuery):
         with contextlib.suppress(Exception):
             await event.answer()

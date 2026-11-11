@@ -136,6 +136,7 @@ class K:
     SITE_BOTTOM_NAV = "site_bottom_nav"  # website: show the glassy mobile bottom navigation bar
     MONITOR_CARD_STYLE = "monitor_card_style"  # monitoring image style: intel | cyber | mono | pro
     KEYBOARD_MODE = "keyboard_mode"  # main-menu buttons: inline (glass) | reply (persistent under keyboard)
+    KEYBOARD_PERSISTENT = "keyboard_persistent"  # reply mode: keep the keyboard open (True) or let users collapse it (False)
     MANAGED_HOSTING_ENABLED = "managed_hosting_enabled"  # sell "we host your bot on our server"
     MANAGED_CAPACITY = "managed_capacity"  # max hosted bots (0 = unlimited)
     MANAGED_IMAGE = "managed_image"  # docker image the agent runs for tenants ("" = the seller's own)
@@ -282,6 +283,7 @@ DEFAULTS: dict[str, Any] = {
     K.SITE_BOTTOM_NAV: True,
     K.MONITOR_CARD_STYLE: "intel",
     K.KEYBOARD_MODE: "inline",
+    K.KEYBOARD_PERSISTENT: False,  # collapsible by default, so users can hide the keyboard and type freely
     K.MANAGED_HOSTING_ENABLED: False,
     K.MANAGED_CAPACITY: 0,
     K.MANAGED_IMAGE: "",
