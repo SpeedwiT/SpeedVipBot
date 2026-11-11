@@ -1004,14 +1004,34 @@ async def purchase_code(session: AsyncSession, service: Service) -> str | None:
     return row.scalar_one_or_none()
 
 
+async def deliver_manual(session: AsyncSession, service: Service, account: VpnAccount, *, raw: str | None = None) -> None:
+    """Activate a manually-delivered VPN order: start its period and (if a URL was sent) store it."""
+    now = utcnow()
+    service.starts_at = service.starts_at or now
+    days = account.days or 0
+    service.expires_at = (now + timedelta(days=days)) if days else None
+    service.status = ServiceStatus.ACTIVE.value
+    if raw:
+        url = next((w for w in raw.split() if w.startswith(("http://", "https://", "vless://", "vmess://", "trojan://", "ss://"))), None)
+        if url and url.startswith(("http://", "https://")):
+            account.sub_url = url[:2048]
+        links = list(account.links or [])
+        if raw.strip() and raw.strip() not in links:
+            links.append(raw.strip()[:4096])
+            account.links = links
+    reset_reminders(service)
+
+
 async def notify_sale(
-    bot: Bot, app: App, user: User, order: Order, placed: PlacedOrder, status_line: str
+    bot: Bot, app: App, user: User, order: Order, placed: PlacedOrder, status_line: str, *, manual: bool = False
 ) -> None:
+    from app.keyboards.admin_vpn import deliver_kb
+
     invoice = placed.invoice
     await notify_admins(
         bot,
         app,
-        texts.ADMIN_SALE.format(time=jdatetime_str(datetime.now(timezone.utc), app.config.tz), 
+        texts.ADMIN_SALE.format(time=jdatetime_str(datetime.now(timezone.utc), app.config.tz),
             user=esc(user.mention),
             user_id=user.id,
             plan=esc(order.plan_label),
@@ -1021,6 +1041,7 @@ async def notify_sale(
             code=invoice.code if invoice else "—",
             status=status_line,
         ),
+        deliver_kb(placed.service.id) if manual else None,
     )
 
 

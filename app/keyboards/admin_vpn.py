@@ -192,3 +192,14 @@ __all__ = [
     "panel_types",
     "toggle_button",
 ]
+
+
+class AvDeliverCB(CallbackData, prefix="avd"):
+    """Manual delivery of a VPN order (from the admin sale notification)."""
+
+    action: str  # start | cancel
+    id: int = 0
+
+
+def deliver_kb(service_id: int) -> InlineKeyboardMarkup:
+    return Kb().row(green(t.BTN_DELIVER, AvDeliverCB(action="start", id=service_id))).markup()

@@ -35,6 +35,7 @@ from app.db.models import Category, Panel, Product, Service, User, VpnAccount
 from app.filters import IsAdmin
 from app.keyboards.admin_vpn import (
     AvCatCB,
+    AvDeliverCB,
     AvFormCB,
     AvPlanCB,
     AvVpnCB,
@@ -48,7 +49,7 @@ from app.keyboards.common import AdminCB
 from app.services import rates
 from app.services.notify import safe_send
 from app.services.settings import K
-from app.states.admin_vpn import CategoryForm, FieldEdit, PlanForm, TestReset
+from app.states.admin_vpn import CategoryForm, FieldEdit, ManualDeliver, PlanForm, TestReset
 from app.texts import admin_vpn as t
 from app.texts import common
 from app.ui.buttons import Kb, blue, green, red
@@ -1657,3 +1658,54 @@ async def cb_form_expired(call: CallbackQuery, app: App, session: AsyncSession, 
 
 
 __all__ = ["is_emoji", "router", "show_categories", "show_custom", "show_plans", "show_test", "show_vpn_home"]
+
+
+# ======================================================================= manual delivery of an order
+
+
+@router.callback_query(AvDeliverCB.filter(F.action == "start"))
+async def cb_deliver_start(call: CallbackQuery, callback_data: AvDeliverCB, app: App, session: AsyncSession, state: FSMContext) -> None:
+    service = await session.get(Service, callback_data.id)
+    if service is None or service.kind != ProductKind.VPN.value:
+        await call.answer(t.DELIVER_NOT_FOUND, show_alert=True)
+        return
+    account = await session.get(VpnAccount, service.id)
+    await state.set_state(ManualDeliver.content)
+    await state.update_data(deliver_service=service.id)
+    await render(call, app, t.DELIVER_ASK.format(
+        username=esc(account.username if account else "—"), service_id=service.id),
+        Kb().back(AdminCB(section="home")).markup())
+
+
+@router.message(ManualDeliver.content)
+async def deliver_content(message: Message, state: FSMContext, app: App, session: AsyncSession, bot: Bot) -> None:
+    data = await state.get_data()
+    service = await session.get(Service, int(data.get("deliver_service") or 0))
+    if service is None:
+        await state.clear()
+        await message.answer(t.DELIVER_NOT_FOUND)
+        return
+    await state.clear()
+    account = await session.get(VpnAccount, service.id)
+    buyer = service.user_id
+    body = (message.text or message.caption or "").strip()
+    try:
+        if message.photo:
+            await bot.send_photo(buyer, message.photo[-1].file_id,
+                                 caption=t.DELIVER_USER_CAPTION + (f"\n\n{body}" if body else ""))
+        elif message.document:
+            await bot.send_document(buyer, message.document.file_id,
+                                    caption=t.DELIVER_USER_CAPTION + (f"\n\n{body}" if body else ""))
+        else:
+            await bot.send_message(buyer, t.DELIVER_USER_HEADER.format(body=esc(body) or "—"))
+    except Exception:  # noqa: BLE001 - the buyer may have blocked the bot
+        await message.answer(t.DELIVER_SEND_FAILED)
+        return
+    from app.services import vpn as vpnsvc
+
+    if account is not None:
+        await vpnsvc.deliver_manual(session, service, account, raw=body or None)
+    else:
+        service.status = ServiceStatus.ACTIVE.value
+    await session.commit()
+    await message.answer(t.DELIVER_DONE)

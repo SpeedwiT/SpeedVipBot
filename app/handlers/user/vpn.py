@@ -625,7 +625,7 @@ async def _pay_purchase(
             ),
         )
         return
-    await vpn.notify_sale(bot, app, user, order, placed, status)
+    await vpn.notify_sale(bot, app, user, order, placed, status, manual=status == texts.ADMIN_STATUS_MANUAL)
 
 
 async def _pay_renewal(
