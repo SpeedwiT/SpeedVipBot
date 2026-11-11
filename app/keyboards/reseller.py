@@ -157,6 +157,7 @@ def account_kb(service_id: int, url: str | None, renewable: bool, usage: bool = 
         .row(blue(texts.BTN_USAGE, ServiceCB(kind="reseller", id=service_id, action="usage")) if usage else None)
         .row(_login_button(url))
         .row(green(texts.BTN_RENEW, ServiceCB(kind="reseller", id=service_id, action="renew")) if renewable else None)
+        .row(blue(texts.BTN_TRANSFER, ServiceCB(kind="reseller", id=service_id, action="xfer")))
         .back(R(action="accts"))
         .markup()
     )
