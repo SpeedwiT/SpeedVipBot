@@ -272,3 +272,78 @@ async def test_phone_step_has_colored_buttons_and_cancel_removes_keyboard(tg, ap
     assert await state() == KycForm.phone.state
     await tg.send("/start")
     assert removals() == 2 and common.BTN_WALLET in tg.screen().labels()
+
+
+async def test_admin_asks_for_a_re_verification(tg, admin, app, session, mock_session):
+    """The admin revokes the verified card from the user's card screen; the user is told why and
+    can verify again, and large card-to-card top-ups stop working until they do."""
+    from app.keyboards.common import AdminListCB
+
+    await make_card(session)
+    await app.settings.set(K.TOPUP_PRESETS, [2_000_000])
+    await open_card_topup(tg, "2,000,000 تومان")
+    await verify(tg)
+    await admin.click(t.BTN_ADM_KYC_APPROVE)
+    assert await kyc.approved(session, tg.user_id) is not None
+
+    await admin.send("/start")
+    await admin.click_data(AdminListCB(what="user", id=tg.user_id))
+    await admin.click("کارت‌های بانکی 💳 (1)")
+    await admin.click(t.BTN_ADM_KYC_RECHECK)
+    assert "احراز مجدد" in admin.screen().text and card_format(CARD) in admin.screen().text
+
+    await admin.send("شماره کارت با نام حساب نمی‌خواند")
+    assert t.ADM_RECHECK_SENT.format(user_id=tg.user_id) in admin.screen().text
+
+    item = await kyc.latest(session, tg.user_id)
+    await session.refresh(item)
+    assert item.status == kyc.REVOKED and item.reject_reason == "شماره کارت با نام حساب نمی‌خواند"
+    assert await kyc.approved(session, tg.user_id) is None
+
+    # The user got the request, with the reason, and a way straight into the form.
+    notice = tg.screen()
+    assert "احراز مجدد" in notice.text and "شماره کارت با نام حساب نمی‌خواند" in notice.text
+    await tg.click(t.BTN_KYC_RECHECK)
+    assert "پشتیبانی از شما خواسته" in tg.screen().text
+    assert t.BTN_KYC_START in [b.text for row in tg.screen().markup.inline_keyboard for b in row]
+
+    # Large card-to-card top-ups are refused again until the new card is approved.
+    await open_card_topup(tg, "2,000,000 تومان")
+    assert "احراز هویت کارت لازم است" in tg.screen().text
+
+
+async def test_re_verification_without_a_verified_card_is_refused(tg, admin, app, session, mock_session):
+    from app.keyboards.common import AdminListCB
+
+    await make_card(session)
+    await app.settings.set(K.TOPUP_PRESETS, [2_000_000])
+    await open_card_topup(tg, "2,000,000 تومان")
+    await verify(tg)  # left pending: an admin has not looked at it yet
+
+    await admin.send("/start")
+    await admin.click_data(AdminListCB(what="user", id=tg.user_id))
+    await admin.click("کارت‌های بانکی 💳 (1)")
+    labels = [b.text for row in admin.screen().markup.inline_keyboard for b in row]
+    assert t.BTN_ADM_KYC_RECHECK not in labels  # nothing verified to revoke
+    await admin.click_data(f"aky:recheck:{tg.user_id}")
+    assert t.ADM_RECHECK_PENDING in admin.alerts()
+
+
+async def test_re_verification_can_be_sent_without_a_reason(tg, admin, app, session, mock_session):
+    from app.keyboards.common import AdminListCB
+
+    await make_card(session)
+    await app.settings.set(K.TOPUP_PRESETS, [2_000_000])
+    await open_card_topup(tg, "2,000,000 تومان")
+    await verify(tg)
+    await admin.click(t.BTN_ADM_KYC_APPROVE)
+    await admin.send("/start")
+    await admin.click_data(AdminListCB(what="user", id=tg.user_id))
+    await admin.click("کارت‌های بانکی 💳 (1)")
+    await admin.click(t.BTN_ADM_KYC_RECHECK)
+    await admin.click(t.BTN_ADM_KYC_RECHECK_OK)
+
+    item = await kyc.latest(session, tg.user_id)
+    await session.refresh(item)
+    assert item.status == kyc.REVOKED and item.reject_reason is None
+    assert "احراز مجدد" in tg.screen().text

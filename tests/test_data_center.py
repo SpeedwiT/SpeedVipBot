@@ -342,3 +342,85 @@ async def test_export_empty(admin, app, session):
     assert "هیچ ردیفی" in admin.screen().text
     assert not admin.sent(SendDocument)
     assert (await session.execute(select(Service))).first() is None
+
+
+class DeleteClient:
+    """Panel stub that records which account was deleted (or refuses to)."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.fail = fail
+        self.deleted: list[tuple[str, str | None]] = []
+
+    async def delete_user(self, username, panel_ref=None):
+        if self.fail:
+            raise RuntimeError("panel unreachable")
+        self.deleted.append((username, panel_ref))
+
+    async def aclose(self):
+        return None
+
+
+async def test_delete_order_from_bot_only(admin, app, session, monkeypatch):
+    """The status screen offers deleting the order; "bot only" leaves the panel account alone."""
+    ids = await seed(session, app)
+    client = DeleteClient()
+    monkeypatch.setattr(handlers, "panel_client", lambda panel, app: client)
+
+    await open_home(admin)
+    await admin.click_data(AdminListCB(what="order", id=ids["vpn"], f="vpn.all.0", page=0))
+    await admin.click(t.BTN_STATUS)
+    await admin.click(t.BTN_DELETE)
+    screen = admin.screen().text
+    assert "حذف سفارش" in screen and "پنل آلمان" in screen and "ali_vpn" in screen
+
+    await admin.click(t.BTN_DELETE_ONLY)
+    assert await session.get(Service, ids["vpn"]) is None
+    assert (await session.execute(select(VpnAccount).where(VpnAccount.service_id == ids["vpn"]))).scalar_one_or_none() is None
+    assert client.deleted == []
+
+    # The user's paid invoice survives for accounting, with only the link to the order dropped.
+    invoice = await session.get(Invoice, ids["inv"])
+    await session.refresh(invoice)
+    assert invoice.status == InvoiceStatus.PAID.value and invoice.service_id is None
+
+
+async def test_delete_order_also_removes_the_panel_account(admin, app, session, monkeypatch):
+    ids = await seed(session, app)
+    client = DeleteClient()
+    monkeypatch.setattr(handlers, "panel_client", lambda panel, app: client)
+
+    await open_home(admin)
+    await admin.click_data(AdminListCB(what="order", id=ids["vpn"], f="vpn.all.0", page=0))
+    await admin.click(t.BTN_STATUS)
+    await admin.click(t.BTN_DELETE)
+    await admin.click(t.BTN_DELETE_WITH_PANEL)
+    assert client.deleted and client.deleted[0][0] == "ali_vpn"
+    assert await session.get(Service, ids["vpn"]) is None
+    assert "پنل هم پاک شد" in admin.screen().text
+
+
+async def test_delete_order_reports_a_failing_panel_but_still_deletes(admin, app, session, monkeypatch):
+    ids = await seed(session, app)
+    monkeypatch.setattr(handlers, "panel_client", lambda panel, app: DeleteClient(fail=True))
+
+    await open_home(admin)
+    await admin.click_data(AdminListCB(what="order", id=ids["vpn"], f="vpn.all.0", page=0))
+    await admin.click(t.BTN_STATUS)
+    await admin.click(t.BTN_DELETE)
+    await admin.click(t.BTN_DELETE_WITH_PANEL)
+    assert await session.get(Service, ids["vpn"]) is None
+    assert "حذف از پنل انجام نشد" in admin.screen().text
+
+
+async def test_delete_order_without_a_panel_offers_one_button(admin, app, session):
+    """A VPS order has no panel account, so there is nothing to offer removing there."""
+    ids = await seed(session, app)
+    await open_home(admin)
+    await admin.click_data(AdminListCB(what="order", id=ids["vps"], f="vps.all.0", page=0))
+    await admin.click(t.BTN_STATUS)
+    await admin.click(t.BTN_DELETE)
+    labels = [b.text for row in admin.screen().markup.inline_keyboard for b in row]
+    assert not any(t.BTN_DELETE_WITH_PANEL in label for label in labels)
+    await admin.click(t.BTN_DELETE_ONLY)
+    assert await session.get(Service, ids["vps"]) is None
+    assert (await session.execute(select(VpsRequest).where(VpsRequest.service_id == ids["vps"]))).scalar_one_or_none() is None

@@ -1047,6 +1047,22 @@ def _view_text(
         extra += texts.VIEW_USERS.format(users=vpn.fmt_users(account.user_limit))
     if info is not None and info.online_at is not None:
         extra += texts.VIEW_ONLINE.format(online=jdatetime_str(info.online_at, app.config.tz))
+    # Nova OpenVPN hands out credentials, not a link, so the screen has to print them — without
+    # them it showed a service card with nothing actionable on it at all.
+    mode = vpn._nova_mode_of(account)
+    if mode == "openvpn":
+        fields = vpn._parse_ovpn_fields(vpn._openvpn_file_body(account) or "")
+        extra += texts.VIEW_OPENVPN.format(
+            server=esc(fields["server"]),
+            port=esc(fields["port"]),
+            proto=esc(fields["proto"]),
+            user=esc(fields["user"] or vpn.display_username(account)),
+            password=esc(fields["password"] or "—"),
+        )
+    elif mode == "wireguard":
+        extra += texts.VIEW_WIREGUARD
+    if vpn.config_files(account):
+        extra += texts.VIEW_FILE_HINT
     note = ""
     if result is not None and result.error == "unreachable":
         note = texts.VIEW_PANEL_DOWN
@@ -1166,6 +1182,27 @@ async def cb_service_monitor(
     await render(call, app, caption, keyboards.back_to_service(service.id), photo=card)
 
 
+@router.callback_query(ServiceCB.filter((F.kind == "vpn") & (F.action == "file")))
+async def cb_service_config_file(
+    call: CallbackQuery, callback_data: ServiceCB, app: App, session: AsyncSession, user: User
+) -> None:
+    """Re-send the stored .ovpn / .conf of a Nova OpenVPN or WireGuard service.
+
+    The buyer gets the file once at delivery; Telegram chats get cleared, so the service screen
+    offers it again from what is stored on the account — no panel call, nothing regenerated, so
+    the credentials inside stay the ones the buyer already has."""
+    owned = await _owned_service(call, session, user, callback_data.id)
+    if owned is None:
+        return
+    _, account = owned
+    if not vpn.config_files(account):
+        await _alert(call, texts.CONFIG_FILE_NONE)
+        return
+    await vpn.send_attachments(call.bot, call.from_user.id, account)
+    with contextlib.suppress(TelegramBadRequest):
+        await call.answer(texts.CONFIG_FILE_SENT)
+
+
 @router.callback_query(ServiceCB.filter((F.kind == "vpn") & (F.action == "links")))
 async def cb_service_links(
     call: CallbackQuery, callback_data: ServiceCB, app: App, session: AsyncSession, user: User
@@ -1174,8 +1211,7 @@ async def cb_service_links(
     if owned is None:
         return
     service, account = owned
-    from app.services.panels.nova import OPENVPN_FILE_PREFIX
-    display_links = [link for link in (account.links or []) if not link.startswith(OPENVPN_FILE_PREFIX)]
+    display_links = vpn.share_links(account)
     if not display_links:
         await _alert(call, texts.NO_LINK)
         return

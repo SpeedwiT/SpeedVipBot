@@ -24,6 +24,7 @@ from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, Message
+from sqlalchemy import delete as sa_delete
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -498,6 +499,84 @@ async def cb_status_set(call: CallbackQuery, callback_data: DataCB, app: App, se
     with contextlib.suppress(TelegramBadRequest):
         await call.answer(t.STATUS_CHANGED.format(status=_status_short(new_status)))
     await show_order(call, app, session, service.id, ret, callback_data.page)
+
+
+# ================================================================ delete an order
+
+
+async def _panel_account(session: AsyncSession, service: Service) -> tuple[VpnAccount, Panel] | None:
+    """The live panel account behind a VPN order, if it still has one."""
+    if service.kind != "vpn":
+        return None
+    account = await session.get(VpnAccount, service.id)
+    if account is None or not account.panel_id:
+        return None
+    panel = await session.get(Panel, account.panel_id)
+    return (account, panel) if panel is not None else None
+
+
+@router.callback_query(DataCB.filter(F.action == "del"))
+async def cb_delete(call: CallbackQuery, callback_data: DataCB, app: App, session: AsyncSession) -> None:
+    service = await _load_service(session, callback_data.id)
+    if service is None:
+        await call.answer(t.ORDER_NOT_FOUND, show_alert=True)
+        return
+    on_panel = await _panel_account(session, service)
+    panel_note = ""
+    if on_panel is not None:
+        account, panel = on_panel
+        panel_note = t.DELETE_PANEL_NOTE.format(panel=esc(panel.name), username=esc(account.username))
+    text = t.DELETE_SCREEN.format(
+        id=service.id,
+        title=esc(service.title),
+        user_id=service.user_id,
+        status=common.SERVICE_STATUS.get(service.status, esc(service.status)),
+        panel_note=panel_note,
+    )
+    await render(call, app, text, kb.delete_order(service.id, callback_data.arg, callback_data.page, on_panel=on_panel is not None))
+
+
+@router.callback_query(DataCB.filter(F.action == "delok"))
+async def cb_delete_confirm(
+    call: CallbackQuery, callback_data: DataCB, state: FSMContext, app: App, session: AsyncSession
+) -> None:
+    await state.clear()
+    scope, _, ret = callback_data.arg.partition("~")
+    service = await _load_service(session, callback_data.id, lock=True)
+    if service is None:
+        await call.answer(t.ORDER_NOT_FOUND, show_alert=True)
+        return
+    service_id = service.id
+    panel_error = ""
+    if scope == "panel":
+        found = await _panel_account(session, service)
+        if found is not None:
+            account, panel = found
+            try:
+                client = panel_client(panel, app)
+                await client.delete_user(account.username, account.panel_ref)
+            except Exception as exc:  # panel down, user already gone, timeout
+                logger.warning("Deleting order %s from panel %s failed: %s", service_id, panel.id, exc)
+                panel_error = esc(str(exc) or type(exc).__name__)[:300]
+    # Issue the delete as a statement rather than session.delete(): the cascade lives in the
+    # database (ON DELETE CASCADE for the per-kind rows, SET NULL for invoices), and the ORM, which
+    # has no cascade configured on these relationships, would instead try to blank out the child
+    # rows' primary keys and fail. Invoices keep their history and only lose the link, so the
+    # user's payments still add up.
+    session.expunge(service)
+    await session.execute(sa_delete(Service).where(Service.id == service_id))
+    await session.commit()
+    if panel_error:
+        note = t.DELETE_PANEL_FAILED.format(id=service_id, error=panel_error)
+    elif scope == "panel":
+        note = t.DELETED_WITH_PANEL.format(id=service_id)
+    else:
+        note = t.DELETED.format(id=service_id)
+    with contextlib.suppress(TelegramBadRequest):
+        await call.answer(t.DELETED.format(id=service_id))
+    # The order's own card is gone, so go back to the list the admin opened it from and show the
+    # result there. `ret` is the card's return state ("kind.status.uid").
+    await render(call, app, note, kb.back_to_list(ret, callback_data.page))
 
 
 @router.callback_query(DataCB.filter(F.action == "note"))

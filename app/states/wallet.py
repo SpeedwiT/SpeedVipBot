@@ -64,3 +64,4 @@ class KycForm(StatesGroup):
 class AdminKycForm(StatesGroup):
     reason = State()
     threshold = State()
+    recheck_reason = State()  # optional note sent with a "verify your card again" request

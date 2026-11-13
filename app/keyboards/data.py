@@ -34,7 +34,8 @@ STATUS_TOKENS: dict[str, str | None] = {
 class DataCB(CallbackData, prefix="dc"):
     """action: search | exp (choose dataset) | expd (arg=dataset) | expp (arg="dataset.period") |
     ext / st / note / notedel (id=service, arg=list state, page) | sts (arg="status~state") |
-    ok (id=service, arg=token: confirm an FSM form) | refresh."""
+    ok (id=service, arg=token: confirm an FSM form) | del (id=service, arg=list state) |
+    delok (id=service, arg="bot|panel~state") | refresh."""
 
     action: str
     arg: str = ""
@@ -126,6 +127,11 @@ def list_back(state: str, page: int) -> AdminListCB:
     return AdminListCB(what="orders", id=uid, f=filter_token, page=page)
 
 
+def back_to_list(state: str, page: int) -> InlineKeyboardMarkup:
+    """Only a way back to the order list — used after the order itself has been deleted."""
+    return Kb().row(red(t.BTN_BACK_TO_ORDERS, list_back(state, page))).markup()
+
+
 def order(service_id: int, user_id: int, state: str, page: int, invoices: list[tuple[str, int]]) -> InlineKeyboardMarkup:
     kb = Kb()
     kb.row(blue(t.BTN_OWNER, AdminListCB(what="user", id=user_id)), blue(t.BTN_USER_ORDERS, AdminListCB(what="orders", id=user_id)))
@@ -170,7 +176,23 @@ def statuses(service_id: int, current: str, state: str, page: int) -> InlineKeyb
              DataCB(action="sts", id=service_id, arg=f"{s.value}~{state}", page=page))
         for s in ServiceStatus
     ]
-    return Kb().rows(buttons, width=2).row(red(t.BTN_BACK_TO_ORDER, card_cb(service_id, state, page))).markup()
+    return (
+        Kb()
+        .rows(buttons, width=2)
+        .row(red(t.BTN_DELETE, DataCB(action="del", id=service_id, arg=state, page=page)))
+        .row(red(t.BTN_BACK_TO_ORDER, card_cb(service_id, state, page)))
+        .markup()
+    )
+
+
+def delete_order(service_id: int, state: str, page: int, *, on_panel: bool) -> InlineKeyboardMarkup:
+    """Confirm deleting an order. A VPN order with a live panel account also offers removing the
+    account from the panel, so the admin is never left with an orphan user there."""
+    kb = Kb()
+    if on_panel:
+        kb.row(red(t.BTN_DELETE_WITH_PANEL, DataCB(action="delok", id=service_id, arg=f"panel~{state}", page=page)))
+    kb.row(red(t.BTN_DELETE_ONLY, DataCB(action="delok", id=service_id, arg=f"bot~{state}", page=page)))
+    return kb.row(blue(t.BTN_BACK_TO_ORDER, card_cb(service_id, state, page))).markup()
 
 
 def search_results(buttons: list) -> InlineKeyboardMarkup:  # noqa: ANN001

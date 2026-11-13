@@ -56,6 +56,10 @@ async def status_text(app: App, session: AsyncSession, user_id: int) -> tuple[st
     if limit is None:
         return texts.HOME_OFF, False, False
     last = await kyc.latest(session, user_id)
+    if last is not None and last.status == kyc.REVOKED:
+        # An admin asked for a re-verification: say so rather than claiming the card was rejected.
+        reason_line = texts.HOME_REVOKED_REASON.format(reason=esc(last.reject_reason)) if last.reject_reason else ""
+        return texts.HOME_REVOKED.format(reason_line=reason_line), True, False
     if last is not None and last.status == kyc.REJECTED:
         return texts.HOME_REJECTED.format(reason=esc(last.reject_reason or texts.NO_REASON)), True, False
     return texts.HOME_NONE.format(threshold=money(limit)), True, False
@@ -109,6 +113,8 @@ async def account_line(app: App, session: AsyncSession, user_id: int) -> str:
         status = texts.ACCOUNT_APPROVED.format(card=kyc.masked(done.card_last4))
     elif last is not None and last.status == kyc.PENDING:
         status = texts.ACCOUNT_PENDING.format(card=kyc.masked(last.card_last4))
+    elif last is not None and last.status == kyc.REVOKED:
+        status = texts.ACCOUNT_REVOKED
     elif last is not None and last.status == kyc.REJECTED:
         status = texts.ACCOUNT_REJECTED.format(reason=esc(last.reject_reason or texts.NO_REASON))
     elif limit is None:
