@@ -147,10 +147,17 @@ def config(is_super: bool, selected: set[str]) -> InlineKeyboardMarkup:
         blue(t.BTN_CONFIG_NONE, BackupCB(action="cfgt", arg="*none")),
     )
     kb.row(blue(t.BTN_CONFIG_ONLY_PRODUCTS, BackupCB(action="cfgt", arg="*products")))
-    for key in CONFIG_SECTIONS:
-        on = key in selected
-        label = ("✅ " if on else "⬜️ ") + t.CONFIG_SECTION_LABELS[key]
-        kb.row((green if on else blue)(label, BackupCB(action="cfgt", arg=key)))
+    # Two per row: with thirteen sections, one per row made the screen scroll for pages.
+    kb.rows(
+        [
+            (green if key in selected else blue)(
+                ("✅ " if key in selected else "⬜️ ") + t.CONFIG_SECTION_LABELS[key],
+                BackupCB(action="cfgt", arg=key),
+            )
+            for key in CONFIG_SECTIONS
+        ],
+        width=2,
+    )
     if selected:
         kb.row(green(t.BTN_CONFIG_EXPORT, BackupCB(action="cfgx")))
         if is_super:
