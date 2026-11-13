@@ -625,16 +625,21 @@ CONFIG_TTL = 15 * 60
 async def show_config(event: Message | CallbackQuery, app: App, user_id: int, selected: set[str]) -> None:
     from sqlalchemy import func, select
 
-    from app.db.models import Admin, EmojiReplacement, ForceJoinChannel, PaymentCard, Setting, Tutorial
+    from app.db.models import (
+        Admin, DomainTld, EmojiReplacement, ForceJoinChannel, Panel, PaymentCard, Product, Setting, Tutorial,
+    )
 
     async with app.session_factory() as session:
-        async def count(model: Any) -> int:
-            return int((await session.execute(select(func.count()).select_from(model))).scalar_one())
+        async def count(model: Any, *where: Any) -> int:
+            return int((await session.execute(select(func.count()).select_from(model).where(*where))).scalar_one())
 
         counts = {
             "emojis": await count(EmojiReplacement), "cards": await count(PaymentCard),
             "channels": await count(ForceJoinChannel), "tutorials": await count(Tutorial), "admins": await count(Admin),
+            "panels": await count(Panel), "tlds": await count(DomainTld),
         }
+        for kind in config_backup.CATALOG_KINDS:
+            counts[config_backup.product_section(kind)] = await count(Product, Product.kind == kind)
         keys = list((await session.execute(select(Setting.key))).scalars())
     counts["settings"] = sum(1 for key in keys if key in config_backup.DEFAULTS and key not in config_backup.NOT_EXPORTED)
     text = t.CONFIG_SECTION.format(**counts) + t.CONFIG_PICK_HINT
@@ -661,7 +666,13 @@ async def cb_config(call: CallbackQuery, state: FSMContext, app: App) -> None:
 async def cb_config_toggle(call: CallbackQuery, callback_data: BackupCB, state: FSMContext, app: App) -> None:
     selected = await _config_selection(state)
     key = callback_data.arg
-    if key in selected:
+    if key == "*all":
+        selected = set(kb.CONFIG_SECTIONS)
+    elif key == "*none":
+        selected = set()
+    elif key == "*products":
+        selected = set(kb.PRODUCT_ONLY)
+    elif key in selected:
         selected.discard(key)
     elif key in kb.CONFIG_SECTIONS:
         selected.add(key)
@@ -682,9 +693,16 @@ async def cb_config_export(call: CallbackQuery, callback_data: BackupCB, app: Ap
     _, summary = config_backup.parse(raw, bot.id)
     now = datetime.now(timezone.utc)
     counts = summary.counts
+    products = sum(counts[config_backup.product_section(k)] for k in config_backup.CATALOG_KINDS)
+    catalog = ""
+    if products or counts["panels"] or counts["tlds"]:
+        catalog = t.CONFIG_CAPTION_CATALOG.format(
+            panels=counts["panels"], products=products, tlds=counts["tlds"]
+        )
     caption = t.CONFIG_CAPTION.format(
         date=jdatetime_str(now, app.config.tz), settings=counts["settings"], emojis=counts["emojis"],
         cards=counts["cards"], channels=counts["force_join"], tutorials=counts["tutorials"], admins=counts["admins"],
+        catalog=catalog,
         secrets=t.CONFIG_WITH_SECRETS if with_secrets else t.CONFIG_NO_SECRETS,
     )
     name = f"speedvipbot-settings-{now.strftime('%Y%m%d-%H%M%S')}.json"
@@ -735,6 +753,7 @@ async def msg_config_file(message: Message, state: FSMContext, app: App, bot: Bo
         date=esc(created or "—"), source=t.CONFIG_SOURCE_SAME if summary.same_bot else t.CONFIG_SOURCE_OTHER,
         settings=counts["settings"], emojis=counts["emojis"], cards=counts["cards"], channels=counts["force_join"],
         tutorials=counts["tutorials"], admins=counts["admins"],
+        catalog=_catalog_preview(counts),
         secrets=t.CONFIG_PREVIEW_SECRETS if summary.secrets else t.CONFIG_PREVIEW_NO_SECRETS,
     )
     await render(message, app, text, kb.config_confirm(token))
@@ -762,7 +781,27 @@ async def cb_config_apply(call: CallbackQuery, callback_data: BackupCB, app: App
         logger.exception("Settings restore failed")
         await render(call, app, t.CONFIG_FAILED.format(error=esc(str(exc)[:300])), kb.back_to_config())
         return
+    products = sum(applied[config_backup.product_section(k)] for k in config_backup.CATALOG_KINDS)
+    catalog = ""
+    if products or applied["panels"] or applied["tlds"]:
+        catalog = t.CONFIG_DONE_CATALOG.format(
+            panels=applied["panels"], products=products, tlds=applied["tlds"]
+        )
     await render(call, app, t.CONFIG_DONE.format(
         settings=applied["settings"], emojis=applied["emojis"], cards=applied["cards"], channels=applied["force_join"],
-        tutorials=applied["tutorials"], admins=applied["admins"],
+        tutorials=applied["tutorials"], admins=applied["admins"], catalog=catalog,
     ), kb.back_to_config())
+
+
+def _catalog_preview(counts: dict[str, int]) -> str:
+    """The catalogue lines of the restore preview — left out when the file carries no catalogue."""
+    if not any(counts.get(name) for name in (*kb.PRODUCT_ONLY,)):
+        return ""
+    return t.CONFIG_PREVIEW_CATALOG.format(
+        panels=counts.get("panels", 0),
+        tlds=counts.get("tlds", 0),
+        **{
+            config_backup.product_section(k): counts.get(config_backup.product_section(k), 0)
+            for k in config_backup.CATALOG_KINDS
+        },
+    )

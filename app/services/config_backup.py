@@ -7,7 +7,10 @@ shop's look and setup to a fresh installation without users, orders or money:
   optionally with the secrets (gateway keys, AI key, CubePay token) in plain form so they survive a
   different SECRET_KEY;
 * every premium emoji (normal emoji -> custom emoji id; works on any bot);
-* bank cards, force-join channels, tutorials and the admins added from the panel.
+* bank cards, force-join channels, tutorials and the admins added from the panel;
+* the shop's catalogue, one section per product kind (VPN, server, virtual service, domain,
+  reseller), so a kind's plans can be copied to another bot on their own — each product
+  carries its category with it, and VPN panels are a section of their own.
 
 Restoring merges: settings are overwritten, emojis are added/updated, the other items are added when they
 do not exist yet (nothing is deleted). Telegram file ids belong to one bot: from another bot's file the
@@ -24,7 +27,18 @@ from typing import Any
 from sqlalchemy import select
 
 from app.core.context import App
-from app.db.models import Admin, EmojiReplacement, ForceJoinChannel, PaymentCard, Setting, Tutorial
+from app.db.models import (
+    Admin,
+    Category,
+    DomainTld,
+    EmojiReplacement,
+    ForceJoinChannel,
+    Panel,
+    PaymentCard,
+    Product,
+    Setting,
+    Tutorial,
+)
 from app.services.settings import DEFAULTS, SECRET_KEYS, K
 
 FORMAT = "speedvipbot-settings"
@@ -40,7 +54,20 @@ NOT_EXPORTED = frozenset({
 })
 BOT_BOUND = frozenset({K.QR_BACKGROUND_FILE_ID})  # Telegram file ids: only on the same bot
 
-SECTIONS = ("settings", "emojis", "cards", "force_join", "tutorials", "admins")
+# Catalogue kinds that have products worth copying between bots. A bot licence is issued by its
+# own flow and has no catalogue entry, so it is not here.
+CATALOG_KINDS = ("vpn", "vps", "virtual", "domain", "reseller")
+
+
+def product_section(kind: str) -> str:
+    return f"products_{kind}"
+
+
+PRODUCT_SECTIONS = tuple(product_section(k) for k in CATALOG_KINDS)
+SECTIONS = (
+    "settings", "emojis", "cards", "force_join", "tutorials", "admins",
+    "panels", *PRODUCT_SECTIONS, "tlds",
+)
 
 
 class ConfigBackupError(Exception):
@@ -70,6 +97,12 @@ async def export(app: App, bot_id: int, *, with_secrets: bool, sections: set[str
         channels = list((await session.execute(select(ForceJoinChannel).order_by(ForceJoinChannel.id))).scalars())
         tutorials = list((await session.execute(select(Tutorial).order_by(Tutorial.sort_order, Tutorial.id))).scalars())
         admins = list((await session.execute(select(Admin))).scalars())
+        panels = list((await session.execute(select(Panel).order_by(Panel.id))).scalars())
+        categories = list((await session.execute(select(Category).order_by(Category.sort_order, Category.id))).scalars())
+        products = list((await session.execute(select(Product).order_by(Product.sort_order, Product.id))).scalars())
+        tlds = list((await session.execute(select(DomainTld).order_by(DomainTld.tld))).scalars())
+    panel_names = {p.id: p.name for p in panels}
+    by_id = {c.id: c for c in categories}
     settings: dict[str, Any] = {}
     if "settings" in want:
         for key in sorted(stored):
@@ -99,8 +132,74 @@ async def export(app: App, bot_id: int, *, with_secrets: bool, sections: set[str
             for t in tutorials
         ] if "tutorials" in want else [],
         "admins": [{"user_id": a.user_id} for a in admins] if "admins" in want else [],
+        # A panel's password and API token are encrypted with this bot's SECRET_KEY, so they are
+        # useless on another bot unless they travel in plain — which only happens with secrets on.
+        "panels": [
+            {
+                "name": p.name, "type": p.type, "base_url": p.base_url, "username": p.username,
+                "sub_url": p.sub_url, "options": p.options or {}, "is_active": p.is_active,
+                **(
+                    {"password": app.cipher.decrypt(p.password_enc),
+                     "api_token": app.cipher.decrypt(p.api_token_enc)}
+                    if with_secrets
+                    else {}
+                ),
+            }
+            for p in panels
+        ] if "panels" in want else [],
+        "tlds": [
+            {"tld": d.tld, "register_price": d.register_price, "renew_price": d.renew_price,
+             "is_active": d.is_active}
+            for d in tlds
+        ] if "tlds" in want else [],
+        **{
+            product_section(kind): [
+                _product_dict(product, by_id.get(product.category_id), panel_names)
+                for product in products
+                if product.kind == kind
+            ]
+            if product_section(kind) in want
+            else []
+            for kind in CATALOG_KINDS
+        },
     }
     return json.dumps(data, ensure_ascii=False, indent=1, default=str).encode()
+
+
+def _product_dict(
+    product: Product, category: Category | None, panel_names: dict[int, str]
+) -> dict[str, Any]:
+    """One product, with its category inlined so a kind's plans restore on their own.
+
+    Ids mean nothing on another bot, so the category and the panel travel by name and are matched
+    (or the category created) on restore. A category with no products is not carried: there would
+    be nothing to sell in it."""
+    data: dict[str, Any] = {
+        "title": product.title,
+        "description": product.description or "",
+        "price": product.price,
+        "price_usd": str(product.price_usd) if product.price_usd is not None else None,
+        "data_gb": product.data_gb,
+        "days": product.days,
+        "user_limit": product.user_limit,
+        "specs": product.specs or {},
+        "stock": product.stock,
+        "sort_order": product.sort_order,
+        "is_active": product.is_active,
+        "panel": panel_names.get(product.panel_id) if product.panel_id else None,
+    }
+    if category is not None:
+        data["category"] = {
+            "title": category.title,
+            "description": category.description or "",
+            "icon": category.icon,
+            "panel": panel_names.get(category.panel_id) if category.panel_id else None,
+            "test_enabled": category.test_enabled,
+            "is_featured": category.is_featured,
+            "sort_order": category.sort_order,
+            "is_active": category.is_active,
+        }
+    return data
 
 
 def parse(raw: bytes, bot_id: int) -> tuple[dict[str, Any], Summary]:
@@ -171,7 +270,140 @@ async def restore(app: App, data: dict[str, Any], bot_id: int) -> dict[str, int]
                 session.add(Admin(user_id=user_id))
                 existing_admins.add(user_id)
                 applied["admins"] += 1
+        await _restore_catalog(app, session, data, applied)
         await session.commit()
     app.invalidate_admins()
     await app.emoji.reload()
     return applied
+
+
+# ---------------------------------------------------------------- catalogue
+
+
+async def _restore_catalog(
+    app: App, session: Any, data: dict[str, Any], applied: dict[str, int]
+) -> None:
+    """Add the panels, products and TLD prices the file carries.
+
+    Matching is by name, because ids belong to the bot the file came from: a panel with the same
+    name, a category of the same kind and title, or a product of the same kind and title is taken
+    as the same thing and left untouched. Nothing is deleted or overwritten, so restoring the same
+    file twice changes nothing the second time.
+    """
+    panels = {p.name: p for p in (await session.execute(select(Panel))).scalars()}
+    for item in data.get("panels") or []:
+        name = str(item.get("name") or "")[:64]
+        if not name or name in panels:
+            continue
+        password = str(item.get("password") or "")
+        panel = Panel(
+            name=name,
+            type=str(item.get("type") or "")[:16],
+            base_url=str(item.get("base_url") or "")[:256],
+            username=str(item.get("username") or "")[:128],
+            password_enc=app.cipher.encrypt(password),
+            api_token_enc=app.cipher.encrypt(str(item["api_token"])) if item.get("api_token") else None,
+            sub_url=(str(item["sub_url"])[:256] if item.get("sub_url") else None),
+            options=item.get("options") or {},
+            # Without the password the panel cannot be reached, so it arrives switched off rather
+            # than looking ready and failing on the first sale.
+            is_active=bool(item.get("is_active", True)) and bool(password),
+        )
+        session.add(panel)
+        panels[name] = panel
+        applied["panels"] += 1
+    await session.flush()
+
+    categories = {
+        (c.kind, c.title): c for c in (await session.execute(select(Category))).scalars()
+    }
+    products = {(p.kind, p.title) for p in (await session.execute(select(Product))).scalars()}
+    for kind in CATALOG_KINDS:
+        section = product_section(kind)
+        for item in data.get(section) or []:
+            title = str(item.get("title") or "")[:64]
+            if not title or (kind, title) in products:
+                continue
+            category = await _category_for(session, categories, panels, kind, item.get("category"))
+            panel = panels.get(str(item.get("panel") or ""))
+            session.add(
+                Product(
+                    kind=kind,
+                    category_id=category.id if category is not None else None,
+                    title=title,
+                    description=str(item.get("description") or ""),
+                    price=int(item.get("price") or 0),
+                    price_usd=_decimal(item.get("price_usd")),
+                    data_gb=int(item.get("data_gb") or 0),
+                    days=int(item.get("days") or 0),
+                    user_limit=int(item.get("user_limit") or 0),
+                    panel_id=panel.id if panel is not None else None,
+                    specs=item.get("specs") or {},
+                    stock=int(item["stock"]) if item.get("stock") is not None else None,
+                    sort_order=int(item.get("sort_order") or 0),
+                    is_active=bool(item.get("is_active", True)),
+                )
+            )
+            products.add((kind, title))
+            applied[section] += 1
+
+    tlds = {d.tld for d in (await session.execute(select(DomainTld))).scalars()}
+    for item in data.get("tlds") or []:
+        tld = str(item.get("tld") or "").strip().lower()[:32]
+        if not tld or tld in tlds:
+            continue
+        session.add(
+            DomainTld(
+                tld=tld,
+                register_price=int(item.get("register_price") or 0),
+                renew_price=int(item.get("renew_price") or 0),
+                is_active=bool(item.get("is_active", True)),
+            )
+        )
+        tlds.add(tld)
+        applied["tlds"] += 1
+
+
+async def _category_for(
+    session: Any,
+    categories: dict[tuple[str, str], Category],
+    panels: dict[str, Panel],
+    kind: str,
+    raw: Any,
+) -> Category | None:
+    """The product's category on this bot: the one with the same kind and title, else a new one."""
+    if not isinstance(raw, dict):
+        return None
+    title = str(raw.get("title") or "")[:64]
+    if not title:
+        return None
+    found = categories.get((kind, title))
+    if found is not None:
+        return found
+    panel = panels.get(str(raw.get("panel") or ""))
+    category = Category(
+        kind=kind,
+        title=title,
+        description=str(raw.get("description") or ""),
+        icon=(str(raw["icon"])[:16] if raw.get("icon") else None),
+        panel_id=panel.id if panel is not None else None,
+        test_enabled=bool(raw.get("test_enabled", False)),
+        is_featured=bool(raw.get("is_featured", False)),
+        sort_order=int(raw.get("sort_order") or 0),
+        is_active=bool(raw.get("is_active", True)),
+    )
+    session.add(category)
+    await session.flush()
+    categories[(kind, title)] = category
+    return category
+
+
+def _decimal(value: Any) -> Any:
+    from decimal import Decimal, InvalidOperation
+
+    if value in (None, ""):
+        return None
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
