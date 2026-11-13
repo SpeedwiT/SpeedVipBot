@@ -193,9 +193,15 @@ def test_categories(items: Sequence[Category]) -> InlineKeyboardMarkup:
 
 
 def service_view(service: Service, account: VpnAccount | None) -> InlineKeyboardMarkup:
+    from app.services.vpn import config_files, service_link, share_links
+
     kb = Kb()
-    link = account.sub_url if account else None
-    if account is not None and (account.sub_url or account.links):
+    # A Nova OpenVPN / WireGuard account carries its config file inside `links[]`. That is not a
+    # link: it must never reach a QR code, a copy button or the links screen.
+    link = service_link(account) if account is not None else None
+    links = share_links(account) if account is not None else []
+    files = config_files(account) if account is not None else []
+    if link or links:
         kb.row(
             blue(texts.BTN_QR, ServiceCB(kind="vpn", id=service.id, action="qr")),
             blue(texts.BTN_REFRESH, ServiceCB(kind="vpn", id=service.id, action="refresh")),
@@ -204,9 +210,11 @@ def service_view(service: Service, account: VpnAccount | None) -> InlineKeyboard
         kb.row(blue(texts.BTN_REFRESH, ServiceCB(kind="vpn", id=service.id, action="refresh")))
     if link and len(link) <= COPY_TEXT_LIMIT:
         kb.row(blue(texts.BTN_COPY_SUB, copy_text=link))
-    if account is not None and account.links:
+    if files:
+        kb.row(blue(texts.BTN_CONFIG_FILE, ServiceCB(kind="vpn", id=service.id, action="file")))
+    if links:
         kb.row(blue(texts.BTN_LINKS, ServiceCB(kind="vpn", id=service.id, action="links")))
-    if account is not None and (account.sub_url or account.links):
+    if link or links:
         from app.texts import monitor as mon_texts
         kb.row(blue(mon_texts.BTN_USER_MONITOR, ServiceCB(kind="vpn", id=service.id, action="monitor")))
     if account is not None and not account.is_test and service.status in ("active", "expired"):

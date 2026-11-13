@@ -18,6 +18,9 @@ BTN_ADM_KYC_OFF = "خاموش کردن احراز هویت ⛔️"
 BTN_ADM_KYC_APPROVE = "تایید ✅"
 BTN_ADM_KYC_REJECT = "رد ❌"
 BTN_ADM_KYC_BACK = "بازگشت به احراز هویت ⏮"
+BTN_ADM_KYC_RECHECK = "درخواست احراز مجدد 🔁"
+BTN_ADM_KYC_RECHECK_OK = "ارسال درخواست ✅"
+BTN_KYC_RECHECK = "احراز مجدد کارت 🔁"
 
 # ======================================================================= user
 HOME_NONE = (
@@ -47,6 +50,14 @@ HOME_REJECTED = (
     "📝 دلیل: {reason}\n\n"
     "می‌توانید با اطلاعات درست دوباره درخواست دهید."
 )
+HOME_REVOKED = (
+    "🪪 <b>احراز هویت کارت بانکی</b>\n\n"
+    "🔁 پشتیبانی از شما خواسته است کارت بانکی‌تان را دوباره احراز کنید.\n"
+    "{reason_line}"
+    "تا پیش از احراز مجدد، شارژ کارت‌به‌کارت بالای سقف مجاز انجام نمی‌شود.\n\n"
+    "برای شروع، دکمه‌ی زیر را بزنید."
+)
+HOME_REVOKED_REASON = "📝 دلیل: {reason}\n\n"
 HOME_OFF = "🪪 <b>احراز هویت کارت بانکی</b>\n\nدر حال حاضر احراز هویت کارت لازم نیست."
 REQUIRED = (
     "🪪 <b>احراز هویت کارت لازم است</b>\n\n"
@@ -83,6 +94,7 @@ ACCOUNT_LINE = "\n🪪 احراز هویت: {status}"
 ACCOUNT_APPROVED = "✅ تایید شده (کارت {card})"
 ACCOUNT_PENDING = "⏳ در حال بررسی (کارت {card})"
 ACCOUNT_REJECTED = "❌ تایید نشده — {reason}"
+ACCOUNT_REVOKED = "🔁 احراز مجدد لازم است"
 ACCOUNT_NONE = "⚪️ انجام نشده (برای شارژ کارت‌به‌کارت بیشتر از {threshold} لازم است)"
 PHONE_NOT_OWN = "❗️ لطفاً شماره‌ی <b>خودتان</b> را با دکمه‌ی «ارسال شماره تماس من» بفرستید."
 PHONE_SAVED = "✅ شماره تماس ثبت شد."
@@ -122,6 +134,26 @@ USER_REJECTED = (
     "📝 دلیل: {reason}\n\n"
     "می‌توانید از «کیف پول ← احراز هویت کارت» با اطلاعات درست دوباره درخواست دهید."
 )
+USER_RECHECK = (
+    "🔁 <b>درخواست احراز مجدد کارت بانکی</b>\n\n"
+    "💳 کارت فعلی: <code>{card}</code>\n\n"
+    "{reason_line}"
+    "لطفاً کارت بانکی خود را دوباره احراز کنید. تا آن زمان، شارژ کارت‌به‌کارت بالای سقف مجاز "
+    "انجام نمی‌شود.\n\n"
+    "برای شروع، دکمه‌ی زیر را بزنید."
+)
+USER_RECHECK_REASON = "📝 توضیح پشتیبانی: {reason}\n\n"
+ADM_RECHECK_CONFIRM = (
+    "🔁 <b>درخواست احراز مجدد</b>\n\n"
+    "👤 کاربر: <code>{user_id}</code>\n"
+    "💳 کارت احراز‌شده: <code>{card}</code>\n\n"
+    "با تایید، این کارت از حالت احراز‌شده خارج می‌شود و از کاربر خواسته می‌شود دوباره احراز کند.\n"
+    "اگر می‌خواهید دلیلی هم برای کاربر بفرستید، متن آن را ارسال کنید؛ وگرنه دکمه‌ی زیر را بزنید."
+)
+ADM_RECHECK_NONE = "این کاربر کارت احراز‌شده‌ای ندارد."
+ADM_RECHECK_PENDING = "درخواست احراز این کاربر همین حالا در انتظار بررسی است."
+ADM_RECHECK_SENT = "✅ درخواست احراز مجدد برای کاربر <code>{user_id}</code> ارسال شد."
+ADM_RECHECK_REASON_LONG = "❗️ توضیح حداکثر 300 کاراکتر است. کوتاه‌تر ارسال کنید:"
 INVOICE_CARD_RULE = (
     "\n\n🪪 <b>مهم:</b> این مبلغ را <b>فقط از کارت احراز‌شده‌ی خودتان</b> <code>{card}</code> واریز کنید؛ "
     "واریز از کارت دیگر تایید نمی‌شود و خدماتی دریافت نمی‌کنید."
@@ -168,6 +200,7 @@ SUMMARY_APPROVED = "✅ <code>{card}</code> (احراز‌شده)"
 SUMMARY_PENDING = "⏳ در انتظار بررسی"
 SUMMARY_REJECTED = "❌ رد شده"
 SUMMARY_NONE = "ثبت نشده"
+SUMMARY_REVOKED = "🔁 در انتظار احراز مجدد"
 USER_CARDS = "💳 <b>کارت‌های بانکی کاربر</b> <code>{user_id}</code>\n\n{items}{gateway}"
 USER_CARDS_EMPTY = "کاربر هنوز کارتی برای احراز هویت ثبت نکرده است.\n"
 USER_CARD_LINE = (
@@ -177,7 +210,7 @@ USER_CARD_LINE = (
 USER_CARD_REASON = "\n    📝 {reason}"
 USER_CARD_REVIEWER = " · 👮 {admin}"
 USER_CARDS_GATEWAY = "\n🏦 <b>کارت‌های پرداخت در زرین‌پال</b> (طبق گزارش بانک):\n{items}"
-STATUS_ICONS = {"approved": "✅", "pending": "⏳", "rejected": "❌"}
+STATUS_ICONS = {"approved": "✅", "pending": "⏳", "rejected": "❌", "revoked": "🔁"}
 BTN_ADM_KYC_PHOTO = "عکس کارت #{id} 📸"
 BTN_ADM_KYC_USER_BACK = "بازگشت به کاربر ⏮"
 RECEIPT_VERIFIED_CARD = "\n🪪 کارت احراز‌شده‌ی کاربر: <code>{card}</code> — کارت مبدا واریز باید همین باشد"

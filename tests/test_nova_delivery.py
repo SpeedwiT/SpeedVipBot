@@ -164,3 +164,55 @@ def test_fmt_remaining_unlimited_when_plan_has_no_quota() -> None:
     account = _Account(data_limit_gb=0, used_bytes=10 * 1024**3)
     # Unlimited plans report "∞" regardless of usage.
     assert vpn_service.fmt_remaining(account) == vpn_service.texts.UNLIMITED
+
+
+# ---- the "my services" screen for Nova OpenVPN / WireGuard -----------------------
+
+
+def test_service_link_ignores_packed_config_files() -> None:
+    """`links[]` can hold a packed .ovpn/.conf marker, which is a base64 blob several KB long, not
+    a URL. Handing it to the service screen as "your subscription link" blew past Telegram's
+    4096-character message limit, so the edit failed and tapping the service showed nothing."""
+    body = SAMPLE_OVPN + "x" * 5000  # a real .ovpn carries multi-KB certificates
+    account = _Account(
+        panel_ref=f"{OVPN_PANEL_REF_PREFIX}ud0e735ebae",
+        links=[pack_openvpn_file("ud0e735ebae", body)],
+    )
+    account.sub_url = None
+    assert len(account.links[0]) > 4096
+    assert vpn_service.service_link(account) is None
+
+
+def test_service_link_ignores_packed_wireguard_file() -> None:
+    account = _Account(
+        panel_ref=f"{WG_PANEL_REF_PREFIX}abc",
+        links=[pack_wireguard_file("abc", SAMPLE_WG_CONF)],
+    )
+    account.sub_url = None
+    assert vpn_service.service_link(account) is None
+
+
+def test_service_link_still_returns_a_real_link() -> None:
+    account = _Account(links=["vless://uuid@host:443?type=tcp#name"])
+    account.sub_url = None
+    assert vpn_service.service_link(account) == "vless://uuid@host:443?type=tcp#name"
+
+    with_sub = _Account(links=[])
+    with_sub.sub_url = "https://panel.example/sub/abc"
+    assert vpn_service.service_link(with_sub) == "https://panel.example/sub/abc"
+
+
+def test_config_files_lists_openvpn_and_wireguard_attachments() -> None:
+    """What the "get the config file again" button re-sends."""
+    account = _Account(
+        panel_ref=f"{OVPN_PANEL_REF_PREFIX}u1",
+        links=["vless://uuid@host:443#n", pack_openvpn_file("u1", SAMPLE_OVPN)],
+    )
+    files = vpn_service.config_files(account)
+    assert [name for name, _ in files] == ["u1.ovpn"]
+    assert b"remote 94.184.6.3 1194" in files[0][1]
+
+    wg = _Account(panel_ref=f"{WG_PANEL_REF_PREFIX}u2", links=[pack_wireguard_file("u2", SAMPLE_WG_CONF)])
+    assert [name for name, _ in vpn_service.config_files(wg)] == ["u2.conf"]
+
+    assert vpn_service.config_files(_Account(links=["vless://x@h:1#n"])) == []

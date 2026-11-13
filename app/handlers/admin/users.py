@@ -21,14 +21,15 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.context import App
-from app.db.enums import InvoiceKind, InvoiceStatus, PaymentMethod, TicketStatus
-from app.db.models import Invoice, Service, Ticket, User
+from app.db.enums import InvoiceKind, InvoiceStatus, PaymentMethod, ProductKind, TicketStatus
+from app.db.models import Invoice, Product, Service, Ticket, User
 from app.filters import IsAdmin, IsPrivate
 from app.handlers.admin.home import claim_once, display_name, find_user, local_day_start, new_token, parse_user_ref
 from app.keyboards import admin as kb
 from app.keyboards.admin import UserCB
 from app.keyboards.common import AdminCB, AdminListCB
-from app.services import kyc, wallet
+from app.services import gift, kyc, wallet
+from app.services import vpn as vpn_service
 from app.services.notify import safe_send
 from app.states.admin import AdminShell
 from app.texts import admin as t
@@ -607,3 +608,113 @@ async def message_send(
         else t.USER_MSG_FAILED
     )
     await render(call, app, text, kb.user_back(callback_data.id))
+
+
+# ================================================================ gift a product to the user
+
+
+KIND_LABELS = {"vpn": "اشتراک VPN 🌐", "virtual": "خدمات مجازی 🧩"}
+
+
+@router.callback_query(kb.GiftCB.filter(F.action == "kind"))
+async def gift_kind(
+    call: CallbackQuery, callback_data: kb.GiftCB, state: FSMContext, app: App, session: AsyncSession
+) -> None:
+    await state.clear()
+    target = await _target(call, session, callback_data.id)
+    if target is None:
+        return
+    kinds = [(KIND_LABELS.get(k.value, k.value), k.value) for k in gift.GIFTABLE]
+    text = t.GIFT_KIND.format(name=esc(display_name(target, target.id)), user_id=target.id)
+    await render(call, app, text, kb.gift_kinds(target.id, kinds))
+
+
+@router.callback_query(kb.GiftCB.filter(F.action == "prod"))
+async def gift_products(
+    call: CallbackQuery, callback_data: kb.GiftCB, app: App, session: AsyncSession
+) -> None:
+    target = await _target(call, session, callback_data.id)
+    if target is None:
+        return
+    try:
+        kind = ProductKind(callback_data.arg)
+    except ValueError:
+        await call.answer(common.ERROR, show_alert=True)
+        return
+    products = await gift.giftable_products(session, kind)
+    if not products:
+        await call.answer(t.GIFT_NO_PRODUCTS, show_alert=True)
+        return
+    items = [
+        (fit(f"{await gift.product_label(session, p)} · {money(p.price)}", 60), p.id)
+        for p in products[:30]
+    ]
+    text = t.GIFT_PRODUCTS.format(
+        name=esc(display_name(target, target.id)),
+        user_id=target.id,
+        kind=KIND_LABELS.get(kind.value, kind.value),
+    )
+    await render(call, app, text, kb.gift_products(target.id, kind.value, items))
+
+
+@router.callback_query(kb.GiftCB.filter(F.action == "pick"))
+async def gift_pick(call: CallbackQuery, callback_data: kb.GiftCB, app: App, session: AsyncSession) -> None:
+    user_id = parse_int(callback_data.arg) or 0
+    target = await _target(call, session, user_id)
+    if target is None:
+        return
+    product = await session.get(Product, callback_data.id)
+    if product is None or not product.is_active:
+        await call.answer(t.GIFT_ERRORS["unavailable"], show_alert=True)
+        return
+    note = t.GIFT_NOTE_VPN if product.kind == ProductKind.VPN.value else t.GIFT_NOTE_VIRTUAL
+    text = t.GIFT_CONFIRM.format(
+        name=esc(display_name(target, target.id)),
+        user_id=target.id,
+        product=esc(await gift.product_label(session, product)),
+        price=money(product.price),
+        note=note,
+    )
+    await render(call, app, text, kb.gift_confirm(target.id, product.id, product.kind))
+
+
+@router.callback_query(kb.GiftCB.filter(F.action == "ok"))
+async def gift_send(
+    call: CallbackQuery, callback_data: kb.GiftCB, app: App, session: AsyncSession, bot: Bot
+) -> None:
+    user_id = parse_int(callback_data.arg) or 0
+    target = await _target(call, session, user_id)
+    if target is None:
+        return
+    product = await session.get(Product, callback_data.id)
+    if product is None:
+        await call.answer(t.GIFT_ERRORS["unavailable"], show_alert=True)
+        return
+    kind, title = product.kind, await gift.product_label(session, product)
+    try:
+        result = await gift.gift(app, session, user_id=target.id, product_id=product.id, admin_id=call.from_user.id)
+    except gift.GiftError as exc:
+        await session.rollback()
+        message = t.GIFT_ERRORS.get(exc.message, exc.message)
+        await render(call, app, t.GIFT_FAILED.format(error=esc(message)), kb.user_back(target.id))
+        return
+    await session.commit()
+    service_id = result.service.id
+
+    if kind != ProductKind.VPN.value:
+        await safe_send(bot, target.id, t.GIFT_USER_NOTICE.format(product=esc(title)))
+        await render(call, app, t.GIFT_DONE_MANUAL.format(id=service_id, user_id=target.id), kb.user_back(target.id))
+        return
+
+    # VPN: create the account on the panel and hand the buyer the same delivery a purchase sends.
+    outcome = await vpn_service.provision(app, session, result.service)
+    await session.commit()
+    if outcome.ok:
+        delivery = await vpn_service.build_delivery(app, bot, session, result.service)
+        await vpn_service.send_delivery_to(bot, target.id, delivery)
+        done = t.GIFT_DONE_VPN.format(user_id=target.id, id=service_id)
+    elif outcome.status == "no_panel":
+        done = t.GIFT_DONE_NO_PANEL.format(id=service_id)
+    else:
+        done = t.GIFT_DELIVERY_FAILED.format(id=service_id, error=esc(outcome.error))
+    await render(call, app, done, kb.user_back(target.id))

@@ -40,6 +40,15 @@ class UserCB(CallbackData, prefix="hu"):
     id: int = 0
 
 
+class GiftCB(CallbackData, prefix="hg"):
+    """Gifting a product to a user. action: kind (id=user) | prod (id=user, arg=kind) |
+    pick (id=product, arg=user) | ok (id=product, arg=user)."""
+
+    action: str
+    id: int = 0
+    arg: str = ""
+
+
 class BroadcastCB(CallbackData, prefix="hb"):
     """action: new | send | cancel | view | stop | stop_ok | history | active."""
 
@@ -233,9 +242,31 @@ def user_card(user_id: int, *, banned: bool, f: str = "", page: int = 0, cards: 
         blue(t.BTN_RESET_TEST, UserCB(action="reset_test", id=user_id)),
     )
     kb.row(blue(t.BTN_USER_CARDS.format(count=cards), AdminKycCB(action="user", id=user_id)))
+    kb.row(green(t.BTN_GIFT, GiftCB(action="kind", id=user_id)))
     kb.row(blue(t.BTN_USER_REFRESH, AdminListCB(what="user", id=user_id, f=f, page=page)))
     kb.back(AdminListCB(what="users", f=f, page=page), t.BTN_USERS_BACK)
     return kb.markup()
+
+
+def gift_kinds(user_id: int, kinds: list[tuple[str, str]]) -> InlineKeyboardMarkup:
+    """`kinds` is [(label, kind value)] — only the kinds a gift can create end to end."""
+    kb = Kb().rows([blue(label, GiftCB(action="prod", id=user_id, arg=value)) for label, value in kinds], width=2)
+    return kb.back(AdminListCB(what="user", id=user_id), t.BTN_USERS_BACK).markup()
+
+
+def gift_products(user_id: int, kind: str, items: list[tuple[str, int]]) -> InlineKeyboardMarkup:
+    kb = Kb().rows([blue(label, GiftCB(action="pick", id=pid, arg=str(user_id))) for label, pid in items], width=1)
+    return kb.back(GiftCB(action="kind", id=user_id), t.BTN_USERS_BACK).markup()
+
+
+def gift_confirm(user_id: int, product_id: int, kind: str) -> InlineKeyboardMarkup:
+    return (
+        Kb()
+        .row(green(t.BTN_GIFT_SEND, GiftCB(action="ok", id=product_id, arg=str(user_id))))
+        .row(blue(t.BTN_GIFT_BACK, GiftCB(action="prod", id=user_id, arg=kind)))
+        .back(AdminListCB(what="user", id=user_id), t.BTN_USERS_BACK)
+        .markup()
+    )
 
 
 def user_back(user_id: int) -> InlineKeyboardMarkup:

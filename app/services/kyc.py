@@ -22,6 +22,10 @@ from app.services.settings import K
 from app.utils.text import to_en_digits
 
 PENDING, APPROVED, REJECTED = "pending", "approved", "rejected"
+# An admin asked the user to verify again: the card stops counting as verified (so large
+# card-to-card top-ups from it are refused) but is not marked "rejected", which would claim the
+# user did something wrong and lose the fact that it was once approved.
+REVOKED = "revoked"
 # Every card-to-card payment method (manual receipt and automatic confirmation): the verification rule
 # applies to all of them. Add new card-to-card gateways here.
 CARD_TO_CARD_METHODS = frozenset({"card", "cubepay"})
@@ -125,7 +129,9 @@ async def card_summary(app: App, session: AsyncSession, user_id: int) -> str:
     last = await latest(session, user_id)
     if last is None:
         return texts.SUMMARY_NONE
-    return texts.SUMMARY_PENDING if last.status == PENDING else texts.SUMMARY_REJECTED
+    if last.status == PENDING:
+        return texts.SUMMARY_PENDING
+    return texts.SUMMARY_REVOKED if last.status == REVOKED else texts.SUMMARY_REJECTED
 
 
 async def pending_count(session: AsyncSession) -> int:
@@ -169,6 +175,32 @@ def card_number(app: App, item: CardVerification) -> str | None:
         return app.cipher.decrypt(item.card_number_enc)
     except Exception:
         return None
+
+
+async def request_recheck(
+    session: AsyncSession, user_id: int, *, admin_id: int, reason: str | None = None
+) -> CardVerification | None:
+    """Ask the user to verify their card again: revoke the approved one under a row lock.
+
+    Returns the revoked verification, or None when the user has no approved card (nothing to
+    re-check — they can simply start a verification). A pending request is left alone: it is
+    already on its way to an admin."""
+    query = (
+        select(CardVerification)
+        .where(CardVerification.user_id == user_id, CardVerification.status == APPROVED)
+        .order_by(CardVerification.id.desc())
+        .limit(1)
+        .with_for_update()
+    )
+    item = (await session.execute(query.execution_options(populate_existing=True))).scalar_one_or_none()
+    if item is None:
+        return None
+    item.status = REVOKED
+    item.reject_reason = reason or None
+    item.reviewed_by = admin_id
+    item.reviewed_at = datetime.now(UTC)
+    await session.flush()
+    return item
 
 
 async def review(

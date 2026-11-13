@@ -119,7 +119,8 @@ async def cb_user_cards(call: CallbackQuery, callback_data: kb.AdminKycCB, app: 
     paid_with = await kyc.gateway_cards(session, user_id)
     gateway = texts.USER_CARDS_GATEWAY.format(items="".join(f"• <code>{esc(p)}</code>\n" for p in paid_with)) if paid_with else ""
     text = texts.USER_CARDS.format(user_id=user_id, items="".join(lines) or texts.USER_CARDS_EMPTY, gateway=gateway)
-    await render(call, app, text, kb.user_cards(user_id, items))
+    verified = await kyc.approved(session, user_id)
+    await render(call, app, text, kb.user_cards(user_id, items, can_recheck=verified is not None))
 
 
 @router.callback_query(kb.AdminKycCB.filter(F.action == "photo"))
@@ -189,6 +190,81 @@ async def msg_reason(message: Message, app: App, session: AsyncSession, state: F
     else:
         await message.answer(texts.ADMIN_REJECTED_OK.format(id=item.id))
     await safe_send(bot, item.user_id, texts.USER_REJECTED.format(reason=esc(reason)))
+
+
+# ---------------------------------------------------------------- ask for a re-verification
+
+
+async def _recheck_screen(event: Event, app: App, session: AsyncSession, user_id: int) -> bool:
+    """The confirm screen, or False when there is nothing to re-check."""
+    verified = await kyc.approved(session, user_id)
+    if verified is None:
+        return False
+    number = kyc.card_number(app, verified)
+    text = texts.ADM_RECHECK_CONFIRM.format(
+        user_id=user_id,
+        card=card_format(number) if number else kyc.masked(verified.card_last4),
+    )
+    await render(event, app, text, kb.recheck_confirm(user_id))
+    return True
+
+
+@router.callback_query(kb.AdminKycCB.filter(F.action == "recheck"))
+async def cb_recheck(
+    call: CallbackQuery, callback_data: kb.AdminKycCB, app: App, session: AsyncSession, state: FSMContext
+) -> None:
+    user_id = callback_data.id
+    if await kyc.pending(session, user_id) is not None:
+        await call.answer(texts.ADM_RECHECK_PENDING, show_alert=True)
+        return
+    if not await _recheck_screen(call, app, session, user_id):
+        await call.answer(texts.ADM_RECHECK_NONE, show_alert=True)
+        return
+    await state.set_state(AdminKycForm.recheck_reason)
+    await state.update_data(kyc_recheck_user=user_id)
+
+
+@router.message(AdminKycForm.recheck_reason, NOT_COMMAND)
+async def msg_recheck_reason(
+    message: Message, app: App, session: AsyncSession, state: FSMContext, bot: Bot
+) -> None:
+    data = await state.get_data()
+    user_id = int(data.get("kyc_recheck_user", 0))
+    reason = (message.text or "").strip()
+    if len(reason) > 300:
+        await render(message, app, texts.ADM_RECHECK_REASON_LONG, kb.recheck_confirm(user_id))
+        return
+    await _send_recheck(message, app, session, bot, state, user_id, reason or None)
+
+
+@router.callback_query(kb.AdminKycCB.filter(F.action == "recheckok"))
+async def cb_recheck_send(
+    call: CallbackQuery, callback_data: kb.AdminKycCB, app: App, session: AsyncSession, state: FSMContext, bot: Bot
+) -> None:
+    await _send_recheck(call, app, session, bot, state, callback_data.id, None)
+
+
+async def _send_recheck(
+    event: Event, app: App, session: AsyncSession, bot: Bot, state: FSMContext, user_id: int, reason: str | None
+) -> None:
+    item = await kyc.request_recheck(session, user_id, admin_id=event.from_user.id, reason=reason)
+    await session.commit()
+    if item is None:
+        await state.clear()
+        await render(event, app, texts.ADM_RECHECK_NONE, kb.user_cards(user_id, []))
+        return
+    await state.clear()
+    number = kyc.card_number(app, item)
+    await safe_send(
+        bot,
+        user_id,
+        texts.USER_RECHECK.format(
+            card=card_format(number) if number else kyc.masked(item.card_last4),
+            reason_line=texts.USER_RECHECK_REASON.format(reason=esc(reason)) if reason else "",
+        ),
+        kb.recheck_notice(),
+    )
+    await render(event, app, texts.ADM_RECHECK_SENT.format(user_id=user_id), kb.user_cards(user_id, []))
 
 
 @router.callback_query(kb.AdminKycCB.filter(F.action == "limit"))

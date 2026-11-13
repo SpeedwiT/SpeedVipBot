@@ -97,11 +97,28 @@ def admin_list(items: list[CardVerification]) -> InlineKeyboardMarkup:
     return kb.back(AdminKycCB(action="home"), texts.BTN_ADM_KYC_BACK).markup()
 
 
-def user_cards(user_id: int, items: list[CardVerification]) -> InlineKeyboardMarkup:
+def user_cards(user_id: int, items: list[CardVerification], *, can_recheck: bool = False) -> InlineKeyboardMarkup:
     from app.keyboards.common import AdminListCB
 
     kb = Kb().rows([blue(texts.BTN_ADM_KYC_PHOTO.format(id=i.id), AdminKycCB(action="photo", id=i.id)) for i in items[:10]], width=2)
+    if can_recheck:
+        kb.row(red(texts.BTN_ADM_KYC_RECHECK, AdminKycCB(action="recheck", id=user_id)))
     return kb.back(AdminListCB(what="user", id=user_id), texts.BTN_ADM_KYC_USER_BACK).markup()
+
+
+def recheck_confirm(user_id: int) -> InlineKeyboardMarkup:
+    """Send the request as it is, or type a reason first (handled by the FSM)."""
+    return (
+        Kb()
+        .row(green(texts.BTN_ADM_KYC_RECHECK_OK, AdminKycCB(action="recheckok", id=user_id)))
+        .cancel(AdminKycCB(action="user", id=user_id))
+        .markup()
+    )
+
+
+def recheck_notice() -> InlineKeyboardMarkup:
+    """What the user gets with the request: straight into the verification screen."""
+    return Kb().row(green(texts.BTN_KYC_RECHECK, KycCB(action="home"))).markup()
 
 
 def admin_cancel() -> InlineKeyboardMarkup:

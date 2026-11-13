@@ -960,8 +960,42 @@ def plan_label(plan: str, category: str | None) -> str:
     return f"{plan} ({category})" if category else plan
 
 
+def is_config_file_marker(raw: str) -> bool:
+    """Whether a `links[]` entry is a packed config file rather than a share link.
+
+    Nova OpenVPN / WireGuard sales store the whole .ovpn or .conf body in `links[]` behind a
+    `file:…;base64,` marker. Those are several KB long and are not links: shown as one they push
+    the service screen past Telegram's 4096-character message limit, and the screen fails to
+    render at all."""
+    from app.services.panels.nova import OPENVPN_FILE_PREFIX, WG_FILE_PREFIX
+
+    return raw.startswith(OPENVPN_FILE_PREFIX) or raw.startswith(WG_FILE_PREFIX)
+
+
+def share_links(account: VpnAccount) -> list[str]:
+    """`account.links[]` without the packed config files — what can be shown or copied."""
+    return [link for link in (account.links or []) if not is_config_file_marker(link)]
+
+
+def config_files(account: VpnAccount) -> list[tuple[str, bytes]]:
+    """`(filename, payload)` of every config file stored on the account, for (re-)delivery."""
+    from app.services.panels.nova import unpack_openvpn_file, unpack_wireguard_file
+
+    files: list[tuple[str, bytes]] = []
+    for raw in account.links or []:
+        unpacked = unpack_openvpn_file(raw) or unpack_wireguard_file(raw)
+        if unpacked is not None:
+            files.append(unpacked)
+    return files
+
+
 def service_link(account: VpnAccount) -> str | None:
-    return account.sub_url or (account.links[0] if account.links else None)
+    """The subscription link to show the buyer, or None when the service has none (Nova OpenVPN
+    hands out a file, not a link)."""
+    if account.sub_url and not is_config_file_marker(account.sub_url):
+        return account.sub_url
+    links = share_links(account)
+    return links[0] if links else None
 
 
 def qr_lines(app: App, service: Service, account: VpnAccount, label: str) -> list[str]:

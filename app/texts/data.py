@@ -20,6 +20,9 @@ BTN_EXTEND = "تمدید دستی ⏳"
 BTN_STATUS = "تغییر وضعیت 🔄"
 BTN_NOTE = "یادداشت ادمین 📝"
 BTN_NOTE_DELETE = "حذف یادداشت 🗑"
+BTN_DELETE = "حذف سفارش 🗑"
+BTN_DELETE_ONLY = "فقط حذف از ربات 🗑"
+BTN_DELETE_WITH_PANEL = "حذف از ربات و پنل ⛔️"
 BTN_CONFIRM = "تأیید و ثبت ✅"
 BTN_NEW_SEARCH = "جستجوی جدید 🔎"
 BTN_EXPORT_USERS = "کاربران 👥"
@@ -204,6 +207,23 @@ STATUS_SCREEN = (
 )
 STATUS_CHANGED = "✅ وضعیت به «{status}» تغییر کرد."
 STATUS_SAME = "این سفارش همین حالا در این وضعیت است."
+DELETE_SCREEN = (
+    "🗑 <b>حذف سفارش #{id}</b>\n\n"
+    "🛍 {title}\n"
+    "👤 کاربر: <code>{user_id}</code>\n"
+    "وضعیت: {status}\n\n"
+    "{panel_note}"
+    "⚠️ سفارش از ربات پاک می‌شود و دیگر در «سرویس‌های من» کاربر دیده نمی‌شود. "
+    "فاکتورهای پرداختی کاربر برای حسابداری باقی می‌مانند.\n"
+    "<b>این کار برگشت‌پذیر نیست.</b>"
+)
+DELETE_PANEL_NOTE = (
+    "🖥 این سفارش یک اکانت روی پنل <b>{panel}</b> دارد (<code>{username}</code>).\n"
+    "اگر «حذف از ربات و پنل» را بزنید، اکانت روی پنل هم پاک می‌شود.\n\n"
+)
+DELETED = "✅ سفارش #{id} حذف شد."
+DELETED_WITH_PANEL = "✅ سفارش #{id} حذف شد و اکانت روی پنل هم پاک شد."
+DELETE_PANEL_FAILED = "⚠️ سفارش #{id} از ربات حذف شد، اما حذف از پنل انجام نشد:\n{error}"
 ASK_NOTE = (
     "📝 <b>یادداشت ادمین برای سفارش #{id}</b>\n\n"
     "یادداشت فعلی: {note}\n\n"
