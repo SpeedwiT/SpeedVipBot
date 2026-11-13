@@ -134,11 +134,19 @@ def restore_final(token: str) -> InlineKeyboardMarkup:
     )
 
 
-CONFIG_SECTIONS = ("settings", "emojis", "cards", "force_join", "tutorials", "admins")
+from app.services.config_backup import PRODUCT_SECTIONS, SECTIONS as CONFIG_SECTIONS
+
+# "Products only" is what makes a one-kind export easy: tick a kind, not everything else.
+PRODUCT_ONLY = (*PRODUCT_SECTIONS, "panels", "tlds")
 
 
 def config(is_super: bool, selected: set[str]) -> InlineKeyboardMarkup:
     kb = Kb()
+    kb.row(
+        blue(t.BTN_CONFIG_ALL, BackupCB(action="cfgt", arg="*all")),
+        blue(t.BTN_CONFIG_NONE, BackupCB(action="cfgt", arg="*none")),
+    )
+    kb.row(blue(t.BTN_CONFIG_ONLY_PRODUCTS, BackupCB(action="cfgt", arg="*products")))
     for key in CONFIG_SECTIONS:
         on = key in selected
         label = ("✅ " if on else "⬜️ ") + t.CONFIG_SECTION_LABELS[key]
