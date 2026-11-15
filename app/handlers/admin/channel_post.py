@@ -36,6 +36,20 @@ router.callback_query.filter(IsAdmin(), IsPrivate())
 MAX_BUTTONS = 8
 NOT_COMMAND = ~F.text.startswith("/")
 
+# Channel glass-button colours. Each maps to a Telegram button style (via the matching button helper)
+# and the emoji shown in the builder list. Telegram renders the button itself in that colour.
+COLORS: dict[str, tuple[str, object]] = {
+    "blue": ("🔵", blue),
+    "green": ("🟢", green),
+    "red": ("🔴", red),
+}
+DEFAULT_COLOR = "blue"
+
+
+def _color_of(button: dict) -> str:
+    color = str(button.get("color") or DEFAULT_COLOR)
+    return color if color in COLORS else DEFAULT_COLOR
+
 
 # ---------------------------------------------------------------- draft helpers
 
@@ -66,7 +80,8 @@ async def _markup(app: App, bot: Bot, data: dict) -> InlineKeyboardMarkup | None
     username = await _bot_username(app, bot)
     kb = Kb()
     for b in buttons:
-        kb.row(blue(b["label"], url=_button_url(username, b)))
+        helper = COLORS[_color_of(b)][1]
+        kb.row(helper(b["label"], url=_button_url(username, b)))
     return kb.markup()
 
 
@@ -83,7 +98,9 @@ async def show_builder(event: Message | CallbackQuery, app: App, state) -> None:
     buttons = _buttons(data)
     if buttons:
         lines = "\n".join(
-            t.BUTTON_LINE.format(i=i, label=esc(b["label"]), target=esc(_target_label(b)))
+            t.BUTTON_LINE.format(
+                i=i, color=COLORS[_color_of(b)][0], label=esc(b["label"]), target=esc(_target_label(b))
+            )
             for i, b in enumerate(buttons, 1)
         )
     else:
@@ -192,6 +209,16 @@ async def cb_add(call: CallbackQuery, app: App, state) -> None:
     await render(call, app, t.ASK_LABEL, Kb().back(ChannelPostCB(action="back")).markup())
 
 
+async def _show_target(event: Message | CallbackQuery, app: App, state, label: str) -> None:
+    await state.set_state(AdminShell.ChannelPost.button_target)
+    kb = Kb()
+    for key, lbl in deeplink.TARGETS.items():
+        kb.row(blue(lbl, ChannelPostCB(action="target", arg=key)))
+    kb.row(green(t.BTN_TARGET_CUSTOM, ChannelPostCB(action="target", arg="_url")))
+    kb.back(ChannelPostCB(action="back"))
+    await render(event, app, t.ASK_TARGET.format(label=esc(label)), kb.markup())
+
+
 @router.message(AdminShell.ChannelPost.button_label, F.text, NOT_COMMAND)
 async def msg_label(message: Message, app: App, state) -> None:
     label = (message.text or "").strip()
@@ -199,19 +226,29 @@ async def msg_label(message: Message, app: App, state) -> None:
         await message.answer(t.LABEL_TOO_LONG)
         return
     await state.update_data(cp_label=label)
-    await state.set_state(AdminShell.ChannelPost.button_target)
-    kb = Kb()
-    for key, lbl in deeplink.TARGETS.items():
-        kb.row(blue(lbl, ChannelPostCB(action="target", arg=key)))
-    kb.row(green(t.BTN_TARGET_CUSTOM, ChannelPostCB(action="target", arg="_url")))
+    await state.set_state(None)
+    kb = Kb().row(
+        blue(t.BTN_COLOR_BLUE, ChannelPostCB(action="color", arg="blue")),
+        green(t.BTN_COLOR_GREEN, ChannelPostCB(action="color", arg="green")),
+        red(t.BTN_COLOR_RED, ChannelPostCB(action="color", arg="red")),
+    )
     kb.back(ChannelPostCB(action="back"))
-    await render(message, app, t.ASK_TARGET.format(label=esc(label)), kb.markup())
+    await render(message, app, t.ASK_COLOR.format(label=esc(label)), kb.markup())
+
+
+@router.callback_query(ChannelPostCB.filter(F.action == "color"))
+async def cb_color(call: CallbackQuery, callback_data: ChannelPostCB, app: App, state) -> None:
+    color = callback_data.arg if callback_data.arg in COLORS else DEFAULT_COLOR
+    await state.update_data(cp_color=color)
+    data = await state.get_data()
+    await _show_target(call, app, state, str(data.get("cp_label") or ""))
 
 
 @router.callback_query(ChannelPostCB.filter(F.action == "target"))
 async def cb_target(call: CallbackQuery, callback_data: ChannelPostCB, app: App, state) -> None:
     data = await state.get_data()
     label = str(data.get("cp_label") or "")
+    color = str(data.get("cp_color") or DEFAULT_COLOR)
     if callback_data.arg == "_url":
         await state.set_state(AdminShell.ChannelPost.button_url)
         await render(call, app, t.ASK_URL, Kb().back(ChannelPostCB(action="back")).markup())
@@ -220,8 +257,8 @@ async def cb_target(call: CallbackQuery, callback_data: ChannelPostCB, app: App,
         await call.answer()
         return
     buttons = _buttons(data)
-    buttons.append({"label": label, "target": callback_data.arg})
-    await state.update_data(cp_buttons=buttons, cp_label=None)
+    buttons.append({"label": label, "target": callback_data.arg, "color": color})
+    await state.update_data(cp_buttons=buttons, cp_label=None, cp_color=None)
     await state.set_state(None)
     await call.answer(t.BUTTON_ADDED.format(label=label))
     await show_builder(call, app, state)
@@ -235,8 +272,10 @@ async def msg_url(message: Message, app: App, state) -> None:
         return
     data = await state.get_data()
     buttons = _buttons(data)
-    buttons.append({"label": str(data.get("cp_label") or ""), "url": url})
-    await state.update_data(cp_buttons=buttons, cp_label=None)
+    buttons.append(
+        {"label": str(data.get("cp_label") or ""), "url": url, "color": str(data.get("cp_color") or DEFAULT_COLOR)}
+    )
+    await state.update_data(cp_buttons=buttons, cp_label=None, cp_color=None)
     await state.set_state(None)
     await show_builder(message, app, state)
 

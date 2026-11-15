@@ -1146,7 +1146,12 @@ async def build_delivery(
                 expiry=expiry,
                 link_block=texts.DELIVERY_LINK.format(link=esc(link)) if link else texts.DELIVERY_NO_LINK,
             )
-        return Delivery(text, None, keyboards.delivered(service.id, link), document=document)
+        return Delivery(
+            text,
+            None,
+            keyboards.delivered(service.id, link, has_config_file=bool(config_files(account))),
+            document=document,
+        )
 
     values = {
         "title": texts.DELIVERY_TITLE_TEST if account.is_test else texts.DELIVERY_TITLE,
@@ -1168,7 +1173,9 @@ async def build_delivery(
             photo = await subscription_qr(app, bot, link, lines=qr_lines(app, service, account, category or plan))
         except Exception:
             logger.exception("Could not render the QR card for service %s", service.id)
-    return Delivery(text, photo, keyboards.delivered(service.id, link))
+    return Delivery(
+        text, photo, keyboards.delivered(service.id, link, has_config_file=bool(config_files(account)))
+    )
 
 
 async def send_attachments(bot: Bot, chat_id: int, account: VpnAccount) -> None:

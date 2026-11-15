@@ -216,3 +216,16 @@ def test_config_files_lists_openvpn_and_wireguard_attachments() -> None:
     assert [name for name, _ in vpn_service.config_files(wg)] == ["u2.conf"]
 
     assert vpn_service.config_files(_Account(links=["vless://x@h:1#n"])) == []
+
+
+def test_delivery_keyboard_offers_config_file_when_present() -> None:
+    """The delivery message (OpenVPN / WireGuard) must carry the «دریافت فایل کانفیگ» button so the
+    buyer can re-receive the file right there, not only from the «my services» screen."""
+    from app.keyboards import vpn as kb_vpn
+    from app.texts import vpn as vtexts
+
+    def _labels(markup) -> list[str]:
+        return [b.text for row in markup.inline_keyboard for b in row]
+
+    assert vtexts.BTN_CONFIG_FILE in _labels(kb_vpn.delivered(5, "https://sub", has_config_file=True))
+    assert vtexts.BTN_CONFIG_FILE not in _labels(kb_vpn.delivered(5, "https://sub"))
