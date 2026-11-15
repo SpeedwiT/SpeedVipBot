@@ -448,3 +448,47 @@ async def test_forged_user_actions_need_admin(tg, session):
         await tg.click_data(UserCB(action=action, id=7002))
     user = await _refresh(session, await session.get(User, 7002))
     assert user.balance == 1_000 and not user.is_banned
+
+
+# ---------------------------------------------------------------- manual invoice (bill a user)
+
+
+async def test_bill_a_user_sends_a_payable_invoice(admin, session, tg, mock_session):
+    """Admin issues a manual invoice; the user gets it with a pay button pre-filled with the amount."""
+    from aiogram.methods import SendMessage
+    from app.keyboards.common import TopupCB
+
+    await make_user(session, 7002, balance=0)
+    await admin.send("/admin")
+    await admin.click_data(AdminListCB(what="user", id=7002))
+    await admin.click(t.BTN_BILL)
+    assert "صدور فاکتور" in admin.screen().text
+
+    await admin.send("abc")
+    assert t.BILL_BAD_AMOUNT in admin.screen().text
+    await admin.send("250000")
+    assert "توضیح" in admin.screen().text
+    await admin.send("طراحی کانفیگ اختصاصی")
+
+    # the admin is told it was sent
+    assert "ارسال شد" in admin.texts()[-2] or "ارسال شد" in admin.texts()[-1]
+
+    # the user received a message with the description and a pay button pre-filled with the amount
+    to_user = [m for m in mock_session.requests if isinstance(m, SendMessage) and m.chat_id == 7002][-1]
+    assert "طراحی کانفیگ اختصاصی" in to_user.text and "250,000" in to_user.text
+    buttons = [b for row in to_user.reply_markup.inline_keyboard for b in row]
+    paycb = TopupCB.unpack(buttons[0].callback_data)
+    assert paycb.amount == 250000
+
+
+async def test_bill_without_description_is_allowed(admin, session, mock_session):
+    from aiogram.methods import SendMessage
+
+    await make_user(session, 7002, balance=0)
+    await admin.send("/admin")
+    await admin.click_data(AdminListCB(what="user", id=7002))
+    await admin.click(t.BTN_BILL)
+    await admin.send("100000")
+    await admin.send("-")   # skip the description
+    to_user = [m for m in mock_session.requests if isinstance(m, SendMessage) and m.chat_id == 7002][-1]
+    assert "100,000" in to_user.text

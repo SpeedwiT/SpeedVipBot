@@ -718,3 +718,52 @@ async def gift_send(
     else:
         done = t.GIFT_DELIVERY_FAILED.format(id=service_id, error=esc(outcome.error))
     await render(call, app, done, kb.user_back(target.id))
+
+
+# ================================================================ manual invoice (bill a user)
+
+
+@router.callback_query(UserCB.filter(F.action == "bill"))
+async def bill_start(call: CallbackQuery, callback_data: UserCB, state: FSMContext, app: App, session: AsyncSession) -> None:
+    target = await _target(call, session, callback_data.id)
+    if target is None:
+        return
+    await state.set_state(AdminShell.Bill.amount)
+    await state.update_data(bill_user=target.id)
+    await render(call, app, t.BILL_ASK_AMOUNT.format(user_id=target.id), kb.user_back(target.id))
+
+
+@router.message(AdminShell.Bill.amount, F.text)
+async def bill_amount(message: Message, state: FSMContext, app: App) -> None:
+    amount = parse_int(message.text)
+    if amount is None or amount <= 0 or amount > MAX_AMOUNT:
+        await message.answer(t.BILL_BAD_AMOUNT)
+        return
+    await state.update_data(bill_amount=amount)
+    await state.set_state(AdminShell.Bill.description)
+    await message.answer(t.BILL_ASK_DESC.format(amount=money(amount)))
+
+
+@router.message(AdminShell.Bill.description, F.text)
+async def bill_description(message: Message, state: FSMContext, app: App, session: AsyncSession, bot: Bot) -> None:
+    from app.keyboards.common import TopupCB
+    from app.ui.buttons import green as green_btn
+
+    data = await state.get_data()
+    user_id = int(data.get("bill_user", 0))
+    amount = int(data.get("bill_amount", 0))
+    await state.clear()
+    if not user_id or amount <= 0:
+        await show_users(message, app, session)
+        return
+    raw = (message.text or "").strip()
+    desc = "" if raw in ("-", "") else raw[:300]
+    desc_block = t.BILL_USER_DESC.format(desc=esc(desc)) if desc else ""
+    text = t.BILL_USER.format(desc=desc_block, amount=money(amount))
+    markup = Kb().row(green_btn(t.BTN_BILL_PAY, TopupCB(amount=amount))).markup()
+    sent = await safe_send(bot, user_id, text, markup)
+    note = t.BILL_SENT.format(amount=money(amount), user_id=user_id) if sent else t.BILL_FAILED.format(amount=money(amount))
+    await message.answer(note)
+    target = await session.get(User, user_id)
+    if target is not None:
+        await show_card(message, app, session, target)

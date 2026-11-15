@@ -173,7 +173,7 @@ def admin_home(*, vendor: bool = False, creator: bool = False) -> InlineKeyboard
         .row(b(diag_texts.BTN_DIAG, "diag"), b(mon_texts.BTN_MONITOR, "monitor"))
         .row(b(t.BTN_PANELS, "panels"), b(t.BTN_VPN, "vpn"))
         .row(b(t.BTN_VPS, "vps"), b(t.BTN_DOMAINS, "domains"))
-        .row(b(t.BTN_RESELLER, "reseller"), b(t.BTN_VIRTUAL, "virtual"))
+        .row(b(t.BTN_RESELLER, "reseller"), b(common.BTN_VIRTUAL, "virtual"))
         .row(b(t.BTN_REFERRAL, "referral"))
         .row(b(t.BTN_TICKETS, "tickets"), b(t.BTN_AI, "ai"))
         .row(b(t.BTN_TUTORIALS, "tutorials"), b(t.BTN_BROADCAST, "broadcast"))
@@ -237,6 +237,7 @@ def user_card(user_id: int, *, banned: bool, f: str = "", page: int = 0, cards: 
         blue(t.BTN_USER_INVOICES, AdminListCB(what="invoices", id=user_id)),
     )
     kb.row(blue(t.BTN_USER_TX, AdminListCB(what="tx", id=user_id)), green(t.BTN_USER_MESSAGE, UserCB(action="msg", id=user_id)))
+    kb.row(green(t.BTN_BILL, UserCB(action="bill", id=user_id)))
     kb.row(
         green(t.BTN_UNBAN, UserCB(action="unban", id=user_id)) if banned else red(t.BTN_BAN, UserCB(action="ban", id=user_id)),
         blue(t.BTN_RESET_TEST, UserCB(action="reset_test", id=user_id)),

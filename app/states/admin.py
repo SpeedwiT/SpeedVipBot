@@ -18,6 +18,10 @@ class AdminShell(StatesGroup):
         reason = State()
         confirm = State()
 
+    class Bill(StatesGroup):   # issue a manual invoice (payment request) to a user
+        amount = State()
+        description = State()
+
     class UserMessage(StatesGroup):
         content = State()
         confirm = State()

@@ -61,9 +61,9 @@ def test_virtual_services_button_is_one_consistent_constant():
     listing it in the menu toggles all refer to the same button (it used to be a hardcoded string
     that the theme grouped under 'admin' and the menu snapshot could drift from)."""
     from app.services import menu_items, theme
-    from app.texts import admin, common, virtual
+    from app.texts import common, virtual
 
-    assert common.BTN_VIRTUAL == virtual.BTN_VIRTUAL == admin.BTN_VIRTUAL
+    assert common.BTN_VIRTUAL == virtual.BTN_VIRTUAL
     # it is in the main-menu on/off list
     labels = {key: label for key, label, _ in menu_items.ITEMS}
     assert labels["virtual"] == common.BTN_VIRTUAL
