@@ -154,12 +154,16 @@ async def show_tutorial(call: CallbackQuery, app: App, bot: Bot, tutorial: Tutor
     await remember_screen(app, chat_id, sent.message_id)
 
 
+async def show_list(event, app: App, session: AsyncSession) -> None:
+    text, markup = await tutorials_screen(app, session)
+    await render(event, app, text, markup)
+
+
 @router.callback_query(MenuCB.filter(F.action == "tutorials"))
 @router.callback_query(kb.UCB.filter(F.action == "list"))
 async def tutorials_list(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
     await state.clear()
-    text, markup = await tutorials_screen(app, session)
-    await render(call, app, text, markup)
+    await show_list(call, app, session)
 
 
 @router.callback_query(kb.UCB.filter(F.action == "view"))

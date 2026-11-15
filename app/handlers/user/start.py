@@ -166,6 +166,17 @@ async def cmd_start(
     payload = (command.args or "").strip()
     if is_new_user and payload.startswith("ref_") and await app.settings.get(K.REFERRAL_ENABLED):
         await _attach_referrer(message.bot, session, user, payload)
+    # A channel-post button deep link (?start=go-<section>): open that section directly, after the
+    # main menu so the "home" back button always works.
+    from app.services import deeplink
+
+    target = deeplink.target_of(payload)
+    if target is not None and target != "menu":
+        await show_main_menu(message, app, session, is_admin)
+        with __import__("contextlib").suppress(Exception):
+            if await deeplink.open(target, message, app, session, user, state, message.bot):
+                return
+        return
     await show_main_menu(message, app, session, is_admin)
 
 
@@ -214,9 +225,8 @@ def _service_label(service: Service) -> str:
     return fit(f"{status} {service.title} {icon}", 32)
 
 
-@router.callback_query(MenuCB.filter(F.action == "services"))
-async def cb_services(call: CallbackQuery, callback_data: MenuCB, app: App, session: AsyncSession, user: User) -> None:
-    page = max(0, callback_data.arg)
+async def show_services(event, app: App, session: AsyncSession, user: User, page: int = 0) -> None:
+    page = max(0, page)
     query = (
         select(Service)
         .where(Service.user_id == user.id, Service.status != ServiceStatus.CANCELLED.value)
@@ -225,7 +235,7 @@ async def cb_services(call: CallbackQuery, callback_data: MenuCB, app: App, sess
     services = (await session.execute(query.offset(page * SERVICES_PAGE).limit(SERVICES_PAGE + 1))).scalars().all()
     if not services and page == 0:
         kb = Kb().row(green(common.BTN_BUY_VPN, MenuCB(action="buy"))).back(MenuCB(action="home"))
-        await render(call, app, common.NO_SERVICES, kb.markup())
+        await render(event, app, common.NO_SERVICES, kb.markup())
         return
     kb = Kb()
     for service in services[:SERVICES_PAGE]:
@@ -235,7 +245,12 @@ async def cb_services(call: CallbackQuery, callback_data: MenuCB, app: App, sess
         blue(common.BTN_NEXT, MenuCB(action="services", arg=page + 1)) if len(services) > SERVICES_PAGE else None,
     )
     kb.back(MenuCB(action="home"))
-    await render(call, app, common.MY_SERVICES_TITLE, kb.markup())
+    await render(event, app, common.MY_SERVICES_TITLE, kb.markup())
+
+
+@router.callback_query(MenuCB.filter(F.action == "services"))
+async def cb_services(call: CallbackQuery, callback_data: MenuCB, app: App, session: AsyncSession, user: User) -> None:
+    await show_services(call, app, session, user, page=callback_data.arg)
 
 
 @router.callback_query(ForceJoinCB.filter())
