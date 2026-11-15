@@ -124,3 +124,83 @@ def test_cert_line_parsing():
     assert not bad.working and bad.known
 
     assert not parse_cert_line("just an address").known
+
+
+# ---- hosted (managed) tenant: its own website screen --------------------------------------
+
+
+@pytest.fixture
+def managed_tenant(app, monkeypatch):
+    """Make this test app a hosted tenant: managed, not a vendor, with an active license."""
+    from app.services import botlicense as bl
+
+    app.config = app.config.model_copy(update={"managed": True, "license_signing_key": None})
+
+    async def active_status(_app, *, fresh=False):
+        return bl.Status(active=True, vendor=False, permanent=True)
+
+    monkeypatch.setattr(bl, "status", active_status)
+    return app
+
+
+async def test_managed_tenant_screen_shows_server_ip_and_steps(admin, app, managed_tenant):
+    await app.settings.set(K.BOT_SITE_ENABLED, True)
+    await app.settings.set(K.MANAGED_SITE_SERVER_IP, "203.0.113.9")
+    await admin.click_data(AdminCB(section="website"))
+    text = admin.texts()[-1]
+    assert "203.0.113.9" in text            # the IP for the A record
+    assert "رکورد" in text and "A" in text   # step-by-step instructions
+    from app.texts import website as wt
+    labels = [b.text for row in admin.screen().markup.inline_keyboard for b in row]
+    assert wt.BTN_MANAGED_DOMAIN in labels
+
+
+async def test_managed_tenant_sets_a_domain(admin, app, managed_tenant, monkeypatch):
+    from app.services import botlicense as bl
+
+    await app.settings.set(K.BOT_SITE_ENABLED, True)
+    await app.settings.set(K.MANAGED_SITE_SERVER_IP, "203.0.113.9")
+    sent = {}
+
+    async def fake_request(_app, domain):
+        sent["domain"] = domain
+
+    monkeypatch.setattr(bl, "request_managed_site", fake_request)
+
+    from app.texts import website as wt
+    await admin.click_data(AdminCB(section="website"))
+    await admin.click(wt.BTN_MANAGED_DOMAIN)
+    await admin.send("https://Shop.Example.IR/")
+    assert sent["domain"] == "shop.example.ir"           # normalized
+    assert await app.settings.get(K.MANAGED_SITE_DOMAIN) == "shop.example.ir"
+    assert await app.settings.get(K.MANAGED_SITE_STATE) == "pending"
+    assert "ارسال شد" in admin.texts()[-1]
+
+
+async def test_managed_tenant_shows_cert_states(admin, app, managed_tenant):
+    await app.settings.set(K.BOT_SITE_ENABLED, True)
+    await app.settings.set(K.MANAGED_SITE_SERVER_IP, "203.0.113.9")
+    await app.settings.set(K.MANAGED_SITE_DOMAIN, "shop.example.ir")
+
+    await app.settings.set(K.MANAGED_SITE_STATE, "ok")
+    await admin.click_data(AdminCB(section="website"))
+    assert "گواهی فعال است" in admin.texts()[-1]
+
+    await app.settings.set(K.MANAGED_SITE_STATE, "none")
+    await admin.click_data(AdminCB(section="website"))
+    text = admin.texts()[-1]
+    assert "گواهی گرفته نشد" in text and "رکورد A" in text  # failure + what to check
+
+    await app.settings.set(K.MANAGED_SITE_STATE, "pending")
+    await admin.click_data(AdminCB(section="website"))
+    assert "در حال گرفتن گواهی" in admin.texts()[-1]
+
+
+async def test_managed_tenant_bad_domain_is_rejected(admin, app, managed_tenant):
+    await app.settings.set(K.BOT_SITE_ENABLED, True)
+    await app.settings.set(K.MANAGED_SITE_SERVER_IP, "203.0.113.9")
+    from app.texts import website as wt
+    await admin.click_data(AdminCB(section="website"))
+    await admin.click(wt.BTN_MANAGED_DOMAIN)
+    await admin.send("not a domain")
+    assert wt.BAD_DOMAIN in admin.texts()[-1]

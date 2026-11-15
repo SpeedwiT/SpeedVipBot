@@ -9,6 +9,7 @@ Customers install with `bash <(curl -fsSL <public url>/install)` and their licen
   POST /api/v1/activate    {code, bot_id, username}   -> binds the code to the bot, returns a signed lease
   POST /api/v1/check       {bot_id, nonces, challenge} -> signed list of revoked codes and the seller's lock
   POST /api/v1/version     {code}                     -> build id of the current package (for updates)
+  POST /api/v1/managed_site {code, bot_id, domain}    -> hosted tenant sets/clears its website domain
 
 Only codes this bot issued (`IssuedBotLicense`) are accepted. Every answer that unlocks something is
 signed with the seller's key, so a fake server cannot be used to activate a bot.
@@ -378,6 +379,8 @@ async def check(request: web.Request, app: App, data: dict[str, Any]) -> web.Res
     revoked: list[int] = []
     reasons: dict[str, dict[str, str]] = {}
     site_enabled = False  # does any live license of THIS bot unlock the website?
+    site_domain = ""
+    site_state = ""
     async with app.session_factory() as session:
         rows = (await session.execute(select(IssuedBotLicense).where(IssuedBotLicense.nonce.in_(wanted)))).scalars().all()
         for row in rows:
@@ -408,12 +411,28 @@ async def check(request: web.Request, app: App, data: dict[str, Any]) -> web.Res
                 )
             )
         ).scalars().all()
+        if site_enabled:
+            from app.db.models import ManagedBot
+            from app.db.models import managed as mstates
+            from app.services import managed as msvc
+
+            mb = await session.scalar(
+                select(ManagedBot).where(ManagedBot.bot_id == bot_id, ManagedBot.status != mstates.STATUS_REMOVED).limit(1)
+            )
+            if mb is not None:
+                msvc.fold_site_status(app, mb)
+                site_domain = mb.site_domain or ""
+                site_state = mb.site_state or ""
         await session.commit()
+    from app.services.settings import K
+
+    server_ip = str(await app.settings.get(K.LICENSE_DETECTED_IP) or "")
     key = bl.signing_key(app)
     assert key is not None
     result = bl.sign_message(key, {"kind": "check", "bot_id": bot_id, "challenge": challenge, "revoked": revoked,
                                    "reasons": reasons, "lock": "", "codes": list(renewals),
-                                   "site": site_enabled,
+                                   "site": site_enabled, "site_domain": site_domain, "site_state": site_state,
+                                   "server_ip": server_ip,
                                    "vendor_bot": request.app[VENDOR_KEY], "servers": await public_urls(app),
                                    "ts": int(time.time())})
     return _json_response({"ok": True, "result": result})
@@ -461,6 +480,50 @@ async def managed_update(request: web.Request, app: App, data: dict[str, Any]) -
         except OSError:
             return _error("provider_busy", 503)
     return _json_response({"ok": True})
+
+
+@_guarded
+async def managed_site(request: web.Request, app: App, data: dict[str, Any]) -> web.Response:
+    """A hosted tenant sets (or clears) the domain for its own website. We verify the license + bot
+    id, find the tenant, and enqueue a site job for the provider's agent — the agent runs the
+    tenant's web container, routes the domain through the shared proxy and gets its certificate.
+
+    `domain` empty turns the website off."""
+    bot_id = _bot_id(data.get("bot_id"))
+    if bot_id is None:
+        return _error("bad_request")
+    code, item = await _issued(app, data.get("code"))
+    problem = _usable(code, item, bot_id)
+    if problem:
+        return _error(problem)
+    # Only a license that actually unlocks the website may drive this.
+    if item is None or not item.site_enabled:
+        return _error("site_not_enabled", 403)
+    from app.db.models import ManagedBot
+    from app.db.models import managed as mstates
+    from app.services import managed as msvc
+
+    raw_domain = str(data.get("domain") or "").strip()
+    domain = msvc.normalize_site_domain(raw_domain) if raw_domain else None
+    if raw_domain and domain is None:
+        return _error("bad_domain")
+    async with app.session_factory() as session:
+        mb = await session.scalar(
+            select(ManagedBot).where(ManagedBot.bot_id == bot_id, ManagedBot.status != mstates.STATUS_REMOVED).limit(1)
+        )
+        if mb is None:
+            return _error("not_hosted")
+        if not msvc.agent_ready(app):
+            return _error("provider_busy", 503)
+        try:
+            if domain:
+                await msvc.set_site(app, mb, domain, by=0)
+            else:
+                await msvc.disable_site(app, mb, by=0)
+            await session.commit()
+        except OSError:
+            return _error("provider_busy", 503)
+    return _json_response({"ok": True, "domain": domain or ""})
 
 
 _public: dict[int, str] = {}  # id(app) -> address set in the panel / found automatically (sync access)
@@ -585,6 +648,7 @@ def create_web_app(app: App, vendor_bot: str = "") -> web.Application:
     webapp.router.add_post("/api/v1/check", check)
     webapp.router.add_post("/api/v1/version", version)
     webapp.router.add_post("/api/v1/managed_update", managed_update)
+    webapp.router.add_post("/api/v1/managed_site", managed_site)
     return webapp
 
 

@@ -44,6 +44,13 @@ class ManagedBot(TimestampMixin, Base):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # hosting period end (0 days = None)
 
     site_enabled: Mapped[bool] = bool_column(False)  # also run the SpeedShop website for this bot
+    # The tenant's own website: domain it asked for, and the certificate state the provider's agent
+    # reported back ("" | pending | ok | internal | none | error). The website runs as a per-tenant
+    # container behind the provider's shared reverse proxy, which gets a certificate per domain.
+    site_domain: Mapped[str | None] = mapped_column(String(253))
+    site_state: Mapped[str] = mapped_column(String(16), default="", server_default="")
+    site_message: Mapped[str | None] = mapped_column(Text)
+    site_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     suspended: Mapped[bool] = bool_column(False)  # seller paused it (kept, not running)
     note: Mapped[str | None] = mapped_column(Text)
     restarts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")

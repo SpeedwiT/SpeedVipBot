@@ -115,6 +115,10 @@ class K:
     # ---- website (SpeedShop) ----
     BOT_SITE_ENABLED = "bot_site_enabled"  # customer bot: website unlocked by the seller (from the signed check)
     BOT_SITE_VERIFIED_AT = "bot_site_verified_at"  # unix time the website flag was last confirmed by a signed answer
+    # Hosted (managed) tenant: its own website on the provider's server, from the signed check answer.
+    MANAGED_SITE_DOMAIN = "managed_site_domain"   # domain this hosted bot's website serves on
+    MANAGED_SITE_STATE = "managed_site_state"     # cert state the provider reported: ok|pending|internal|none|error
+    MANAGED_SITE_SERVER_IP = "managed_site_server_ip"  # the provider server's public IP (for the A record)
     SITE_LICENSE_PRICE = "site_license_price"  # seller: price of a website add-on license (Toman; 0 = not for sale)
     SITE_LICENSE_INFO = "site_license_info"  # seller: description + install guide shown in «خرید لایسنس وب‌سایت»
     SITE_URL = "site_url"  # public URL of the running website (kept in sync by the domain/TLS flow)
@@ -321,6 +325,9 @@ DEFAULTS: dict[str, Any] = {
     K.UPDATE_PENDING: None,
     K.BOT_SITE_ENABLED: False,
     K.BOT_SITE_VERIFIED_AT: 0,
+    K.MANAGED_SITE_DOMAIN: "",
+    K.MANAGED_SITE_STATE: "",
+    K.MANAGED_SITE_SERVER_IP: "",
     K.SITE_LICENSE_PRICE: 0,
     K.SITE_LICENSE_INFO: (
         "<b>وب‌سایت فروشگاهی SpeedShop</b>\n\n"

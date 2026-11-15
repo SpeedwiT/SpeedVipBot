@@ -28,6 +28,7 @@ from app.services import licserver
 from app.services import updater
 from app.services.settings import K
 from app.states.botlicense import WebsiteForm
+from app.texts import common
 from app.texts import website as t
 from app.ui.buttons import Kb, blue, green
 from app.ui.screen import render
@@ -42,7 +43,7 @@ Event = Message | CallbackQuery
 
 
 class WebCB(CallbackData, prefix="web"):
-    action: str  # home|price|info|code|gencode|url|buy|up|down|cert|setdomain|setport|settunnel|setcf|panel|google
+    action: str  # home|price|info|code|gencode|url|buy|up|down|cert|setdomain|setport|settunnel|setcf|panel|google|mdomain|moff|mrefresh
 
 
 async def _site_url(app: App) -> str:
@@ -87,7 +88,58 @@ def _cert_block(app: App) -> str:
     return t.CERT_TITLE + body
 
 
+async def _managed_status(app: App) -> str:
+    """The certificate/domain status lines for a hosted tenant's own website."""
+    domain = str(await app.settings.get(K.MANAGED_SITE_DOMAIN) or "")
+    state = str(await app.settings.get(K.MANAGED_SITE_STATE) or "")
+    ip = str(await app.settings.get(K.MANAGED_SITE_SERVER_IP) or "")
+    if not domain:
+        return t.MANAGED_STATUS_NONE
+    if state == "ok":
+        detail = ""  # issuer/until is not carried to the tenant; keep it simple
+        return t.MANAGED_STATUS_OK.format(domain=esc(domain), detail=detail)
+    if state in ("", "pending"):
+        return t.MANAGED_STATUS_PENDING.format(domain=esc(domain))
+    detail = ""
+    return t.MANAGED_STATUS_FAIL.format(domain=esc(domain), detail=detail, ip=esc(ip) or "—")
+
+
+async def _managed_home(app: App) -> tuple[str, Kb]:
+    """The whole Website screen for a hosted (managed) tenant."""
+    ip = str(await app.settings.get(K.MANAGED_SITE_SERVER_IP) or "")
+    domain = str(await app.settings.get(K.MANAGED_SITE_DOMAIN) or "")
+    kb = Kb()
+    url = await _site_url(app)
+    if url:
+        kb.row(blue(t.BTN_OPEN, url=url), blue(t.BTN_PANEL, WebCB(action="panel")))
+    if not ip:
+        text = t.MANAGED_NO_IP
+    else:
+        text = t.MANAGED_HOME.format(ip=esc(ip), status=await _managed_status(app))
+    kb.row(green(t.BTN_MANAGED_DOMAIN, WebCB(action="mdomain")))
+    if domain:
+        kb.row(blue(t.BTN_MANAGED_REFRESH, WebCB(action="mrefresh")),
+               blue(t.BTN_MANAGED_DOMAIN_OFF, WebCB(action="moff")))
+    else:
+        kb.row(blue(t.BTN_MANAGED_REFRESH, WebCB(action="mrefresh")))
+    kb.row(blue(t.BTN_CODE, WebCB(action="code")), blue(t.BTN_URL, WebCB(action="url")))
+    kb.row(blue(t.BTN_GOOGLE, WebCB(action="google")))
+    return text, kb
+
+
 async def show_home(event: Event, app: App, note: str = "") -> None:
+    # A hosted tenant has no local agent: its website lives on the provider's server, reached on
+    # its own domain through the provider's shared proxy. Give it its own screen.
+    if app.config.managed and await _enabled(app):
+        text, kb = await _managed_home(app)
+        bn = await app.settings.get(K.SITE_BOTTOM_NAV)
+        bn = True if bn is None else bool(bn)
+        kb.row(blue(t.BTN_BOTTOMNAV_ON if bn else t.BTN_BOTTOMNAV_OFF, WebCB(action="bottomnav")))
+        kb.row(blue(t.BTN_REFRESH, WebCB(action="home")))
+        kb.back(AdminCB(section="home"))
+        body = f"{note}\n\n{text}" if note else text
+        await render(event, app, body, kb.markup())
+        return
     url = await _site_url(app)
     code = str(await app.settings.get(K.SITE_ADMIN_CODE) or "")
     vendor = bl.is_vendor(app)
@@ -132,6 +184,62 @@ async def show_home(event: Event, app: App, note: str = "") -> None:
     kb.back(AdminCB(section="home"))
     body = f"{note}\n\n{text}" if note else text
     await render(event, app, body, kb.markup())
+
+
+@router.callback_query(WebCB.filter(F.action == "mdomain"))
+async def cb_managed_domain(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    if not (app.config.managed and await _enabled(app)):
+        await call.answer(common.ERROR, show_alert=True)
+        return
+    ip = str(await app.settings.get(K.MANAGED_SITE_SERVER_IP) or "") or "—"
+    await state.set_state(WebsiteForm.managed_domain)
+    await render(call, app, t.MANAGED_ASK_DOMAIN.format(ip=esc(ip)), Kb().back(WebCB(action="home")).markup())
+
+
+@router.message(WebsiteForm.managed_domain, F.text, NOT_COMMAND)
+async def msg_managed_domain(message: Message, app: App, state: FSMContext) -> None:
+    from app.services import managed as msvc
+
+    domain = msvc.normalize_site_domain(message.text or "")
+    if domain is None:
+        await message.answer(t.BAD_DOMAIN)
+        return
+    await state.clear()
+    try:
+        await bl.request_managed_site(app, domain)
+    except bl.BotLicenseError as exc:
+        await show_home(message, app, t.MANAGED_ERRORS.get(exc.reason, t.MANAGED_ERRORS["server"]))
+        return
+    await app.settings.set(K.MANAGED_SITE_DOMAIN, domain)
+    await app.settings.set(K.MANAGED_SITE_STATE, "pending")
+    await app.settings.set(K.SITE_URL, f"https://{domain}")  # so the Open/Panel buttons point right
+    await show_home(message, app, t.MANAGED_SENT)
+
+
+@router.callback_query(WebCB.filter(F.action == "moff"))
+async def cb_managed_off(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.clear()
+    if not (app.config.managed and await _enabled(app)):
+        await call.answer(common.ERROR, show_alert=True)
+        return
+    try:
+        await bl.request_managed_site(app, "")
+    except bl.BotLicenseError as exc:
+        await show_home(call, app, t.MANAGED_ERRORS.get(exc.reason, t.MANAGED_ERRORS["server"]))
+        return
+    await app.settings.set(K.MANAGED_SITE_DOMAIN, "")
+    await app.settings.set(K.MANAGED_SITE_STATE, "")
+    await app.settings.set(K.SITE_URL, "")
+    await show_home(call, app, t.MANAGED_OFF_DONE)
+
+
+@router.callback_query(WebCB.filter(F.action == "mrefresh"))
+async def cb_managed_refresh(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    """Pull the latest site/cert state from the provider (through a license check)."""
+    await state.clear()
+    with __import__("contextlib").suppress(Exception):
+        await bl.online_check(app)
+    await show_home(call, app)
 
 
 @router.callback_query(AdminCB.filter(F.section == "website"))
