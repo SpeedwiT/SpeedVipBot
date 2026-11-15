@@ -204,3 +204,25 @@ async def test_managed_tenant_bad_domain_is_rejected(admin, app, managed_tenant)
     await admin.click(wt.BTN_MANAGED_DOMAIN)
     await admin.send("not a domain")
     assert wt.BAD_DOMAIN in admin.texts()[-1]
+
+
+async def test_dns_mode_for_busy_ports(admin, app, host):
+    """With 80/443 busy, the owner sets a DNS-01 domain: the job carries domain+port and the CF token."""
+    import json
+
+    from app.texts import website as wt
+
+    await app.settings.set(K.BOT_SITE_ENABLED, True)
+    # vendor bot has the agent; make it a non-managed owner with the agent installed (host fixture)
+    await admin.click_data(AdminCB(section="website"))
+    # open the DNS flow
+    from app.keyboards.common import AdminCB as _A  # noqa
+    await admin.click_data("web:setdns")
+    await admin.send("shop.example.com")
+    await admin.send("cf-token-abcdef:ghijkl")
+    await admin.send("2083")
+
+    job = json.loads((host / "request.json").read_text())
+    assert job["action"] == "web" and job["webcmd"] == "dns"
+    assert job["webarg"] == "shop.example.com 2083"
+    assert job["webtoken"] == "cf-token-abcdef:ghijkl"
