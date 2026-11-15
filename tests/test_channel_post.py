@@ -37,11 +37,13 @@ async def test_compose_and_send_to_channel_with_a_deep_link_button(admin, app, m
     await admin.send("🔥 تخفیف ویژه کانفیگ‌ها")
     assert "ساخت پست" in admin.screen().text
 
-    # add a glass button that deep-links to the VPN/config section
+    # add a glass button that deep-links to the VPN/config section, coloured green
     await admin.click(t.BTN_ADD)
     await admin.send("خرید کانفیگ 🛒")
+    await admin.click_data(ChannelPostCB(action="color", arg="green"))
     await admin.click_data(ChannelPostCB(action="target", arg="vpn"))
     assert "خرید کانفیگ" in admin.screen().text  # listed in the builder
+    assert "🟢" in admin.screen().text  # the chosen colour shows in the builder list
 
     # send
     await admin.click_data(ChannelPostCB(action="send"))
@@ -52,6 +54,7 @@ async def test_compose_and_send_to_channel_with_a_deep_link_button(admin, app, m
     button = posted[-1].reply_markup.inline_keyboard[0][0]
     assert button.text == "خرید کانفیگ 🛒"
     assert button.url == f"https://t.me/SpeedVipBot?start={deeplink.payload_for('vpn')}"
+    assert button.style == "success"  # green
 
 
 async def test_photo_post_and_custom_url_button(admin, app, mock_session):
@@ -65,6 +68,7 @@ async def test_photo_post_and_custom_url_button(admin, app, mock_session):
     await admin.send_photo("photo-file", caption="کپشن تست")
     await admin.click(t.BTN_ADD)
     await admin.send("سایت ما 🌐")
+    await admin.click_data(ChannelPostCB(action="color", arg="red"))
     await admin.click_data(ChannelPostCB(action="target", arg="_url"))
     await admin.send("not a url")
     assert t.BAD_URL in admin.screen().text
@@ -73,7 +77,9 @@ async def test_photo_post_and_custom_url_button(admin, app, mock_session):
 
     posted = [m for m in _pick(admin, SendPhoto) if m.chat_id == CHANNEL_ID]
     assert posted and posted[-1].caption == "کپشن تست"
-    assert posted[-1].reply_markup.inline_keyboard[0][0].url == "https://example.com"
+    button = posted[-1].reply_markup.inline_keyboard[0][0]
+    assert button.url == "https://example.com"
+    assert button.style == "danger"  # red
 
 
 async def test_refuses_a_channel_where_the_bot_is_not_admin(admin, app, mock_session):
