@@ -150,10 +150,10 @@ def send_restart(app: App, target: str) -> str:
 def send_web(app: App, cmd: str, arg: str = "", token: str = "") -> str:
     """Ask `vipbot agent` to run a `vipbot web` command on the host (install/manage the website).
 
-    `cmd` is one of up|down|restart|status|domain|cf|port|tunnel; `arg` carries the domain/port/token and
+    `cmd` is one of up|down|restart|status|cert|domain|cf|port|tunnel; `arg` carries the domain/port/token and
     `token` carries a Cloudflare API token for `cf`. Returns the request id. Raises OSError when the control
     directory is not writable."""
-    if cmd not in ("up", "down", "restart", "status", "domain", "cf", "port", "tunnel"):
+    if cmd not in ("up", "down", "restart", "status", "cert", "domain", "cf", "port", "tunnel"):
         raise ValueError(cmd)
     request_id = secrets.token_hex(6)
     directory = control_dir(app)
@@ -187,3 +187,62 @@ async def finished_pending(app: App) -> tuple[dict[str, Any], AgentStatus | None
         await app.settings.set(K.UPDATE_PENDING, None)
         return current, None
     return None
+
+
+# ---------------------------------------------------------------- website certificate
+
+
+@dataclass(frozen=True)
+class CertState:
+    """What the host agent last reported about the website's TLS certificate.
+
+    The agent appends a `cert=…` line to its status message after every `web` command, because
+    "the container started" is not the answer the admin needs — "is https working" is.
+    """
+
+    state: str  # ok | none | internal | tunnel | unknown | ""
+    issuer: str = ""
+    until: str = ""
+    reason: str = ""
+
+    @property
+    def known(self) -> bool:
+        return bool(self.state)
+
+    @property
+    def working(self) -> bool:
+        return self.state in ("ok", "tunnel")
+
+
+def _unquote(value: str) -> str:
+    return value.strip().strip('"')
+
+
+def parse_cert_line(message: str) -> CertState:
+    """Read the agent's `cert=…` line out of a status message."""
+    for raw in (message or "").splitlines():
+        line = raw.strip()
+        if not line.startswith("cert="):
+            continue
+        fields: dict[str, str] = {}
+        key = ""
+        for token in line.split():
+            name, sep, value = token.partition("=")
+            if sep and name in ("cert", "issuer", "until", "reason"):
+                key = name
+                fields[key] = value
+            elif key:  # a value with spaces in it (an issuer name, an error message)
+                fields[key] = f"{fields[key]} {token}".strip()
+        return CertState(
+            state=_unquote(fields.get("cert", "")),
+            issuer=_unquote(fields.get("issuer", "")),
+            until=_unquote(fields.get("until", "")),
+            reason=_unquote(fields.get("reason", "")),
+        )
+    return CertState("")
+
+
+def last_web_status(app: App) -> AgentStatus | None:
+    """The agent's last status, when it was for a website command."""
+    status = read_status(app)
+    return status if status is not None and status.action == "web" else None
