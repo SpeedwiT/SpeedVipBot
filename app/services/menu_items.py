@@ -19,7 +19,7 @@ ITEMS: tuple[tuple[str, str, str], ...] = (
     ("vps", common.BTN_BUY_VPS, "vps"),
     ("domain", common.BTN_BUY_DOMAIN, "domain"),
     ("reseller", common.BTN_BUY_RESELLER, "reseller"),
-    ("virtual", "خدمات مجازی ✨", "virtual"),
+    ("virtual", common.BTN_VIRTUAL, "virtual"),
     ("services", common.BTN_MY_SERVICES, "services"),
     ("renew", common.BTN_RENEW, "renew"),
     ("wallet", common.BTN_WALLET, "wallet"),
