@@ -92,6 +92,7 @@ class K:
     DOMAIN_ENABLED = "domain_enabled"
     DIAG_AUTO_HEAL = "diag_auto_heal"  # run health checks and apply safe fixes automatically
     UPDATE_AUTO_INSTALL = "update_auto_install"  # customer bots install new builds automatically (opt-in)
+    UPDATE_NOTES = "update_notes"  # seller: what's new in the latest release (shown to customers on update)
     MENU_DISABLED = "menu_disabled"  # main-menu button keys the owner turned off (app.services.menu_items)
     RESELLER_INFO = "reseller_info"  # "توضیحات" text on the reseller-panel screen
 
@@ -297,6 +298,7 @@ DEFAULTS: dict[str, Any] = {
     K.MENU_DISABLED: [],
     K.DIAG_AUTO_HEAL: True,
     K.UPDATE_AUTO_INSTALL: False,
+    K.UPDATE_NOTES: "",
     K.RESELLER_INFO: (
         "💎 با خرید پنل نمایندگی، یک اکانت ادمین روی پنل اختصاصی دریافت می‌کنید و می‌توانید "
         "برای مشتریان خود کانفیگ بسازید، حجم و زمان تعیین کنید و لینک اشتراک تحویل دهید."

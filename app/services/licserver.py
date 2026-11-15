@@ -448,7 +448,10 @@ async def version(request: web.Request, app: App, data: dict[str, Any]) -> web.R
         build = build_id(_source(app))
     except OSError:
         return _error("no_source", 503)
-    return _json_response({"ok": True, "build": build})
+    from app.services.settings import K
+
+    notes = str(await app.settings.get(K.UPDATE_NOTES) or "")[:2000]
+    return _json_response({"ok": True, "build": build, "notes": notes})
 
 
 @_guarded

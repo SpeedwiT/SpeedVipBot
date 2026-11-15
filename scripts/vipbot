@@ -434,6 +434,7 @@ replace_code() {
 }
 
 PKG_LATEST=""
+PKG_NOTES=""
 
 # license_servers - the license server addresses to try, newest first: LICENSE_SERVER from .env, then the
 # ones the bot learned (it writes control/servers.json when the seller moves the server).
@@ -481,12 +482,14 @@ package_post() {
 # package_check - sets PKG_LATEST (build on the license server); 1 with a message when it fails.
 package_check() {
   PKG_LATEST=""
+  PKG_NOTES=""
   package_post /api/v1/version
   if [[ $HTTP_CODE != 200 ]]; then
     err "The license server did not answer: $(json_string message "$HTTP_BODY") (HTTP $HTTP_CODE)"
     return 1
   fi
   PKG_LATEST=$(json_string build "$HTTP_BODY")
+  PKG_NOTES=$(json_string notes "$HTTP_BODY")
   [[ -n $PKG_LATEST ]]
 }
 
@@ -608,6 +611,7 @@ agent_check() {
     fi
     package_check >/dev/null 2>&1 || true
     latest=$PKG_LATEST
+    changes=$PKG_NOTES
   else
     if ! out=$(g fetch --quiet --prune origin 2>&1 </dev/null); then
       if switch_to_license_updates >/dev/null 2>&1; then
@@ -615,7 +619,7 @@ agent_check() {
           agent_status "$id" check failed "$current" "" "" "$out"
           return 0
         fi
-        agent_status "$id" check done "$current" "$PKG_LATEST"
+        agent_status "$id" check done "$current" "$PKG_LATEST" "$PKG_NOTES"
         return 0
       fi
       agent_status "$id" check failed "$current" "" "" "git fetch failed (private repo: set GITHUB_TOKEN in .env; customers re-run the install command): $out"

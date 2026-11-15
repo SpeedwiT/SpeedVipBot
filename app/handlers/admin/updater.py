@@ -11,7 +11,8 @@ from datetime import datetime
 from aiogram import F, Router
 from aiogram.filters.callback_data import CallbackData
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import CallbackQuery, Message
 
 from app import __version__
 from app.core.context import App
@@ -33,8 +34,13 @@ CHECK_WAIT = 25  # seconds the screen waits for the agent's answer
 POLL = 1.0
 
 
+class UpdateNotesForm(StatesGroup):
+    text = State()
+
+
 class UpCB(CallbackData, prefix="up"):
-    """action: home | check | install | confirm | auto (toggle auto-install)."""
+    """action: home | check | install | confirm | auto | notes (seller: edit release notes) |
+    notesave."""
 
     action: str
 
@@ -87,6 +93,9 @@ async def show_section(event: CallbackQuery, app: App, note: str = "") -> None:
         auto = bool(await app.settings.get(K.UPDATE_AUTO_INSTALL))
         kb.row((green if auto else blue)(t.BTN_UP_AUTO_ON if auto else t.BTN_UP_AUTO_OFF, UpCB(action="auto")))
         kb.row(blue(t.BTN_UP_SERVER, BlCB(action="server")))  # fix the license-server address if it moved
+    if bl.is_vendor(app):
+        # The seller writes what's new; customers see it in the update notification + on update.
+        kb.row(blue(t.BTN_UP_NOTES, UpCB(action="notes")))
     kb.row(blue(t.BTN_UP_REFRESH, UpCB(action="home")))
     kb.back(AdminCB(section="home"))
     await render(event, app, f"{note}\n\n{text}" if note else text, kb.markup())
@@ -165,6 +174,27 @@ async def cb_confirm(call: CallbackQuery, app: App) -> None:
         await show_section(call, app, t.WRITE_FAILED)
         return
     await render(call, app, t.STARTED, Kb().row(blue(t.BTN_UP_REFRESH, UpCB(action="home"))).markup())
+
+
+@router.callback_query(UpCB.filter(F.action == "notes"))
+async def cb_notes(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    """Seller: edit the release notes shown to customers when a new version is available."""
+    if not await _allowed(app, call.from_user.id) or not bl.is_vendor(app):
+        await call.answer(t.NOT_ALLOWED, show_alert=True)
+        return
+    current = str(await app.settings.get(K.UPDATE_NOTES) or "")
+    await state.set_state(UpdateNotesForm.text)
+    await render(call, app, t.NOTES_ASK.format(current=esc(current) or t.NOTES_NONE),
+                 Kb().back(UpCB(action="home")).markup())
+
+
+@router.message(UpdateNotesForm.text, F.text)
+async def msg_notes(message: Message, app: App, state: FSMContext) -> None:
+    await state.clear()
+    text = (message.text or "").strip()
+    value = "" if text == "-" else text[:2000]
+    await app.settings.set(K.UPDATE_NOTES, value)
+    await show_section(message, app, t.NOTES_SAVED)
 
 
 @router.callback_query(UpCB.filter(F.action == "provider"))
