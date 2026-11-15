@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 # ---- buttons (themable)
-BTN_VIRTUAL = "خدمات مجازی ✨"
+from app.texts.common import BTN_VIRTUAL  # single source of truth (main-menu button)
 BTN_VS_BUY = "خرید ✅"
 BTN_VS_DISCOUNT = "کد تخفیف 🏷"
 BTN_VS_PAY = "پرداخت از کیف پول ✅"

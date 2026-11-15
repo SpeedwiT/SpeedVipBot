@@ -35,7 +35,7 @@ BTN_VPS = "سرور مجازی 🖥"
 BTN_DOMAINS = "دامنه 🌐"
 BTN_RESELLER = "پنل نمایندگی 💎"
 BTN_REFERRAL = "زیرمجموعه‌گیری 👥"
-BTN_VIRTUAL = "خدمات مجازی ✨"
+from app.texts.common import BTN_VIRTUAL  # the main-menu button lives in common
 BTN_TICKETS = "تیکت‌ها 🎫"
 BTN_AI = "هوش مصنوعی 🤖"
 BTN_TUTORIALS = "آموزش‌ها 📚"

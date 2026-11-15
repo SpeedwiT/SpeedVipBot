@@ -54,3 +54,19 @@ async def test_full_restart_needs_the_agent(admin, app, tmp_path):
 
     request = json.loads((tmp_path / "request.json").read_text())
     assert request["action"] == "restart" and request["target"] == "all"
+
+
+def test_virtual_services_button_is_one_consistent_constant():
+    """خدمات مجازی must be a single shared constant, so renaming/recoloring it in the theme and
+    listing it in the menu toggles all refer to the same button (it used to be a hardcoded string
+    that the theme grouped under 'admin' and the menu snapshot could drift from)."""
+    from app.services import menu_items, theme
+    from app.texts import admin, common, virtual
+
+    assert common.BTN_VIRTUAL == virtual.BTN_VIRTUAL == admin.BTN_VIRTUAL
+    # it is in the main-menu on/off list
+    labels = {key: label for key, label, _ in menu_items.ITEMS}
+    assert labels["virtual"] == common.BTN_VIRTUAL
+    # and in the theme (color/text), grouped with the other main-menu buttons, not under "admin"
+    entries = [b for b in theme.known_buttons() if b.label == common.BTN_VIRTUAL]
+    assert entries and all(b.group == "common" for b in entries)
