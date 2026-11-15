@@ -33,7 +33,8 @@ from app.db.models import managed as M
 from app.services.settings import K
 
 JOBS, RESULTS, STATUS = "jobs", "results", "status"
-ACTIONS = ("provision", "start", "stop", "restart", "remove", "refresh", "logs", "update")
+ACTIONS = ("provision", "start", "stop", "restart", "remove", "refresh", "logs", "update",
+           "site_set", "site_off")
 TOKEN_RE = re.compile(r"^(\d{5,})?:?[A-Za-z0-9_-]{30,}$")
 
 
@@ -288,6 +289,134 @@ async def refresh(app: App, managed: ManagedBot, *, by: int = 0) -> str:
 
 async def logs(app: App, managed: ManagedBot, *, tail: int = 40, by: int = 0) -> str:
     return await enqueue(app, managed, "logs", by=by, extra={"tail": int(tail)})
+
+
+# --------------------------------------------------------------------------- per-tenant website
+
+_DOMAIN_RE = re.compile(r"^(?=.{3,253}$)([a-z0-9](-?[a-z0-9])*\.)+[a-z]{2,}$")
+
+
+def normalize_site_domain(raw: str | None) -> str | None:
+    """A clean lowercase domain, or None when it is not a plausible hostname."""
+    value = (raw or "").strip().lower()
+    value = value.removeprefix("http://").removeprefix("https://").split("/")[0].split(":")[0].strip(".")
+    return value if value and _DOMAIN_RE.match(value) else None
+
+
+async def set_site(app: App, managed: ManagedBot, domain: str, *, by: int = 0) -> str:
+    """Point this tenant's website at `domain`: the agent runs its web container, routes the domain
+    through the shared proxy and obtains the certificate. Marks the state pending until it reports."""
+    managed.site_enabled = True
+    managed.site_domain = domain
+    managed.site_state = "pending"
+    managed.site_message = None
+    managed.site_at = _dt_now()
+    return await enqueue(app, managed, "site_set", by=by, extra={"domain": domain})
+
+
+async def disable_site(app: App, managed: ManagedBot, *, by: int = 0) -> str:
+    """Stop this tenant's website and drop its route from the shared proxy."""
+    managed.site_domain = None
+    managed.site_state = ""
+    managed.site_message = None
+    managed.site_at = _dt_now()
+    return await enqueue(app, managed, "site_off", by=by)
+
+
+def _dt_now() -> "datetime":
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc)
+
+
+@dataclass
+class SiteResult:
+    """What the agent reported about a tenant's certificate, parsed from its `site=` line."""
+
+    state: str = ""  # ok | internal | none | unknown | off | ""
+    domain: str = ""
+    issuer: str = ""
+    until: str = ""
+    reason: str = ""
+
+    @property
+    def working(self) -> bool:
+        return self.state == "ok"
+
+
+def parse_site_line(text: str) -> SiteResult:
+    """Read the agent's `site=…` line (inside a job result's `site` field)."""
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line.startswith("site="):
+            continue
+        fields: dict[str, str] = {}
+        key = ""
+        for token in line.split():
+            name, sep, value = token.partition("=")
+            if sep and name in ("site", "domain", "issuer", "until", "reason"):
+                key = "state" if name == "site" else name
+                fields[key] = value
+            elif key:
+                fields[key] = f"{fields[key]} {token}".strip()
+        return SiteResult(
+            state=fields.get("state", ""), domain=fields.get("domain", ""),
+            issuer=fields.get("issuer", ""), until=fields.get("until", ""),
+            reason=fields.get("reason", ""),
+        )
+    return SiteResult()
+
+
+def read_site_status(app: App, slug: str) -> SiteResult | None:
+    """The durable per-tenant site status the agent writes (survives job-result cleanup)."""
+    try:
+        data = json.loads((_dir(app, "sites-status") / f"{slug}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    return SiteResult(
+        state=str(data.get("state") or ""), domain=str(data.get("domain") or ""),
+        issuer=str(data.get("issuer") or ""), until=str(data.get("until") or ""),
+        reason=str(data.get("reason") or ""),
+    )
+
+
+def fold_site_status(app: App, managed: ManagedBot) -> None:
+    """Fold the agent's durable site status into the tenant row (called when listing/showing)."""
+    site = read_site_status(app, managed.slug)
+    if site is None:
+        return
+    # Don't clobber a freshly-set "pending" with a stale empty file.
+    if not site.state and managed.site_state == "pending":
+        return
+    managed.site_state = site.state
+    if site.domain:
+        managed.site_domain = site.domain
+    elif not site.state:
+        managed.site_domain = None
+    managed.site_message = (
+        f"{site.issuer} · {site.until}" if site.state == "ok" else site.reason
+    )[:500] or None
+
+
+async def apply_site_result(app: App, managed: ManagedBot, result: dict) -> None:
+    """Fold a finished site job's result into the tenant row (called when the agent result lands)."""
+    if not result.get("ok"):
+        managed.site_state = "error"
+        managed.site_message = str(result.get("error") or "")[:500]
+        managed.site_at = _dt_now()
+        return
+    site = parse_site_line(str(result.get("site") or ""))
+    if site.state == "off":
+        managed.site_state = ""
+        managed.site_domain = None
+    elif site.state:
+        managed.site_state = site.state
+        managed.site_message = (
+            f"{site.issuer} · {site.until}" if site.state == "ok" else site.reason
+        )[:500]
+    managed.site_at = _dt_now()
 
 
 # --------------------------------------------------------------------------- reading agent output

@@ -302,3 +302,93 @@ async def test_package_ships_bytecode_not_source(server, app, session, tmp_path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert module.__version__ == "1.0.0"
+
+
+# ---- hosted tenant: website domain + certificate, end to end -------------------------------
+
+
+async def _host_tenant(app, session, item, control_dir):
+    """Register the seller's side: this issued license's bot is a managed tenant on the agent."""
+    from app.db.models import ManagedBot
+    from app.services import managed
+
+    app.config = app.config.model_copy(update={"control_dir": str(control_dir)})
+    (control_dir / "managed").mkdir(parents=True, exist_ok=True)
+    (control_dir / "agent.json").write_text("{}")  # agent installed
+    mb = ManagedBot(slug="mbabc123", bot_id=BOT_ID, admin_telegram_id=ADMIN_ID, db_name="vipbot_mbabc123",
+                    token_enc=app.cipher.encrypt("x"), status="running", site_enabled=True)
+    session.add(mb)
+    await session.commit()
+    return mb
+
+
+async def test_hosted_tenant_sets_its_website_domain(customer, app, session, tmp_path):
+    item = await issue(app, session)
+    await bl.activate(customer, session, item.code, user_id=ADMIN_ID)
+    await session.commit()
+    await session.refresh(item)
+    item.site_enabled = True
+    await session.commit()
+    mb = await _host_tenant(app, session, item, tmp_path / "ctl")
+
+    # The tenant asks its provider to point its website at a domain.
+    await bl.request_managed_site(customer, "shop.example.ir")
+
+    await session.refresh(mb)
+    assert mb.site_domain == "shop.example.ir" and mb.site_state == "pending"
+    # the provider's agent got a site_set job
+    import json
+    jobs = list((tmp_path / "ctl" / "managed" / "jobs").glob("*.json"))
+    assert jobs, "no job queued for the agent"
+    job = json.loads(jobs[0].read_text())
+    assert job["action"] == "site_set" and job["domain"] == "shop.example.ir"
+
+
+async def test_hosted_tenant_without_site_license_is_refused(customer, app, session, tmp_path):
+    item = await issue(app, session)  # issued with the add-on...
+    await bl.activate(customer, session, item.code, user_id=ADMIN_ID)
+    await session.commit()
+    await session.refresh(item)
+    item.site_enabled = False  # ...but the seller turned it off
+    await session.commit()
+    await _host_tenant(app, session, item, tmp_path / "ctl")
+
+    with pytest.raises(bl.BotLicenseError) as exc:
+        await bl.request_managed_site(customer, "shop.example.ir")
+    assert exc.value.reason == "site_not_enabled"
+
+
+async def test_hosted_tenant_bad_domain_is_refused(customer, app, session, tmp_path):
+    item = await issue(app, session)
+    await bl.activate(customer, session, item.code, user_id=ADMIN_ID)
+    await session.commit()
+    await session.refresh(item)
+    item.site_enabled = True
+    await session.commit()
+    await _host_tenant(app, session, item, tmp_path / "ctl")
+
+    with pytest.raises(bl.BotLicenseError) as exc:
+        await bl.request_managed_site(customer, "not a domain")
+    assert exc.value.reason == "bad_domain"
+
+
+async def test_check_carries_the_site_state_and_server_ip_to_the_tenant(customer, app, session, tmp_path):
+    item = await issue(app, session)
+    await bl.activate(customer, session, item.code, user_id=ADMIN_ID)
+    await session.commit()
+    await session.refresh(item)
+    item.site_enabled = True
+    await session.commit()
+    mb = await _host_tenant(app, session, item, tmp_path / "ctl")
+    mb.site_domain, mb.site_state = "shop.example.ir", "ok"
+    await session.commit()
+    await app.settings.set(K.LICENSE_DETECTED_IP, "203.0.113.9")
+
+    data = await bl.online_check(customer)
+    assert data is not None
+    assert data.get("site_domain") == "shop.example.ir" and data.get("site_state") == "ok"
+    assert data.get("server_ip") == "203.0.113.9"
+    # the tenant bot stored them for its own Website screen
+    assert await customer.settings.get(K.MANAGED_SITE_DOMAIN) == "shop.example.ir"
+    assert await customer.settings.get(K.MANAGED_SITE_STATE) == "ok"
+    assert await customer.settings.get(K.MANAGED_SITE_SERVER_IP) == "203.0.113.9"

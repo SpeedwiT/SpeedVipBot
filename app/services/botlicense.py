@@ -637,6 +637,25 @@ async def request_managed_update(app: App) -> None:
         raise BotLicenseError(error if error in SERVER_ERRORS else "server")
 
 
+async def request_managed_site(app: App, domain: str) -> None:
+    """Hosted tenant → ask the provider to point this bot's website at `domain` (empty = turn off).
+    Raises BotLicenseError on failure (e.g. 'server' unreachable, 'bad_domain', 'site_not_enabled')."""
+    raw = (app.config.license_code or "").strip()
+    if not raw:
+        async with app.session_factory() as session:
+            row = await session.scalar(
+                select(BotLicenseActivation).order_by(BotLicenseActivation.activated_at.desc()).limit(1)
+            )
+            raw = row.code if row else ""
+    if not raw:
+        raise BotLicenseError("invalid")
+    reply = await server_call(app, "/api/v1/managed_site",
+                              {"code": _clean(raw), "bot_id": app.config.bot_id, "domain": domain})
+    if not reply.get("ok"):
+        error = str(reply.get("error") or "server")
+        raise BotLicenseError(error if error in SERVER_ERRORS else error)
+
+
 async def online_check(app: App) -> dict | None:
     """Ask the license server whether this bot's licenses are still valid; applies revocations and the
     seller's lock. Returns the verified answer, or None when there is nothing to check / no server."""
@@ -680,6 +699,11 @@ async def online_check(app: App) -> dict | None:
     # website add-on: the seller toggles it per license; the signed answer carries it to the website.
     await app.settings.set(K.BOT_SITE_ENABLED, bool(data.get("site")))
     await app.settings.set(K.BOT_SITE_VERIFIED_AT, int(time.time()))
+    # Hosted (managed) tenant: the provider signs back our own website's domain, cert state and the
+    # server IP to point the A record at, so the tenant's panel can show all of it.
+    await app.settings.set(K.MANAGED_SITE_DOMAIN, str(data.get("site_domain") or ""))
+    await app.settings.set(K.MANAGED_SITE_STATE, str(data.get("site_state") or ""))
+    await app.settings.set(K.MANAGED_SITE_SERVER_IP, str(data.get("server_ip") or ""))
     await app.settings.set(K.BOT_LICENSE_CHECK, {"at": now().isoformat(), "ok": True, "error": ""})
     await remember_vendor_bot(app, data)
     servers = [str(s) for s in data.get("servers") or [] if isinstance(s, str)]

@@ -895,10 +895,221 @@ EOF
 
 managed_remove() { # slug
   local slug=$1
+  managed_site_off "$slug" 2>/dev/null || true   # drop its website + proxy route first
   if [[ -f $MANAGED_ROOT/$slug/docker-compose.yml ]]; then
     managed_compose "$slug" down -v --remove-orphans >/dev/null 2>&1 || true
   fi
   rm -rf -- "${MANAGED_ROOT:?}/$slug"
+}
+
+# ============================================================ managed-tenant websites
+#
+# Each hosted bot can run its own SpeedShop website on its own domain. They cannot each own port
+# 443 on this one server, so a single shared reverse proxy (mb_proxy / Caddy) owns :80 and :443 and
+# routes each tenant's domain, by Host header, to that tenant's own web container. Caddy obtains a
+# separate Let's Encrypt certificate per domain automatically. A tenant only has to point its
+# domain's A record at this server.
+#
+# Layout under $MANAGED_ROOT/proxy:
+#   sites/<slug>.domain   one line: the domain this tenant serves on (slug <-> domain mapping)
+#   Caddyfile             generated from every sites/*.domain; one site block per tenant
+#   docker-compose.yml    the shared Caddy (project mb_proxy), publishing 80/443, on net mb_proxy
+
+MANAGED_PROXY_DIR="$MANAGED_ROOT/proxy"
+MANAGED_PROXY_NET="mb_proxy"
+
+managed_proxy_compose() { # args...
+  docker compose -p mb_proxy --project-directory "$MANAGED_PROXY_DIR" \
+    -f "$MANAGED_PROXY_DIR/docker-compose.yml" "$@"
+}
+
+# The alias a tenant's web container answers to on the shared proxy network.
+managed_web_alias() { printf 'web-%s' "$1"; }
+
+# Ensure the shared proxy network exists (tenant web containers and Caddy both join it).
+managed_proxy_net() {
+  docker network inspect "$MANAGED_PROXY_NET" >/dev/null 2>&1 || \
+    docker network create "$MANAGED_PROXY_NET" >/dev/null 2>&1 || true
+}
+
+# managed_proxy_render -- write the shared Caddyfile from every tenant mapping: a global block, then
+# one site block per tenant domain, each routed to that tenant's own web container. No Docker here,
+# so it is unit-testable on its own.
+managed_proxy_render() {
+  mkdir -p -- "$MANAGED_PROXY_DIR/sites"
+  local email; email=$(env_get ACME_EMAIL "")
+  {
+    printf '{\n'
+    [[ -n $email ]] && printf '\temail %s\n' "$email"
+    printf '}\n\n'
+    local f slug domain alias
+    for f in "$MANAGED_PROXY_DIR"/sites/*.domain; do
+      [[ -e $f ]] || continue
+      slug=$(basename -- "$f" .domain)
+      domain=$(head -n1 -- "$f" 2>/dev/null | tr -d '[:space:]')
+      [[ $domain =~ ^[A-Za-z0-9.-]{3,253}$ ]] || continue
+      alias=$(managed_web_alias "$slug")
+      printf '%s {\n\treverse_proxy %s:8080\n\tencode zstd gzip\n\theader -Server\n}\n\n' "$domain" "$alias"
+    done
+  } >"$MANAGED_PROXY_DIR/Caddyfile.tmp"
+  mv -f "$MANAGED_PROXY_DIR/Caddyfile.tmp" "$MANAGED_PROXY_DIR/Caddyfile"
+}
+
+# (Re)write the shared Caddyfile from every tenant mapping, create the proxy stack if needed, and
+# reload Caddy in place (no downtime for the other tenants).
+managed_proxy_sync() {
+  require_docker
+  managed_proxy_net
+  mkdir -p -- "$MANAGED_PROXY_DIR/sites"
+  local email; email=$(env_get ACME_EMAIL "")
+  local https_port http_port
+  https_port=$(env_get MANAGED_HTTPS_PORT 443); https_port=${https_port:-443}
+  http_port=$(env_get MANAGED_HTTP_PORT 80); http_port=${http_port:-80}
+
+  managed_proxy_render
+
+  # The shared Caddy compose: created once, reused. It owns the host's 80/443.
+  if [[ ! -f $MANAGED_PROXY_DIR/docker-compose.yml ]]; then
+    cat >"$MANAGED_PROXY_DIR/docker-compose.yml" <<EOF
+name: mb_proxy
+services:
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    ports:
+      - "${http_port}:80"
+      - "${https_port}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [ proxy ]
+networks:
+  proxy:
+    name: $MANAGED_PROXY_NET
+    external: true
+volumes:
+  caddy_data:
+  caddy_config:
+EOF
+    chown -R "$APP_UID:$APP_UID" -- "$MANAGED_PROXY_DIR" 2>/dev/null || true
+  fi
+
+  # Start it if it is not up; otherwise reload the config in place.
+  if [[ -z $(managed_proxy_compose ps -q caddy 2>/dev/null) ]]; then
+    managed_proxy_compose up -d 2>&1
+  else
+    managed_proxy_compose exec -w /etc/caddy caddy caddy reload --config /etc/caddy/Caddyfile 2>&1 \
+      || managed_proxy_compose up -d 2>&1   # reload failed (e.g. first domain) -> recreate
+  fi
+}
+
+# managed_web_up slug -- run (or refresh) the tenant's own web container, joined to BOTH the
+# tenant's private network (to reach its postgres/redis) and the shared proxy network (so Caddy can
+# reach it). It reuses the tenant's .env, so it shares the bot's database exactly like the bot does.
+managed_web_up() { # slug
+  local slug=$1 dir="$MANAGED_ROOT/$slug" alias image net
+  [[ -f $dir/.env ]] || { printf 'tenant %s is not provisioned\n' "$slug"; return 1; }
+  alias=$(managed_web_alias "$slug")
+  net="mb_${slug}_default"   # the tenant compose's default network
+  image=$(env_get WEB_IMAGE "speedvipbot-web:latest"); image=${image:-speedvipbot-web:latest}
+  # Build the web image once if it is missing (the seller host has the repo at $DIR).
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    docker build -t "$image" -f "$DIR/Dockerfile.web" "$DIR" >/dev/null 2>&1 \
+      || { printf 'could not build the website image\n'; return 1; }
+  fi
+  managed_proxy_net
+  docker rm -f "$alias" >/dev/null 2>&1 || true
+  # Start on the tenant network first (for DB), then attach the shared proxy network with the alias.
+  docker run -d --name "$alias" --restart unless-stopped \
+    --env-file "$dir/.env" \
+    -e POSTGRES_HOST=postgres -e POSTGRES_PORT=5432 -e REDIS_HOST=redis -e REDIS_PORT=6379 \
+    --network "$net" \
+    --label "mb.slug=$slug" \
+    "$image" >/dev/null 2>&1 || { printf 'could not start the website container\n'; return 1; }
+  docker network connect --alias "$alias" "$MANAGED_PROXY_NET" "$alias" >/dev/null 2>&1 || true
+  return 0
+}
+
+managed_web_down() { # slug
+  docker rm -f "$(managed_web_alias "$1")" >/dev/null 2>&1 || true
+}
+
+# managed_site_set slug domain -- point a tenant's website at `domain` and get its certificate.
+managed_site_set() { # slug domain
+  local slug=$1 domain=$2 out dir="$MANAGED_ROOT/$slug"
+  [[ $domain =~ ^[A-Za-z0-9.-]{3,253}$ ]] || { printf 'bad domain'; return 1; }
+  # Record the public address in the tenant's env so its web container links to https://domain.
+  if [[ -f $dir/.env ]]; then
+    sed -i '/^SITE_URL=/d' "$dir/.env"
+    printf 'SITE_URL=https://%s\n' "$domain" >>"$dir/.env"
+  fi
+  out=$(managed_web_up "$slug" 2>&1) || { printf '%s' "$out"; return 1; }
+  mkdir -p -- "$MANAGED_PROXY_DIR/sites"
+  printf '%s\n' "$domain" >"$MANAGED_PROXY_DIR/sites/$slug.domain"
+  chown "$APP_UID:$APP_UID" -- "$MANAGED_PROXY_DIR/sites/$slug.domain" 2>/dev/null || true
+  out=$(managed_proxy_sync 2>&1) || { printf '%s' "$out"; return 1; }
+  return 0
+}
+
+managed_site_off() { # slug
+  local slug=$1
+  rm -f -- "$MANAGED_PROXY_DIR/sites/$slug.domain"
+  managed_web_down "$slug"
+  managed_proxy_sync >/dev/null 2>&1 || true
+  managed_site_write "$slug" '{"state":"","domain":""}'
+}
+
+# managed_site_write slug json -- the durable site-status file the bot reads for this tenant.
+managed_site_write() { # slug json
+  mkdir -p -- "$MANAGED_CTL/sites-status"
+  local tmp="$MANAGED_CTL/sites-status/.$1.tmp"
+  printf '%s\n' "$2" >"$tmp"
+  chown "$APP_UID:$APP_UID" -- "$tmp" 2>/dev/null || true
+  mv -f -- "$tmp" "$MANAGED_CTL/sites-status/$1.json"
+}
+
+# managed_site_state slug domain -- "STATE|ISSUER|EXPIRY" for a tenant domain, checked against the
+# shared proxy on 443 with the domain as SNI (same method as the single-site web_cert_state).
+managed_site_state() { # slug domain
+  local domain=$1 port issuer expiry text
+  port=$(env_get MANAGED_HTTPS_PORT 443); port=${port:-443}
+  command -v openssl >/dev/null 2>&1 || { printf 'unknown||\n'; return 0; }
+  text=$(printf '' | timeout 15 openssl s_client -connect "127.0.0.1:$port" -servername "$domain" 2>/dev/null \
+    | openssl x509 -noout -issuer -enddate 2>/dev/null) || text=""
+  [[ -n $text ]] || { printf 'none||\n'; return 0; }
+  issuer=$(printf '%s\n' "$text" | sed -n 's/^issuer=//p' | sed 's/.*CN *= *//; s/,.*//' | head -n1)
+  expiry=$(printf '%s\n' "$text" | sed -n 's/^notAfter=//p' | head -n1)
+  if printf '%s' "$issuer" | grep -qi "caddy local"; then
+    printf 'internal|%s|%s\n' "$issuer" "$expiry"
+  else
+    printf 'ok|%s|%s\n' "$issuer" "$expiry"
+  fi
+}
+
+# managed_site_report slug domain -- wait briefly for the certificate, then one `site=` line for the
+# bot (parsed on the bot side, same shape as the single-site cert line).
+managed_site_report() { # slug domain
+  local slug=$1 domain=$2 waited=0 state issuer expiry reason line
+  while :; do
+    IFS='|' read -r state issuer expiry <<<"$(managed_site_state "$slug" "$domain")"
+    [[ $state == ok ]] && break
+    (( waited >= 120 )) && break
+    sleep 5; waited=$((waited + 5))
+  done
+  case $state in
+    ok) line="site=ok domain=$domain issuer=${issuer:-?} until=${expiry:-?}"
+        managed_site_write "$slug" "{\"state\":\"ok\",\"domain\":\"$domain\",\"issuer\":\"$(json_escape "${issuer:-}")\",\"until\":\"$(json_escape "${expiry:-}")\",\"at\":$(date +%s)}" ;;
+    internal|none)
+      reason=$(managed_proxy_compose logs --tail 400 caddy 2>/dev/null \
+        | grep -iE "could not get certificate|challenge failed|no solvers|urn:ietf:params:acme|timeout|connection refused" \
+        | tail -n1 | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-200)
+      line="site=$state domain=$domain reason=${reason:-unknown}"
+      managed_site_write "$slug" "{\"state\":\"$state\",\"domain\":\"$domain\",\"reason\":\"$(json_escape "${reason:-unknown}")\",\"at\":$(date +%s)}" ;;
+    *) line="site=unknown domain=$domain"
+       managed_site_write "$slug" "{\"state\":\"unknown\",\"domain\":\"$domain\",\"at\":$(date +%s)}" ;;
+  esac
+  printf '%s\n' "$line"
 }
 
 managed_state() { # slug -> running|stopped|error|missing
@@ -930,6 +1141,19 @@ agent_managed() {
       stop)    out=$(managed_compose "$slug" stop 2>&1) || rc=$? ;;
       restart) out=$(managed_compose "$slug" restart 2>&1 || managed_compose "$slug" up -d 2>&1) || rc=$? ;;
       remove)  managed_remove "$slug"; managed_write_status "$slug" removed; managed_result "$id" '{"ok":true}'; continue ;;
+      site_set)
+        local sdomain; sdomain=$(json_string domain "$body")
+        out=$(managed_site_set "$slug" "$sdomain" 2>&1)
+        if [[ $? -eq 0 ]]; then
+          managed_result "$id" "{\"ok\":true,\"site\":\"$(json_escape "$(managed_site_report "$slug" "$sdomain")")\"}"
+        else
+          managed_result "$id" "{\"ok\":false,\"error\":\"$(json_escape "$(printf '%s' "$out" | tail -c 400)")\"}"
+        fi
+        continue ;;
+      site_off)
+        managed_site_off "$slug"
+        managed_result "$id" '{"ok":true,"site":"site=off"}'
+        continue ;;
       logs)    out=$(managed_compose "$slug" logs --no-color --tail "$(json_number tail "$body")" bot worker 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tail -c 3000) || rc=$?
                managed_write_status "$slug" "$(managed_state "$slug")" "" "$out"
                managed_result "$id" "{\"ok\":true,\"logs\":\"$(json_escape "$out")\"}"; continue ;;

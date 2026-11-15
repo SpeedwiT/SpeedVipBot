@@ -44,6 +44,7 @@ class WebsiteForm(StatesGroup):
     port = State()  # website exposed port
     tunnel = State()  # cloudflare tunnel token
     cf_domain = State()  # automatic cloudflare: domain
+    managed_domain = State()  # hosted tenant: website domain on the provider's server
     cf_token = State()  # automatic cloudflare: API token
     google_id = State()  # google oauth client id
     google_secret = State()  # google oauth client secret
