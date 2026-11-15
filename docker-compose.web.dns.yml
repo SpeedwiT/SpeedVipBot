@@ -1,0 +1,31 @@
+# DNS-01 HTTPS overlay: a Caddy built with the Cloudflare DNS module that obtains the certificate
+# over DNS (no ports 80/443) and serves the site on HTTPS_ALT_PORT. Selected by the CLI when
+# WEB_TLS_MODE=dns. Use it on a server whose 80/443 are busy.
+
+services:
+  caddy-dns:
+    build:
+      context: .
+      dockerfile: Dockerfile.caddy-dns
+    image: speedvipbot-caddy-dns:latest
+    profiles: ["dns"]
+    env_file: .env
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:-}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+      CF_API_TOKEN: ${CF_API_TOKEN:-}
+      HTTPS_ALT_PORT: ${HTTPS_ALT_PORT:-2083}
+    ports:
+      - "${HTTPS_ALT_PORT:-2083}:${HTTPS_ALT_PORT:-2083}"
+    volumes:
+      - ./web/deploy/Caddyfile.dns:/etc/caddy/Caddyfile:ro
+      - caddy_dns_data:/data
+      - caddy_dns_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  caddy_dns_data:
+  caddy_dns_config:

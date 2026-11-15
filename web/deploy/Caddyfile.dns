@@ -1,0 +1,22 @@
+# HTTPS for the SpeedShop website via the DNS-01 ACME challenge.
+#
+# Use this when ports 80 and 443 are already taken (e.g. by VPN panels), so HTTP-01 and TLS-ALPN-01
+# cannot run. Caddy proves domain ownership through a Cloudflare DNS TXT record — no inbound ports
+# are needed for the challenge — and then serves HTTPS on HTTPS_ALT_PORT (a free port).
+#
+# Point the domain at this server. Behind Cloudflare's proxy (orange cloud) use one of Cloudflare's
+# HTTPS ports (443, 2053, 2083, 2087, 2096, 8443) as HTTPS_ALT_PORT so the public still reaches it on
+# 443; direct (grey cloud) the site is reached at https://SITE_DOMAIN:HTTPS_ALT_PORT.
+
+{
+	email {$ACME_EMAIL}
+	# Obtain every certificate through Cloudflare DNS; no port 80/443 challenge is attempted.
+	acme_dns cloudflare {$CF_API_TOKEN}
+}
+
+# Serve the site on the alternate HTTPS port. Caddy still gets a real certificate for SITE_DOMAIN.
+{$SITE_DOMAIN}:{$HTTPS_ALT_PORT} {
+	encode zstd gzip
+	reverse_proxy web:8080
+	header -Server
+}

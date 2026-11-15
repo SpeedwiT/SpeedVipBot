@@ -150,10 +150,10 @@ def send_restart(app: App, target: str) -> str:
 def send_web(app: App, cmd: str, arg: str = "", token: str = "") -> str:
     """Ask `vipbot agent` to run a `vipbot web` command on the host (install/manage the website).
 
-    `cmd` is one of up|down|restart|status|cert|domain|cf|port|tunnel; `arg` carries the domain/port/token and
+    `cmd` is one of up|down|restart|status|cert|domain|dns|cf|port|tunnel; `arg` carries the domain/port/token and
     `token` carries a Cloudflare API token for `cf`. Returns the request id. Raises OSError when the control
     directory is not writable."""
-    if cmd not in ("up", "down", "restart", "status", "cert", "domain", "cf", "port", "tunnel"):
+    if cmd not in ("up", "down", "restart", "status", "cert", "domain", "dns", "cf", "port", "tunnel"):
         raise ValueError(cmd)
     request_id = secrets.token_hex(6)
     directory = control_dir(app)

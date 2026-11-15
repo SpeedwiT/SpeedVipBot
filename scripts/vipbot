@@ -731,6 +731,14 @@ agent_web() {
     tunnel)
       [[ -n $arg ]] || { agent_status "$id" web failed "" "" "" "no token"; return 0; }
       out=$(web_set_tunnel "$arg" 2>&1 && web_up 2>&1) ;;
+    dns)
+      # arg is "domain port"; token is the Cloudflare API token.
+      local dns_domain dns_port
+      dns_domain=${arg%% *}; dns_port=${arg##* }
+      [[ $dns_domain == "$dns_port" ]] && dns_port=2083
+      [[ $dns_domain =~ ^[A-Za-z0-9.-]{3,253}$ ]] || { agent_status "$id" web failed "" "" "" "bad domain"; return 0; }
+      [[ -n $token ]] || { agent_status "$id" web failed "" "" "" "no cloudflare token"; return 0; }
+      out=$(web_set_dns "$dns_domain" "$token" "$dns_port" 2>&1 && web_up 2>&1) ;;
     *) agent_status "$id" web failed "" "" "" "unknown web command"; return 0 ;;
   esac
   rc=$?
@@ -3111,7 +3119,7 @@ main_menu() {
 
 # ----------------------------------------------------------------- website (SpeedShop)
 
-WEB_SERVICES=(web caddy cloudflared)
+WEB_SERVICES=(web caddy caddy-dns cloudflared)
 
 # port_in_use PORT -- true when something is already listening on the host TCP PORT.
 port_in_use() {
@@ -3146,6 +3154,11 @@ web_compose() {
       fi
       ;;
     tunnel) profiles=(--profile tunnel) ;;
+    dns)
+      # DNS-01 certificate on an alternate HTTPS port; works when 80/443 are busy.
+      profiles=(--profile dns)
+      files+=(-f "$DIR/docker-compose.web.dns.yml")
+      ;;
     *) files+=(-f "$DIR/docker-compose.web.ports.yml") ;;  # plain mode: publish the port on the host
   esac
   docker compose --project-directory "$DIR" "${files[@]}" "${profiles[@]}" "$@"
@@ -3196,8 +3209,13 @@ web_dns_ips() {
 # 127.0.0.1 with the domain as SNI, so it tests what Caddy actually holds without depending on the
 # DNS or on the firewall letting us back in to our own address.
 web_cert_state() {
-  local domain=$1 port issuer expiry text
-  port=$(env_get HTTPS_PORT 443)
+  local domain=$1 port issuer expiry text mode
+  mode=$(env_get WEB_TLS_MODE none)
+  if [[ $mode == dns ]]; then
+    port=$(env_get HTTPS_ALT_PORT 2083)
+  else
+    port=$(env_get HTTPS_PORT 443)
+  fi
   command -v openssl >/dev/null 2>&1 || { printf 'unknown||\n'; return 0; }
   text=$(printf '' | timeout 15 openssl s_client -connect "127.0.0.1:$port" -servername "$domain" 2>/dev/null \
     | openssl x509 -noout -issuer -enddate 2>/dev/null) || text=""
@@ -3379,9 +3397,12 @@ web_up() {
       local https_port
       https_port=$(env_get HTTPS_PORT 443)
       if port_in_use "$https_port" && ! web_compose ps caddy 2>/dev/null | grep -q caddy; then
-        err "Port $https_port (HTTPS) is already in use, so the certificate server (Caddy) cannot start."
-        warn "Free port $https_port, or use a Cloudflare tunnel instead (no open ports):"
-        warn "  vipbot web tunnel <token>"
+        err "Port $https_port (HTTPS) is already in use (e.g. by a VPN panel), so standard HTTPS cannot start."
+        warn "Two ways to still get a valid certificate without freeing the port:"
+        warn "  • DNS-01 (Let's Encrypt via Cloudflare DNS, serves on another port):"
+        warn "      vipbot web dns <domain> <cloudflare-api-token> [port]"
+        warn "  • Cloudflare tunnel (no open ports at all):"
+        warn "      vipbot web cf <domain> [api-token]"
         return 1
       fi
       if port_in_use "$(env_get HTTP_PORT 80)"; then
@@ -3403,6 +3424,24 @@ web_up() {
       fi
       ;;
     tunnel) web_compose up -d cloudflared || warn "Cloudflare tunnel did not start." ;;
+    dns)
+      local cf_token; cf_token=$(env_get CF_API_TOKEN "")
+      if [[ -z $cf_token ]]; then
+        err "No Cloudflare API token set. Run: vipbot web dns <domain> <token> [port]"
+        return 1
+      fi
+      info "Building the DNS-capable certificate server (first time can take a couple of minutes)..."
+      web_compose build caddy-dns || { warn "Could not build the DNS certificate server."; return 1; }
+      if ! web_compose up -d caddy-dns; then
+        warn "The DNS certificate server did not start. Check: vipbot web logs caddy-dns"
+        return 1
+      fi
+      local dns_domain; dns_domain=$(env_get SITE_DOMAIN "")
+      if [[ -n $dns_domain ]] && ! web_cert_wait "$dns_domain" 150; then
+        warn "The website is running, but the certificate is not in place yet."
+        return 1
+      fi
+      ;;
   esac
   ok "Website is up. Address: $(web_url)"
   info "Manage it from the bot: admin panel -> Website."
@@ -3476,6 +3515,26 @@ web_set_domain() {
   # is worth saying now rather than after a two-minute wait.
   web_preflight "$domain" || warn "Fix the above first, otherwise the certificate cannot be issued."
   info "The certificate is obtained automatically; if port 80 is busy it is issued over port 443 instead."
+}
+
+# web_set_dns DOMAIN CF_API_TOKEN [PORT] -- HTTPS via the DNS-01 challenge, for a server whose 80/443
+# are busy. Caddy proves ownership through Cloudflare DNS (no ports) and serves on PORT (default 2083,
+# a Cloudflare HTTPS port). Behind Cloudflare's proxy the public still reaches it on 443.
+web_set_dns() {
+  local domain=${1:-} token=${2:-} port=${3:-2083}
+  [[ -n $domain ]] || die "Usage: vipbot web dns <domain> <cloudflare-api-token> [port]"
+  [[ -n $token ]] || die "A Cloudflare API token (DNS edit permission for the domain) is required."
+  [[ $port =~ ^[0-9]{2,5}$ ]] || die "Port must be a number (try 2083, 2053, 2087, 2096, 8443, or 443)."
+  domain=${domain#http://}; domain=${domain#https://}; domain=${domain%%/*}
+  env_set SITE_DOMAIN "$domain" || die "Could not write SITE_DOMAIN to .env"
+  env_set CF_API_TOKEN "$token" || die "Could not write CF_API_TOKEN to .env"
+  env_set HTTPS_ALT_PORT "$port" || true
+  env_set SITE_URL "https://$domain$([[ $port == 443 ]] || printf ':%s' "$port")" || true
+  env_set WEB_TLS_MODE dns || true
+  ok "Domain set to $domain (HTTPS via DNS-01 on port $port — works even when 80/443 are busy)."
+  info "Point $domain at this server. For a public :443, put it behind Cloudflare's proxy with"
+  info "port $port as the origin, or open port $port and use https://$domain:$port directly."
+  info "Then run: vipbot web up"
 }
 
 web_set_tunnel() {
@@ -3621,6 +3680,10 @@ action_web() {
       web_up
       ;;
     tunnel) web_set_tunnel "$@" ;;
+    dns)
+      web_set_dns "$@"
+      web_up
+      ;;
     cf)
       web_set_cf "$@"
       web_up
@@ -3633,7 +3696,7 @@ action_web() {
         web_url
       fi
       ;;
-    *) die "Unknown web command: $sub (use: install|up|down|restart|status|cert|logs|domain|cf|tunnel|port|url)" ;;
+    *) die "Unknown web command: $sub (use: install|up|down|restart|status|cert|logs|domain|dns|cf|tunnel|port|url)" ;;
   esac
 }
 

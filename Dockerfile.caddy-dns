@@ -1,0 +1,12 @@
+# Caddy with the Cloudflare DNS module, for the DNS-01 ACME challenge.
+#
+# The stock caddy image can only do HTTP-01 (port 80) and TLS-ALPN-01 (port 443). When a server's
+# 80 and 443 are both taken (e.g. by VPN panels), neither works, and DNS-01 is the only way to get a
+# Let's Encrypt certificate. DNS-01 proves domain ownership through a DNS TXT record, so it needs no
+# inbound ports at all — only a Cloudflare API token that can edit the domain's DNS.
+FROM caddy:2.8-builder AS builder
+RUN xcaddy build \
+    --with github.com/caddy-dns/cloudflare
+
+FROM caddy:2.8-alpine
+COPY --from=builder /usr/bin/caddy /usr/bin/caddy

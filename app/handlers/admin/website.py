@@ -43,7 +43,7 @@ Event = Message | CallbackQuery
 
 
 class WebCB(CallbackData, prefix="web"):
-    action: str  # home|price|info|code|gencode|url|buy|up|down|cert|setdomain|setport|settunnel|setcf|panel|google|mdomain|moff|mrefresh
+    action: str  # home|price|info|code|gencode|url|buy|up|down|cert|setdomain|setport|settunnel|setcf|setdns|panel|google|mdomain|moff|mrefresh
 
 
 async def _site_url(app: App) -> str:
@@ -174,6 +174,7 @@ async def show_home(event: Event, app: App, note: str = "") -> None:
         kb.row(blue(t.BTN_DOMAIN, WebCB(action="setdomain")), blue(t.BTN_PORT, WebCB(action="setport")))
         kb.row(blue(t.BTN_CF, WebCB(action="setcf")))
         kb.row(blue(t.BTN_TUNNEL, WebCB(action="settunnel")))
+        kb.row(blue(t.BTN_DNS, WebCB(action="setdns")))
         kb.row(blue(t.BTN_CERT, WebCB(action="cert")))
         text += _cert_block(app)
     if vendor or enabled:
@@ -184,6 +185,52 @@ async def show_home(event: Event, app: App, note: str = "") -> None:
     kb.back(AdminCB(section="home"))
     body = f"{note}\n\n{text}" if note else text
     await render(event, app, body, kb.markup())
+
+
+@router.callback_query(WebCB.filter(F.action == "setdns"))
+async def cb_setdns(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    if not updater.agent_installed(app):
+        await render(call, app, t.NO_AGENT, Kb().back(WebCB(action="home")).markup())
+        return
+    await state.set_state(WebsiteForm.dns_domain)
+    await render(call, app, t.ASK_DNS_DOMAIN, Kb().back(WebCB(action="home")).markup())
+
+
+@router.message(WebsiteForm.dns_domain, F.text, NOT_COMMAND)
+async def msg_dns_domain(message: Message, app: App, state: FSMContext) -> None:
+    domain = (message.text or "").strip().lower().removeprefix("http://").removeprefix("https://").split("/")[0]
+    if not domain or " " in domain or "." not in domain:
+        await message.answer(t.BAD_DOMAIN)
+        return
+    await state.update_data(dns_domain=domain)
+    await state.set_state(WebsiteForm.dns_token)
+    await render(message, app, t.ASK_DNS_TOKEN, Kb().back(WebCB(action="home")).markup())
+
+
+@router.message(WebsiteForm.dns_token, F.text, NOT_COMMAND)
+async def msg_dns_token(message: Message, app: App, state: FSMContext) -> None:
+    token = (message.text or "").strip()
+    with __import__("contextlib").suppress(Exception):
+        await message.delete()  # the message carried a secret
+    if len(token) < 10:
+        await render(message, app, t.ASK_DNS_TOKEN, Kb().back(WebCB(action="home")).markup())
+        return
+    await state.update_data(dns_token=token)
+    await state.set_state(WebsiteForm.dns_port)
+    await render(message, app, t.ASK_DNS_PORT, Kb().back(WebCB(action="home")).markup())
+
+
+@router.message(WebsiteForm.dns_port, F.text, NOT_COMMAND)
+async def msg_dns_port(message: Message, app: App, state: FSMContext) -> None:
+    raw = (message.text or "").strip()
+    port = "2083" if raw == "-" else raw
+    if not port.isdigit() or not (1 <= len(port) <= 5):
+        await message.answer(t.BAD_DNS_PORT)
+        return
+    data = await state.get_data()
+    await state.clear()
+    _web_send(app, "dns", f"{data.get('dns_domain','')} {port}", token=str(data.get("dns_token", "")))
+    await show_home(message, app, t.DNS_SENT)
 
 
 @router.callback_query(WebCB.filter(F.action == "mdomain"))
@@ -391,11 +438,11 @@ async def msg_google_secret(message: Message, app: App, state: FSMContext) -> No
 
 # -------------------------------------------------- deploy controls (run `vipbot web` on the host)
 
-def _web_send(app: App, cmd: str, arg: str = "") -> bool:
+def _web_send(app: App, cmd: str, arg: str = "", token: str = "") -> bool:
     if not updater.agent_installed(app):
         return False
     try:
-        updater.send_web(app, cmd, arg)
+        updater.send_web(app, cmd, arg, token=token)
     except (OSError, ValueError):
         return False
     return True
