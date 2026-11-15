@@ -183,6 +183,15 @@ async def test_version_endpoint(server, app, session):
     assert data["ok"] and len(data["build"]) == 12
 
 
+async def test_version_endpoint_carries_release_notes(server, app, session):
+    from app.services.settings import K
+
+    await app.settings.set(K.UPDATE_NOTES, "قابلیت ارسال پیام به کانال\nرفع باگ وایرگارد")
+    item = await issue(app, session)
+    data = await (await server.post("/api/v1/version", json={"code": item.code})).json()
+    assert data["ok"] and "ارسال پیام به کانال" in data["notes"]
+
+
 async def test_rate_limit(server, app):
     for _ in range(licserver.RATE_LIMIT):
         await server.post("/api/v1/verify", json={"code": "x"})

@@ -168,3 +168,52 @@ async def test_auto_install_updates_when_enabled(app, bot, dirs, mock_session):
     done = [r for r in mock_session.requests if isinstance(r, SendMessage) and r.chat_id == 1000
             and ("به‌روزرسانی" in r.text or "نصب شد" in r.text or "آپدیت" in r.text)]
     assert done
+
+
+async def test_update_notification_shows_release_notes_and_a_direct_button(app, bot, dirs, mock_session):
+    """The creator's release notes reach the customer in the notification, with a one-tap update button."""
+    from aiogram.methods import SendMessage
+
+    from app.handlers.admin.updater import UpCB
+    from app.jobs.updater import update_watch
+    from app.texts import updater as t
+
+    control, _ = dirs
+    app.config = app.config.model_copy(update={"license_signing_key": None})  # a customer bot
+    import app.services.botlicense as bl
+    bl._vendor_keys.clear()
+    (control / "agent.json").write_text("{}")
+
+    await updater.send_request(app, "check", 0)
+    write_status(control, id=(await updater.pending(app))["id"], current="aaa1111", latest="bbb2222",
+                 changes="قابلیت ارسال پیام به کانال\nرفع باگ وایرگارد")
+    assert await update_watch({"app": app, "bot": bot}) is True
+
+    msg = [r for r in mock_session.requests if isinstance(r, SendMessage) and "نسخه‌ی جدید" in r.text][-1]
+    assert "قابلیت ارسال پیام به کانال" in msg.text and "رفع باگ وایرگارد" in msg.text
+    actions = {UpCB.unpack(b.callback_data).action for row in msg.reply_markup.inline_keyboard for b in row
+               if b.callback_data and b.callback_data.startswith("up:")}
+    assert "install" in actions   # the direct update button (self-hosted bot)
+
+
+async def test_managed_tenant_update_notification_uses_the_provider_button(app, bot, dirs, mock_session):
+    from aiogram.methods import SendMessage
+
+    from app.handlers.admin.updater import UpCB
+    from app.jobs.updater import update_watch
+    from app.texts import updater as t
+
+    control, _ = dirs
+    app.config = app.config.model_copy(update={"license_signing_key": None, "managed": True})
+    import app.services.botlicense as bl
+    bl._vendor_keys.clear()
+    (control / "agent.json").write_text("{}")
+
+    await updater.send_request(app, "check", 0)
+    write_status(control, id=(await updater.pending(app))["id"], current="aaa1111", latest="bbb2222")
+    assert await update_watch({"app": app, "bot": bot}) is True
+
+    msg = [r for r in mock_session.requests if isinstance(r, SendMessage) and "نسخه‌ی جدید" in r.text][-1]
+    actions = {UpCB.unpack(b.callback_data).action for row in msg.reply_markup.inline_keyboard for b in row
+               if b.callback_data and b.callback_data.startswith("up:")}
+    assert "provider" in actions   # a hosted tenant updates through its provider

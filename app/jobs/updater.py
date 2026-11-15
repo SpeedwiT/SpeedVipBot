@@ -28,7 +28,7 @@ async def update_watch(ctx: dict[str, Any]) -> bool:
             if await app.settings.get(K.UPDATE_AUTO_INSTALL) and not bl.is_vendor(app) and not updater.request_pending(app):
                 await start_auto_update(app, ctx["bot"], status.current, status.latest)
             else:
-                await notify_update_available(app, ctx["bot"], status.current, status.latest)
+                await notify_update_available(app, ctx["bot"], status.current, status.latest, status.changes)
         return True
     if request.get("action") != "update":
         return True
@@ -65,8 +65,9 @@ CHECK_THROTTLE_KEY = "vipbot:update:autocheck"
 CHECK_EVERY_HOURS = 6
 
 
-async def notify_update_available(app, bot, current: str, latest: str) -> int:
-    """Tell the admins a new version is available (once per build), with a button to the updater."""
+async def notify_update_available(app, bot, current: str, latest: str, changes: list[str] | None = None) -> int:
+    """Tell the admins a new version is available (once per build), with the release notes and a
+    direct update button (one tap: a hosted tenant asks its provider, a self-hosted bot confirms)."""
     if not latest:
         return 0
     try:
@@ -74,8 +75,21 @@ async def notify_update_available(app, bot, current: str, latest: str) -> int:
             return 0
     except Exception:
         pass
-    markup = Kb().row(green(t.BTN_UP_OPEN, AdminCB(section="updater"))).markup()
-    text = t.UPDATE_AVAILABLE.format(current=esc(current or "?"), latest=esc(latest))
+    notes = ""
+    if changes:
+        body = "".join(t.CHANGE_LINE.format(line=esc(fit(line, 90))) for line in changes[:15])
+        notes = t.UPDATE_AVAILABLE_NOTES.format(notes=body)
+    # A hosted tenant updates through its provider; a self-hosted bot opens the confirm screen.
+    action = "provider" if app.config.managed else "install"
+    from app.handlers.admin.updater import UpCB
+
+    markup = (
+        Kb()
+        .row(green(t.BTN_UP_NOW, UpCB(action=action)))
+        .row(green(t.BTN_UP_OPEN, AdminCB(section="updater")))
+        .markup()
+    )
+    text = t.UPDATE_AVAILABLE.format(current=esc(current or "?"), latest=esc(latest), notes=notes)
     sent = 0
     for admin_id in sorted(app.config.admin_ids):
         if await safe_send(bot, admin_id, text, markup) is not None:
