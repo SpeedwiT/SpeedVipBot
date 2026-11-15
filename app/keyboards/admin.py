@@ -22,6 +22,7 @@ from app.keyboards.common import AdminCB, AdminListCB, MenuCB
 from app.texts import admin as t
 from app.texts import diagnostics as diag_texts
 from app.texts import monitor as mon_texts
+from app.texts import channel_post as channel_post_texts
 from app.texts import common
 from app.ui.buttons import Kb, blue, green, red
 
@@ -54,6 +55,14 @@ class BroadcastCB(CallbackData, prefix="hb"):
 
     action: str
     id: int = 0
+
+
+class ChannelPostCB(CallbackData, prefix="cp"):
+    """Channel-post composer. action: home | add | target | clear | preview | send | editcontent |
+    back. arg carries a deep-link target key or "_url"."""
+
+    action: str
+    arg: str = ""
 
 
 class SettingsCB(CallbackData, prefix="hs"):
@@ -177,6 +186,7 @@ def admin_home(*, vendor: bool = False, creator: bool = False) -> InlineKeyboard
         .row(b(t.BTN_REFERRAL, "referral"))
         .row(b(t.BTN_TICKETS, "tickets"), b(t.BTN_AI, "ai"))
         .row(b(t.BTN_TUTORIALS, "tutorials"), b(t.BTN_BROADCAST, "broadcast"))
+        .row(b(channel_post_texts.BTN_CHANNEL_POST, "channelpost"))
         .row(b(t.BTN_FORCE_JOIN, "force_join"), b(t.BTN_EMOJI, "emoji"))
         .row(b(t.BTN_THEME, "theme"), b(t.BTN_SETTINGS, "settings"))
         .row(b(t.BTN_ADMINS, "admins"), b(bl.BTN_BL_STATUS, "botlicense"))

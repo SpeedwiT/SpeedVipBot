@@ -1,0 +1,292 @@
+"""Channel-post composer: build a post (text or photo + caption) with inline "glass" buttons and
+send it to a channel the bot administers.
+
+Each button is either a deep link into a bot section (``t.me/<bot>?start=go-<target>`` — a reader who
+taps it in the channel is taken straight into that section) or a custom URL. The draft lives in the
+FSM state; nothing is persisted until it is sent.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+
+from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramAPIError
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+
+from app.core.context import App
+from app.filters import IsAdmin, IsPrivate
+from app.keyboards.admin import ChannelPostCB
+from app.keyboards.common import AdminCB
+from app.services import deeplink
+from app.services.settings import K
+from app.states.admin import AdminShell
+from app.texts import channel_post as t
+from app.ui.buttons import Kb, blue, green, red
+from app.ui.screen import render
+from app.utils.text import esc
+
+logger = logging.getLogger(__name__)
+
+router = Router(name="admin.channel_post")
+router.message.filter(IsAdmin(), IsPrivate())
+router.callback_query.filter(IsAdmin(), IsPrivate())
+
+MAX_BUTTONS = 8
+NOT_COMMAND = ~F.text.startswith("/")
+
+
+# ---------------------------------------------------------------- draft helpers
+
+
+def _buttons(data: dict) -> list[dict]:
+    return list(data.get("cp_buttons") or [])
+
+
+async def _bot_username(app: App, bot: Bot) -> str:
+    name = str(await app.settings.get(K.BOT_USERNAME) or "").lstrip("@")
+    if not name:
+        with contextlib.suppress(Exception):
+            name = (await bot.me()).username or ""
+    return name
+
+
+def _button_url(username: str, button: dict) -> str:
+    """The URL a glass button carries: a deep link into a section, or a custom URL."""
+    if button.get("url"):
+        return str(button["url"])
+    return f"https://t.me/{username}?start={deeplink.payload_for(button['target'])}"
+
+
+async def _markup(app: App, bot: Bot, data: dict) -> InlineKeyboardMarkup | None:
+    buttons = _buttons(data)
+    if not buttons:
+        return None
+    username = await _bot_username(app, bot)
+    kb = Kb()
+    for b in buttons:
+        kb.row(blue(b["label"], url=_button_url(username, b)))
+    return kb.markup()
+
+
+def _target_label(button: dict) -> str:
+    if button.get("url"):
+        return button["url"]
+    return deeplink.TARGETS.get(button["target"], button["target"])
+
+
+async def show_builder(event: Message | CallbackQuery, app: App, state) -> None:
+    data = await state.get_data()
+    channel = esc(str(data.get("cp_channel_title") or data.get("cp_channel") or "—"))
+    content = t.CONTENT_PHOTO if data.get("cp_photo") else t.CONTENT_TEXT
+    buttons = _buttons(data)
+    if buttons:
+        lines = "\n".join(
+            t.BUTTON_LINE.format(i=i, label=esc(b["label"]), target=esc(_target_label(b)))
+            for i, b in enumerate(buttons, 1)
+        )
+    else:
+        lines = t.NO_BUTTONS
+    text = t.BUILDER.format(channel=channel, content=content, buttons=f"\n{lines}" if buttons else lines)
+    kb = Kb()
+    if len(buttons) < MAX_BUTTONS:
+        kb.row(green(t.BTN_ADD, ChannelPostCB(action="add")))
+    if buttons:
+        kb.row(red(t.BTN_CLEAR, ChannelPostCB(action="clear")))
+    kb.row(blue(t.BTN_PREVIEW, ChannelPostCB(action="preview")), green(t.BTN_SEND, ChannelPostCB(action="send")))
+    kb.row(blue(t.BTN_EDIT_CONTENT, ChannelPostCB(action="editcontent")))
+    kb.back(AdminCB(section="home"))
+    await render(event, app, text, kb.markup())
+
+
+# ---------------------------------------------------------------- entry + channel
+
+
+@router.callback_query(AdminCB.filter(F.section == "channelpost"))
+@router.callback_query(ChannelPostCB.filter(F.action == "home"))
+async def cb_home(call: CallbackQuery, app: App, state) -> None:
+    await state.set_state(AdminShell.ChannelPost.channel)
+    await render(call, app, t.HOME, Kb().back(AdminCB(section="home")).markup())
+
+
+async def _resolve_channel(bot: Bot, ref) -> tuple[int, str] | None:
+    """Return (chat_id, title) when the bot can post to `ref`, else None.
+
+    `ref` is a forwarded message's chat, a @username, or a -100… id."""
+    try:
+        chat = await bot.get_chat(ref)
+        member = await bot.get_chat_member(chat.id, (await bot.me()).id)
+    except TelegramAPIError:
+        return None
+    status = getattr(member, "status", "")
+    can_post = getattr(member, "can_post_messages", None)
+    if status not in ("administrator", "creator"):
+        return None
+    if status == "administrator" and can_post is False:
+        return None
+    return chat.id, chat.title or (chat.username and f"@{chat.username}") or str(chat.id)
+
+
+@router.message(AdminShell.ChannelPost.channel)
+async def msg_channel(message: Message, app: App, state, bot: Bot) -> None:
+    ref: object | None = None
+    if message.forward_from_chat is not None:
+        ref = message.forward_from_chat.id
+    elif message.text:
+        ref = message.text.strip()
+    if ref is None:
+        await message.answer(t.BAD_CHANNEL)
+        return
+    resolved = await _resolve_channel(bot, ref)
+    if resolved is None:
+        await message.answer(t.BAD_CHANNEL)
+        return
+    chat_id, title = resolved
+    await state.update_data(cp_channel=chat_id, cp_channel_title=title)
+    await state.set_state(AdminShell.ChannelPost.content)
+    await message.answer(t.ASK_CONTENT.format(channel=esc(title)))
+
+
+# ---------------------------------------------------------------- content
+
+
+@router.callback_query(ChannelPostCB.filter(F.action == "editcontent"))
+async def cb_edit_content(call: CallbackQuery, app: App, state) -> None:
+    data = await state.get_data()
+    await state.set_state(AdminShell.ChannelPost.content)
+    await render(call, app, t.ASK_CONTENT.format(channel=esc(str(data.get("cp_channel_title") or "—"))),
+                 Kb().back(ChannelPostCB(action="back")).markup())
+
+
+@router.message(AdminShell.ChannelPost.content)
+async def msg_content(message: Message, app: App, state) -> None:
+    if message.photo:
+        await state.update_data(
+            cp_photo=message.photo[-1].file_id,
+            cp_text=message.html_text if message.caption else "",
+        )
+    elif message.text:
+        await state.update_data(cp_photo=None, cp_text=message.html_text)
+    else:
+        await message.answer(t.CONTENT_EMPTY)
+        return
+    await show_builder(message, app, state)
+
+
+@router.callback_query(ChannelPostCB.filter(F.action == "back"))
+async def cb_back(call: CallbackQuery, app: App, state) -> None:
+    await state.set_state(None)
+    await show_builder(call, app, state)
+
+
+# ---------------------------------------------------------------- buttons
+
+
+@router.callback_query(ChannelPostCB.filter(F.action == "add"))
+async def cb_add(call: CallbackQuery, app: App, state) -> None:
+    if len(_buttons(await state.get_data())) >= MAX_BUTTONS:
+        await call.answer(t.MAX_BUTTONS, show_alert=True)
+        return
+    await state.set_state(AdminShell.ChannelPost.button_label)
+    await render(call, app, t.ASK_LABEL, Kb().back(ChannelPostCB(action="back")).markup())
+
+
+@router.message(AdminShell.ChannelPost.button_label, F.text, NOT_COMMAND)
+async def msg_label(message: Message, app: App, state) -> None:
+    label = (message.text or "").strip()
+    if len(label) > 64:
+        await message.answer(t.LABEL_TOO_LONG)
+        return
+    await state.update_data(cp_label=label)
+    await state.set_state(AdminShell.ChannelPost.button_target)
+    kb = Kb()
+    for key, lbl in deeplink.TARGETS.items():
+        kb.row(blue(lbl, ChannelPostCB(action="target", arg=key)))
+    kb.row(green(t.BTN_TARGET_CUSTOM, ChannelPostCB(action="target", arg="_url")))
+    kb.back(ChannelPostCB(action="back"))
+    await render(message, app, t.ASK_TARGET.format(label=esc(label)), kb.markup())
+
+
+@router.callback_query(ChannelPostCB.filter(F.action == "target"))
+async def cb_target(call: CallbackQuery, callback_data: ChannelPostCB, app: App, state) -> None:
+    data = await state.get_data()
+    label = str(data.get("cp_label") or "")
+    if callback_data.arg == "_url":
+        await state.set_state(AdminShell.ChannelPost.button_url)
+        await render(call, app, t.ASK_URL, Kb().back(ChannelPostCB(action="back")).markup())
+        return
+    if not deeplink.is_target(callback_data.arg):
+        await call.answer()
+        return
+    buttons = _buttons(data)
+    buttons.append({"label": label, "target": callback_data.arg})
+    await state.update_data(cp_buttons=buttons, cp_label=None)
+    await state.set_state(None)
+    await call.answer(t.BUTTON_ADDED.format(label=label))
+    await show_builder(call, app, state)
+
+
+@router.message(AdminShell.ChannelPost.button_url, F.text, NOT_COMMAND)
+async def msg_url(message: Message, app: App, state) -> None:
+    url = (message.text or "").strip()
+    if not (url.startswith("http://") or url.startswith("https://")) or " " in url or len(url) > 256:
+        await message.answer(t.BAD_URL)
+        return
+    data = await state.get_data()
+    buttons = _buttons(data)
+    buttons.append({"label": str(data.get("cp_label") or ""), "url": url})
+    await state.update_data(cp_buttons=buttons, cp_label=None)
+    await state.set_state(None)
+    await show_builder(message, app, state)
+
+
+@router.callback_query(ChannelPostCB.filter(F.action == "clear"))
+async def cb_clear(call: CallbackQuery, app: App, state) -> None:
+    await state.update_data(cp_buttons=[])
+    await call.answer(t.BUTTONS_CLEARED)
+    await show_builder(call, app, state)
+
+
+# ---------------------------------------------------------------- preview + send
+
+
+async def _send_post(bot: Bot, app: App, chat_id: int, data: dict) -> None:
+    markup = await _markup(app, bot, data)
+    text = str(data.get("cp_text") or "")
+    if data.get("cp_photo"):
+        await bot.send_photo(chat_id, data["cp_photo"], caption=text or None, reply_markup=markup)
+    else:
+        await bot.send_message(chat_id, text, reply_markup=markup, disable_web_page_preview=False)
+
+
+@router.callback_query(ChannelPostCB.filter(F.action == "preview"))
+async def cb_preview(call: CallbackQuery, app: App, state, bot: Bot) -> None:
+    data = await state.get_data()
+    if not (data.get("cp_text") or data.get("cp_photo")):
+        await call.answer(t.CONTENT_EMPTY, show_alert=True)
+        return
+    with contextlib.suppress(Exception):
+        await call.answer()
+    await _send_post(bot, app, call.from_user.id, data)   # preview goes to the admin's own chat
+    await bot.send_message(call.from_user.id, t.PREVIEW_NOTE)
+    await show_builder(call, app, state)
+
+
+@router.callback_query(ChannelPostCB.filter(F.action == "send"))
+async def cb_send(call: CallbackQuery, app: App, state, bot: Bot) -> None:
+    data = await state.get_data()
+    chat_id = data.get("cp_channel")
+    if not chat_id or not (data.get("cp_text") or data.get("cp_photo")):
+        await call.answer(t.CONTENT_EMPTY, show_alert=True)
+        return
+    with contextlib.suppress(Exception):
+        await call.answer(t.SENDING)
+    try:
+        await _send_post(bot, app, int(chat_id), data)
+    except TelegramAPIError as exc:
+        await render(call, app, t.SEND_FAILED.format(error=esc(str(exc))[:300]), Kb().back(AdminCB(section="home")).markup())
+        return
+    title = esc(str(data.get("cp_channel_title") or chat_id))
+    await state.clear()
+    await render(call, app, t.SENT.format(channel=title), Kb().back(AdminCB(section="home")).markup())

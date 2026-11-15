@@ -102,16 +102,20 @@ async def ticket_view_text(app: App, session: AsyncSession, ticket: Ticket) -> s
 # --------------------------------------------------------------------------------------------- menus
 
 
-@router.callback_query(MenuCB.filter(F.action == "support"))
-async def support_home(call: CallbackQuery, app: App, state: FSMContext) -> None:
-    await state.clear()
+async def show_support(event, app: App) -> None:
     text = texts.SUPPORT_MENU
     username = (await app.settings.get(K.SUPPORT_USERNAME) or "").strip()
     if username:
         if not username.startswith("@") and not username.startswith("http"):
             username = "@" + username
         text += texts.SUPPORT_USERNAME_LINE.format(username=esc(username))
-    await render(call, app, text, kb.support_menu())
+    await render(event, app, text, kb.support_menu())
+
+
+@router.callback_query(MenuCB.filter(F.action == "support"))
+async def support_home(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.clear()
+    await show_support(call, app)
 
 
 @router.callback_query(kb.TkCB.filter(F.action.in_({"home", "cancel"})))

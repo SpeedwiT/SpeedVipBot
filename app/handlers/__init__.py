@@ -12,6 +12,7 @@ def get_routers() -> list[Router]:
     from app.handlers.admin import data as admin_data
     from app.handlers.admin import ai as admin_ai
     from app.handlers.admin import broadcast as admin_broadcast
+    from app.handlers.admin import channel_post as admin_channel_post
     from app.handlers.admin import discounts as admin_discounts
     from app.handlers.admin import domains as admin_domains
     from app.handlers.admin import emoji as admin_emoji
@@ -48,6 +49,7 @@ def get_routers() -> list[Router]:
         admin_home.router,
         admin_users.router,
         admin_broadcast.router,
+        admin_channel_post.router,
         admin_settings.router,
         admin_emoji.router,
         admin_theme.router,

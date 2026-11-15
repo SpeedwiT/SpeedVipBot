@@ -30,6 +30,13 @@ class AdminShell(StatesGroup):
         content = State()
         confirm = State()
 
+    class ChannelPost(StatesGroup):   # compose and send a post (text/photo + inline buttons) to a channel
+        channel = State()
+        content = State()
+        button_label = State()
+        button_target = State()
+        button_url = State()
+
     class ShopName(StatesGroup):
         name = State()
         confirm = State()
