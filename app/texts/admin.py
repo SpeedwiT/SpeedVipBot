@@ -35,7 +35,6 @@ BTN_VPS = "سرور مجازی 🖥"
 BTN_DOMAINS = "دامنه 🌐"
 BTN_RESELLER = "پنل نمایندگی 💎"
 BTN_REFERRAL = "زیرمجموعه‌گیری 👥"
-from app.texts.common import BTN_VIRTUAL  # the main-menu button lives in common
 BTN_TICKETS = "تیکت‌ها 🎫"
 BTN_AI = "هوش مصنوعی 🤖"
 BTN_TUTORIALS = "آموزش‌ها 📚"
@@ -114,6 +113,30 @@ BTN_USER_ORDERS = "سفارش‌ها 🛍"
 BTN_USER_INVOICES = "فاکتورها 🧾"
 BTN_USER_TX = "تراکنش‌ها 📒"
 BTN_USER_MESSAGE = "ارسال پیام ✉️"
+BTN_BILL = "صدور فاکتور 🧾"
+BILL_ASK_AMOUNT = (
+    "🧾 <b>صدور فاکتور برای کاربر</b> <code>{user_id}</code>\n\n"
+    "مبلغ فاکتور را به تومان بفرستید (مثلاً 250000):"
+)
+BILL_BAD_AMOUNT = "❗️ مبلغ نامعتبر است. یک عدد به تومان بفرستید (مثلاً 250000):"
+BILL_ASK_DESC = (
+    "🧾 مبلغ: <b>{amount}</b>\n\n"
+    "حالا بابت چه چیزی؟ یک توضیح کوتاه بفرستید که برای کاربر نمایش داده شود "
+    "(مثلاً «طراحی کانفیگ اختصاصی»). برای رد شدن «-» بفرستید:"
+)
+BILL_SENT = (
+    "✅ فاکتور به مبلغ <b>{amount}</b> برای کاربر <code>{user_id}</code> ارسال شد.\n"
+    "کاربر می‌تواند آن را با روش‌های پرداخت فعال پرداخت کند؛ مبلغ به کیف پولش اضافه می‌شود."
+)
+BILL_FAILED = "⚠️ ارسال فاکتور به کاربر انجام نشد (شاید ربات را بلاک کرده). مبلغ: {amount}"
+BILL_USER = (
+    "🧾 <b>فاکتور جدید</b>\n\n"
+    "{desc}"
+    "💰 مبلغ قابل پرداخت: <b>{amount}</b>\n\n"
+    "برای پرداخت دکمه‌ی زیر را بزنید. پس از پرداخت، مبلغ به کیف پول شما اضافه می‌شود."
+)
+BILL_USER_DESC = "📝 {desc}\n\n"
+BTN_BILL_PAY = "پرداخت فاکتور 💳"
 BTN_USER_REFRESH = "بروزرسانی کارت 🔄"
 BTN_BAN_CONFIRM = "بله، مسدود شود ⛔️"
 BTN_SEND = "ارسال ✅"
