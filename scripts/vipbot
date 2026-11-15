@@ -709,9 +709,10 @@ action_agent() {
 # agent_web ID CMD ARG -- run a `vipbot web` command requested from the bot admin panel.
 # Only a safe allowlist of subcommands is accepted, and ARG is validated per command.
 agent_web() {
-  local id=$1 cmd=$2 arg=$3 token=${4:-} out
+  local id=$1 cmd=$2 arg=$3 token=${4:-} out rc
   agent_status "$id" web running
   case $cmd in
+    cert) out=$(web_cert 2>&1) ;;
     up | down | restart | status) out=$(action_web "$cmd" 2>&1) ;;
     domain)
       [[ $arg =~ ^[A-Za-z0-9.-]{3,253}$ ]] || { agent_status "$id" web failed "" "" "" "bad domain"; return 0; }
@@ -728,10 +729,24 @@ agent_web() {
       out=$(web_set_tunnel "$arg" 2>&1 && web_up 2>&1) ;;
     *) agent_status "$id" web failed "" "" "" "unknown web command"; return 0 ;;
   esac
-  if [[ $? -ne 0 ]]; then
-    agent_status "$id" web failed "" "" "" "$(printf '%s' "$out" | tail -n 8)"
+  rc=$?
+  # The result the admin needs is whether the certificate is in place, not whether a container
+  # started, so every web command reports the certificate state alongside the address.
+  local summary domain mode
+  mode=$(env_get WEB_TLS_MODE none)
+  domain=$(env_get SITE_DOMAIN "")
+  summary="$(web_url)"
+  if [[ $mode == tls && -n $domain ]]; then
+    summary="$summary
+$(web_cert_report "$domain")"
+  elif [[ $mode == tunnel ]]; then
+    summary="$summary
+cert=tunnel"
+  fi
+  if [[ $rc -ne 0 ]]; then
+    agent_status "$id" web failed "" "" "" "$(printf '%s\n%s' "$summary" "$(printf '%s' "$out" | tail -n 8)")"
   else
-    agent_status "$id" web done "" "" "" "$(web_url)"
+    agent_status "$id" web done "" "" "" "$summary"
   fi
 }
 
@@ -2908,6 +2923,162 @@ web_compose() {
   docker compose --project-directory "$DIR" "${files[@]}" "${profiles[@]}" "$@"
 }
 
+# ----------------------------------------------------------------- certificate checks
+#
+# Caddy obtains the certificate itself, but nothing used to confirm that it succeeded: the site
+# came up, the command reported success, and a failed ACME challenge was only visible as "https
+# does not work" days later. These helpers answer the question directly — does this server hold a
+# publicly trusted certificate for the domain right now, and if not, why not.
+
+# web_public_ip -- this server's public IPv4, empty when it cannot be determined.
+web_public_ip() {
+  local ip url
+  for url in https://api.ipify.org https://ifconfig.me/ip https://icanhazip.com; do
+    ip=$(curl -fsS --max-time 8 "$url" 2>/dev/null </dev/null | tr -d '[:space:]') || ip=""
+    if [[ $ip =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      printf '%s\n' "$ip"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# web_dns_ips DOMAIN -- the domain's A records, one per line.
+web_dns_ips() {
+  local domain=$1
+  if command -v getent >/dev/null 2>&1; then
+    getent ahostsv4 "$domain" 2>/dev/null | awk '{print $1}' | sort -u
+    return 0
+  fi
+  if command -v dig >/dev/null 2>&1; then
+    dig +short A "$domain" 2>/dev/null | grep -E '^[0-9.]+$' | sort -u
+    return 0
+  fi
+  if command -v nslookup >/dev/null 2>&1; then
+    nslookup "$domain" 2>/dev/null | awk '/^Address: /{print $2}' | sort -u
+    return 0
+  fi
+  return 1
+}
+
+# web_cert_state DOMAIN -- "STATE|ISSUER|EXPIRY".
+#
+# STATE is: ok (a publicly trusted certificate), internal (Caddy's own self-signed one, which means
+# ACME has not succeeded), or none (no certificate / the handshake failed). The handshake goes to
+# 127.0.0.1 with the domain as SNI, so it tests what Caddy actually holds without depending on the
+# DNS or on the firewall letting us back in to our own address.
+web_cert_state() {
+  local domain=$1 port issuer expiry text
+  port=$(env_get HTTPS_PORT 443)
+  command -v openssl >/dev/null 2>&1 || { printf 'unknown||\n'; return 0; }
+  text=$(printf '' | timeout 15 openssl s_client -connect "127.0.0.1:$port" -servername "$domain" 2>/dev/null \
+    | openssl x509 -noout -issuer -enddate 2>/dev/null) || text=""
+  [[ -n $text ]] || { printf 'none||\n'; return 0; }
+  issuer=$(printf '%s\n' "$text" | sed -n 's/^issuer=//p' | sed 's/.*CN *= *//; s/,.*//' | head -n1)
+  expiry=$(printf '%s\n' "$text" | sed -n 's/^notAfter=//p' | head -n1)
+  # Caddy issues from its own local authority when it cannot get a real one; that certificate is
+  # not trusted by any browser, so it must never be reported as working.
+  if printf '%s' "$issuer" | grep -qi "caddy local"; then
+    printf 'internal|%s|%s\n' "$issuer" "$expiry"
+  else
+    printf 'ok|%s|%s\n' "$issuer" "$expiry"
+  fi
+}
+
+# web_cert_error -- the last ACME failure Caddy logged, as one line (empty when there is none).
+web_cert_error() {
+  local logs
+  logs=$(web_compose logs --tail=400 caddy 2>/dev/null) || return 0
+  printf '%s\n' "$logs" \
+    | grep -iE "could not get certificate|obtain certificate|challenge failed|no solvers|urn:ietf:params:acme|too many (certificates|failed)|timeout|connection refused" \
+    | tail -n1 \
+    | sed 's/\x1b\[[0-9;]*m//g' \
+    | cut -c1-300
+}
+
+# web_preflight DOMAIN -- what can be checked before asking for a certificate. Prints findings and
+# returns 1 when something will certainly stop the challenge.
+web_preflight() {
+  local domain=$1 public dns fatal=0
+  public=$(web_public_ip) || public=""
+  dns=$(web_dns_ips "$domain" | tr '\n' ' ' | sed 's/ $//')
+  if [[ -z $dns ]]; then
+    err "$domain does not resolve to any IP address yet."
+    warn "Create an A record for $domain pointing to this server${public:+ ($public)}, wait a few minutes, then try again."
+    fatal=1
+  elif [[ -n $public ]] && ! printf '%s\n' "$dns" | tr ' ' '\n' | grep -qx "$public"; then
+    err "$domain points to $dns, but this server is $public."
+    warn "Let's Encrypt checks the domain from the internet, so the certificate cannot be issued until the A record points here."
+    warn "If the domain is behind Cloudflare's proxy (orange cloud), turn the proxy off or use: vipbot web cf $domain"
+    fatal=1
+  else
+    ok "DNS: $domain -> $dns${public:+ (this server)}"
+  fi
+  local https_port
+  https_port=$(env_get HTTPS_PORT 443)
+  if port_in_use "$https_port" && ! web_compose ps caddy 2>/dev/null | grep -q caddy; then
+    err "Port $https_port is already used by another program, so the certificate server cannot start."
+    fatal=1
+  fi
+  if port_in_use "$(env_get HTTP_PORT 80)" && ! web_compose ps caddy 2>/dev/null | grep -q caddy; then
+    info "Port 80 is busy; the certificate will be obtained over port 443 instead (that works too)."
+  fi
+  return $fatal
+}
+
+# web_cert_wait DOMAIN [SECONDS] -- wait for the certificate, then report plainly what happened.
+# Returns 0 only when a publicly trusted certificate is in place.
+web_cert_wait() {
+  local domain=$1 limit=${2:-120} waited=0 state issuer expiry line reason
+  info "Waiting for the certificate for $domain (up to ${limit}s) ..."
+  while :; do
+    IFS='|' read -r state issuer expiry <<<"$(web_cert_state "$domain")"
+    [[ $state == ok ]] && break
+    (( waited >= limit )) && break
+    sleep 5
+    waited=$((waited + 5))
+  done
+  case $state in
+    ok)
+      ok "Certificate active for $domain."
+      info "Issued by: ${issuer:-unknown}   valid until: ${expiry:-unknown}"
+      info "The site is now reachable at https://$domain"
+      return 0
+      ;;
+    internal)
+      err "No public certificate for $domain: the server is serving its own temporary one, which browsers do not trust."
+      ;;
+    unknown)
+      warn "Could not check the certificate on this server (openssl is not installed)."
+      warn "Open https://$domain in a browser to confirm."
+      return 0
+      ;;
+    *)
+      err "No certificate was issued for $domain within ${limit}s."
+      ;;
+  esac
+  reason=$(web_cert_error)
+  [[ -n $reason ]] && warn "Caddy says: $reason"
+  warn "The usual causes are, in order:"
+  warn "  1. $domain does not point to this server (check the A record)"
+  warn "  2. ports 80 and 443 are blocked by a firewall or the hosting provider"
+  warn "  3. the domain is behind Cloudflare's proxy — turn it off, or use: vipbot web cf $domain"
+  warn "Full log: vipbot web logs caddy"
+  return 1
+}
+
+# web_cert_report DOMAIN -- one line for the bot's screen, whatever the state.
+web_cert_report() {
+  local domain=$1 state issuer expiry reason
+  IFS='|' read -r state issuer expiry <<<"$(web_cert_state "$domain")"
+  case $state in
+    ok) printf 'cert=ok issuer=%s until=%s\n' "${issuer:-?}" "${expiry:-?}" ;;
+    internal) printf 'cert=internal reason=%s\n' "$(web_cert_error)" ;;
+    unknown) printf 'cert=unknown\n' ;;
+    *) printf 'cert=none reason=%s\n' "$(web_cert_error)" ;;
+  esac
+}
+
 web_url() {
   local url
   url=$(env_get SITE_URL "")
@@ -2992,6 +3163,16 @@ web_up() {
         warn "Caddy (HTTPS) did not start. Check: vipbot web logs caddy"
         return 1
       fi
+      # Starting Caddy is not the same as having a certificate. Say which one actually happened,
+      # so a failed challenge is reported now instead of being discovered as "https is broken".
+      local site_domain
+      site_domain=$(env_get SITE_DOMAIN "")
+      if [[ -n $site_domain ]]; then
+        if ! web_cert_wait "$site_domain" 150; then
+          warn "The website is running, but over HTTP only until the certificate is issued."
+          return 1
+        fi
+      fi
       ;;
     tunnel) web_compose up -d cloudflared || warn "Cloudflare tunnel did not start." ;;
   esac
@@ -3013,6 +3194,43 @@ web_status() {
   info ""
   info "Address: $(web_url)"
   info "TLS mode: $(env_get WEB_TLS_MODE none)   port: $(env_get WEB_PORT 8080)"
+  local mode domain state issuer expiry
+  mode=$(env_get WEB_TLS_MODE none)
+  domain=$(env_get SITE_DOMAIN "")
+  if [[ $mode == tls && -n $domain ]]; then
+    IFS='|' read -r state issuer expiry <<<"$(web_cert_state "$domain")"
+    case $state in
+      ok) ok "Certificate: active for $domain (issued by ${issuer:-?}, valid until ${expiry:-?})" ;;
+      internal) err "Certificate: NOT issued — serving a temporary self-signed one browsers reject." ;;
+      unknown) info "Certificate: cannot be checked here (openssl is not installed)." ;;
+      *) err "Certificate: none. https://$domain will not open." ;;
+    esac
+    if [[ $state != ok && $state != unknown ]]; then
+      local reason
+      reason=$(web_cert_error)
+      [[ -n $reason ]] && warn "Caddy says: $reason"
+      warn "Diagnose with: vipbot web cert"
+    fi
+  fi
+}
+
+# web_cert -- the full certificate check on demand: DNS, ports, the certificate itself.
+web_cert() {
+  require_docker
+  local mode domain
+  mode=$(env_get WEB_TLS_MODE none)
+  domain=$(env_get SITE_DOMAIN "")
+  if [[ $mode == tunnel ]]; then
+    ok "This site runs through a Cloudflare tunnel; Cloudflare provides the certificate, so there is none to check here."
+    return 0
+  fi
+  if [[ $mode != tls || -z $domain ]]; then
+    info "No domain is set, so there is no certificate to check."
+    info "Set one with: vipbot web domain <your-domain>"
+    return 0
+  fi
+  web_preflight "$domain" || true
+  web_cert_wait "$domain" 0   # report the state as it is now, without waiting
 }
 
 web_set_domain() {
@@ -3026,8 +3244,10 @@ web_set_domain() {
   env_set WEB_TLS_MODE tls || true
   [[ -n $email ]] && env_set ACME_EMAIL "$email"
   ok "Domain set to $domain (HTTPS via automatic certificate)."
-  info "Point an A record of $domain to this server, then run: vipbot web up"
-  info "The certificate is obtained automatically; if port 80 is busy Caddy falls back to the TLS-ALPN method on 443."
+  # The A record is what fails most often, and it fails silently inside the ACME challenge, so it
+  # is worth saying now rather than after a two-minute wait.
+  web_preflight "$domain" || warn "Fix the above first, otherwise the certificate cannot be issued."
+  info "The certificate is obtained automatically; if port 80 is busy it is issued over port 443 instead."
 }
 
 web_set_tunnel() {
@@ -3163,6 +3383,7 @@ action_web() {
       web_up
       ;;
     status) web_status ;;
+    cert) web_cert ;;
     logs)
       require_docker
       web_compose logs -f --tail=200 "${1:-web}"
@@ -3184,7 +3405,7 @@ action_web() {
         web_url
       fi
       ;;
-    *) die "Unknown web command: $sub (use: install|up|down|restart|status|logs|domain|cf|tunnel|port|url)" ;;
+    *) die "Unknown web command: $sub (use: install|up|down|restart|status|cert|logs|domain|cf|tunnel|port|url)" ;;
   esac
 }
 

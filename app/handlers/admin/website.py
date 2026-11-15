@@ -42,7 +42,7 @@ Event = Message | CallbackQuery
 
 
 class WebCB(CallbackData, prefix="web"):
-    action: str  # home|price|info|code|gencode|url|buy|up|down|setdomain|setport|settunnel|setcf|panel|google
+    action: str  # home|price|info|code|gencode|url|buy|up|down|cert|setdomain|setport|settunnel|setcf|panel|google
 
 
 async def _site_url(app: App) -> str:
@@ -53,6 +53,38 @@ async def _enabled(app: App) -> bool:
     if bl.is_vendor(app):
         return True
     return bool(await app.settings.get(K.BOT_SITE_ENABLED))
+
+
+def _cert_block(app: App) -> str:
+    """What the host last reported about the TLS certificate, in plain words.
+
+    Starting the web server is not the same as holding a certificate: when the ACME challenge
+    fails the site answers on http and not on https, which is exactly how this used to go unnoticed.
+    """
+    status = updater.last_web_status(app)
+    if status is None:
+        return ""
+    cert = updater.parse_cert_line(status.message)
+    body = ""
+    if status.state == "failed":
+        detail = "\n".join(
+            line for line in status.message.splitlines() if not line.strip().startswith("cert=")
+        ).strip()
+        body += t.CERT_FAILED_OP.format(error=esc(detail[:500])) + "\n"
+    if not cert.known:
+        return ("\n\n" + body) if body else ""
+    reason = t.CERT_REASON.format(reason=esc(cert.reason)) if cert.reason else ""
+    if cert.state == "ok":
+        body += t.CERT_OK.format(issuer=esc(cert.issuer or "—"), until=esc(cert.until or "—"))
+    elif cert.state == "tunnel":
+        body += t.CERT_TUNNEL
+    elif cert.state == "internal":
+        body += t.CERT_INTERNAL.format(reason=reason)
+    elif cert.state == "unknown":
+        body += t.CERT_UNKNOWN
+    else:
+        body += t.CERT_NONE.format(reason=reason)
+    return t.CERT_TITLE + body
 
 
 async def show_home(event: Event, app: App, note: str = "") -> None:
@@ -90,6 +122,8 @@ async def show_home(event: Event, app: App, note: str = "") -> None:
         kb.row(blue(t.BTN_DOMAIN, WebCB(action="setdomain")), blue(t.BTN_PORT, WebCB(action="setport")))
         kb.row(blue(t.BTN_CF, WebCB(action="setcf")))
         kb.row(blue(t.BTN_TUNNEL, WebCB(action="settunnel")))
+        kb.row(blue(t.BTN_CERT, WebCB(action="cert")))
+        text += _cert_block(app)
     if vendor or enabled:
         bn = await app.settings.get(K.SITE_BOTTOM_NAV)
         bn = True if bn is None else bool(bn)
@@ -270,6 +304,20 @@ async def cb_deploy(call: CallbackQuery, callback_data: WebCB, app: App, state: 
         return
     _web_send(app, callback_data.action)
     await show_home(call, app, t.DEPLOY_SENT)
+
+
+@router.callback_query(WebCB.filter(F.action == "cert"))
+async def cb_cert(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    """Ask the host to re-check the certificate and report back."""
+    await state.clear()
+    if not updater.agent_installed(app):
+        await render(call, app, t.NO_AGENT, Kb().back(WebCB(action="home")).markup())
+        return
+    if updater.request_pending(app):
+        await call.answer(t.DEPLOY_BUSY, show_alert=True)
+        return
+    _web_send(app, "cert")
+    await show_home(call, app, t.CERT_SENT)
 
 
 @router.callback_query(WebCB.filter(F.action == "setdomain"))
