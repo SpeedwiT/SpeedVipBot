@@ -989,6 +989,28 @@ def config_files(account: VpnAccount) -> list[tuple[str, bytes]]:
     return files
 
 
+def is_config_capable(account: VpnAccount) -> bool:
+    """Whether the service hands out a config file (OpenVPN / WireGuard) — so the «get the config
+    file» button belongs on its screens. True when a file is already stored, or when the delivery
+    mode produces one (it is then fetched live from the panel on demand)."""
+    return bool(config_files(account)) or _nova_mode_of(account) in ("openvpn", "wireguard")
+
+
+async def deliver_config_files(
+    app: App, session: AsyncSession, service: Service, account: VpnAccount
+) -> list[tuple[str, bytes]]:
+    """Config files to (re-)send: the stored ones, or — when none are cached yet (e.g. a WireGuard
+    account whose .conf was never persisted) — fetched live from the panel and persisted so the
+    next tap is instant. Returns `[]` only when the panel has nothing to offer."""
+    files = config_files(account)
+    if files or not account.panel_id or _nova_mode_of(account) not in ("openvpn", "wireguard"):
+        return files
+    await session.commit()  # release row locks before the slow panel call
+    with contextlib.suppress(Exception):
+        await sync_service(app, session, service, account)
+    return config_files(account)
+
+
 def service_link(account: VpnAccount) -> str | None:
     """The subscription link to show the buyer, or None when the service has none (Nova OpenVPN
     hands out a file, not a link)."""
@@ -1149,7 +1171,7 @@ async def build_delivery(
         return Delivery(
             text,
             None,
-            keyboards.delivered(service.id, link, has_config_file=bool(config_files(account))),
+            keyboards.delivered(service.id, link, has_config_file=is_config_capable(account)),
             document=document,
         )
 
@@ -1174,7 +1196,7 @@ async def build_delivery(
         except Exception:
             logger.exception("Could not render the QR card for service %s", service.id)
     return Delivery(
-        text, photo, keyboards.delivered(service.id, link, has_config_file=bool(config_files(account)))
+        text, photo, keyboards.delivered(service.id, link, has_config_file=is_config_capable(account))
     )
 
 

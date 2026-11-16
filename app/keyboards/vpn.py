@@ -197,14 +197,14 @@ def test_categories(items: Sequence[Category]) -> InlineKeyboardMarkup:
 
 
 def service_view(service: Service, account: VpnAccount | None) -> InlineKeyboardMarkup:
-    from app.services.vpn import config_files, service_link, share_links
+    from app.services.vpn import is_config_capable, service_link, share_links
 
     kb = Kb()
     # A Nova OpenVPN / WireGuard account carries its config file inside `links[]`. That is not a
     # link: it must never reach a QR code, a copy button or the links screen.
     link = service_link(account) if account is not None else None
     links = share_links(account) if account is not None else []
-    files = config_files(account) if account is not None else []
+    has_file = is_config_capable(account) if account is not None else False
     if link or links:
         kb.row(
             blue(texts.BTN_QR, ServiceCB(kind="vpn", id=service.id, action="qr")),
@@ -214,7 +214,7 @@ def service_view(service: Service, account: VpnAccount | None) -> InlineKeyboard
         kb.row(blue(texts.BTN_REFRESH, ServiceCB(kind="vpn", id=service.id, action="refresh")))
     if link and len(link) <= COPY_TEXT_LIMIT:
         kb.row(blue(texts.BTN_COPY_SUB, copy_text=link))
-    if files:
+    if has_file:
         kb.row(blue(texts.BTN_CONFIG_FILE, ServiceCB(kind="vpn", id=service.id, action="file")))
     if links:
         kb.row(blue(texts.BTN_LINKS, ServiceCB(kind="vpn", id=service.id, action="links")))

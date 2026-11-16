@@ -122,10 +122,11 @@ def order_registered(service_id: int) -> InlineKeyboardMarkup:
     )
 
 
-def order_view(service_id: int = 0, *, get_code: bool = False) -> InlineKeyboardMarkup:
+def order_view(service_id: int = 0, *, get_code: bool = False, has_file: bool = False) -> InlineKeyboardMarkup:
     return (
         Kb()
         .row(green(t.BTN_VS_GET_CODE, GsCB(action="code", id=service_id)) if get_code else None)
+        .row(blue(t.BTN_VS_GET_FILE, GsCB(action="file", id=service_id)) if has_file else None)
         .row(blue(t.BTN_VS_SUPPORT, MenuCB(action="support")))
         .back(MenuCB(action="services"))
         .markup()
