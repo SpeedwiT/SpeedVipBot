@@ -427,7 +427,40 @@ async def _show_order(event: Event, app: App, session: AsyncSession, service: Se
     product = await session.get(Product, service.product_id) if service.product_id else None
     number = vs.number_app(product)
     get_code = number is not None and service.status == ServiceStatus.ACTIVE.value
-    await render(event, app, order_text(app, service, number), kb.order_view(service.id, get_code=get_code))
+    order = service.virtual
+    has_file = (
+        order is not None and bool(order.delivery_file_id)
+        and service.status != ServiceStatus.CANCELLED.value
+    )
+    await render(
+        event, app, order_text(app, service, number),
+        kb.order_view(service.id, get_code=get_code, has_file=has_file),
+    )
+
+
+@router.callback_query(kb.GsCB.filter(F.action == "file"))
+async def cb_get_file(
+    call: CallbackQuery, callback_data: kb.GsCB, app: App, session: AsyncSession, user: User, bot: Bot
+) -> None:
+    """Re-send the file the admin delivered with this order (a .conf / .ovpn / any document or photo)."""
+    service = await session.get(Service, callback_data.id)
+    if service is None or service.user_id != user.id or service.kind != vs.KIND.value:
+        await call.answer(t.NOT_YOURS, show_alert=True)
+        return
+    order = service.virtual
+    if order is None or not order.delivery_file_id or service.status == ServiceStatus.CANCELLED.value:
+        await call.answer(t.FILE_NONE, show_alert=True)
+        return
+    try:
+        if order.delivery_file_type == "photo":
+            await bot.send_photo(user.id, order.delivery_file_id)
+        else:
+            await bot.send_document(user.id, order.delivery_file_id)
+    except TelegramBadRequest:
+        await call.answer(t.FILE_NONE, show_alert=True)
+        return
+    with contextlib.suppress(TelegramBadRequest):
+        await call.answer(t.FILE_RESENT)
 
 
 def _when(app: App, value: object) -> str:

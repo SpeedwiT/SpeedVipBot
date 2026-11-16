@@ -227,6 +227,41 @@ async def test_other_user_cannot_view_order(tg, session):
     assert t.NOT_YOURS in tg.alerts()
 
 
+async def test_delivered_order_file_can_be_redownloaded(tg, session):
+    """An order delivered with a file (e.g. an .ovpn) offers «دریافت مجدد فایل», which re-sends it."""
+    from aiogram.methods import SendDocument
+
+    await make_user(session, USER_ID)
+    service = Service(user_id=USER_ID, kind="virtual", title="تست محصول", status="active")
+    session.add(service)
+    await session.commit()
+    session.add(VirtualOrder(
+        service_id=service.id, delivery_text="کپشن",
+        delivery_file_id="FILEID123", delivery_file_type="document",
+    ))
+    await session.commit()
+
+    await tg.send("/start")
+    await tg.click_data(ServiceCB(kind="virtual", id=service.id))
+    assert t.BTN_VS_GET_FILE in tg.screen().labels()
+
+    await tg.click_data(GsCB(action="file", id=service.id))
+    docs = [r for r in tg.session.requests if isinstance(r, SendDocument)]
+    assert docs and docs[-1].document == "FILEID123"
+
+
+async def test_order_without_a_file_has_no_redownload_button(tg, session):
+    await make_user(session, USER_ID)
+    service = Service(user_id=USER_ID, kind="virtual", title="بدون فایل", status="active")
+    session.add(service)
+    await session.commit()
+    session.add(VirtualOrder(service_id=service.id, delivery_text="فقط متن"))
+    await session.commit()
+    await tg.send("/start")
+    await tg.click_data(ServiceCB(kind="virtual", id=service.id))
+    assert t.BTN_VS_GET_FILE not in tg.screen().labels()
+
+
 async def test_services_list_shows_virtual_order(tg, session):
     await setup_shop(session, prompt="")
     await make_user(session, USER_ID, balance=1_000_000)

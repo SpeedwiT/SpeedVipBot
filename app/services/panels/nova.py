@@ -403,6 +403,22 @@ class NovaClient(XuiClient):
         info.links = [*info.links, link]
         return info
 
+    async def _attach_wireguard_file(self, info: VpnUserInfo) -> VpnUserInfo:
+        """Append the WireGuard ``.conf`` to ``info.links`` as a ``file:wireguard:…`` marker.
+
+        Rebuilt live from the subscription each time, so a refresh that overwrites ``account.links``
+        keeps the .conf attached (and recovers it for accounts delivered before it was stored).
+        If the sub already carries a packed .conf, keep that one; a fetch failure leaves the sub
+        links untouched."""
+        if any(unpack_wireguard_file(raw) is not None for raw in (info.links or [])):
+            return info
+        if not info.sub_url:
+            return info
+        conf = await self._try_fetch_wireguard_conf(info.sub_url)
+        if conf:
+            info.links = [*info.links, pack_wireguard_file(info.username, conf)]
+        return info
+
     def _password_for(self, spec: VpnUserSpec) -> str:
         """Pick a short, contiguous random password for the OpenVPN client.
 
@@ -550,6 +566,13 @@ class NovaClient(XuiClient):
             info = self._openvpn_info(username, row)
             return await self._attach_openvpn_file(info)
         info = await super().get_user(username, panel_ref)
+        if (panel_ref or "").startswith(WG_PANEL_REF_PREFIX):
+            # Keep the `wg:` marker on the ref so the mode stays detected after sync overwrites it,
+            # and re-attach the .conf so a refresh keeps (or recovers) the WireGuard file.
+            if not (info.panel_ref or "").startswith(WG_PANEL_REF_PREFIX):
+                info.panel_ref = f"{WG_PANEL_REF_PREFIX}{info.panel_ref or ''}"
+            with contextlib.suppress(Exception):
+                info = await self._attach_wireguard_file(info)
         if self._panel_openvpn_mirror():
             info = await self._attach_openvpn_file(info)
         return info

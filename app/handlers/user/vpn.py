@@ -1186,16 +1186,17 @@ async def cb_service_monitor(
 async def cb_service_config_file(
     call: CallbackQuery, callback_data: ServiceCB, app: App, session: AsyncSession, user: User
 ) -> None:
-    """Re-send the stored .ovpn / .conf of a Nova OpenVPN or WireGuard service.
+    """Re-send the .ovpn / .conf of a Nova OpenVPN or WireGuard service.
 
     The buyer gets the file once at delivery; Telegram chats get cleared, so the service screen
-    offers it again from what is stored on the account — no panel call, nothing regenerated, so
-    the credentials inside stay the ones the buyer already has."""
+    offers it again. We send the file stored on the account when there is one; otherwise (e.g. a
+    WireGuard account whose .conf was never cached, or was wiped by a sync) it is fetched live from
+    the panel and stored, so re-delivery works for every OpenVPN / WireGuard service."""
     owned = await _owned_service(call, session, user, callback_data.id)
     if owned is None:
         return
-    _, account = owned
-    if not vpn.config_files(account):
+    service, account = owned
+    if not await vpn.deliver_config_files(app, session, service, account):
         await _alert(call, texts.CONFIG_FILE_NONE)
         return
     await vpn.send_attachments(call.bot, call.from_user.id, account)

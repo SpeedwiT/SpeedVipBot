@@ -218,6 +218,67 @@ def test_config_files_lists_openvpn_and_wireguard_attachments() -> None:
     assert vpn_service.config_files(_Account(links=["vless://x@h:1#n"])) == []
 
 
+async def test_get_user_reattaches_the_wireguard_conf() -> None:
+    """A WireGuard account whose .conf was never cached (or was wiped by a sync) recovers it on the
+    next get_user, so the re-download works. The ref keeps its `wg:` marker through the round-trip."""
+    from app.services.panels import nova
+    from app.services.panels.base import VpnUserInfo
+
+    client = object.__new__(nova.NovaClient)  # bypass __init__ (no HTTP needed for this unit)
+
+    async def _fake_super_get_user(self, username, panel_ref=None):
+        return VpnUserInfo(
+            username=username, status="active", used_bytes=0, data_limit_bytes=None,
+            expire_at=None, sub_url="https://panel.example/sub/x", links=["vless://u@h:1#n"],
+            panel_ref="raw123",
+        )
+
+    async def _fake_fetch(sub_url):
+        return SAMPLE_WG_CONF
+
+    # patch the inherited get_user and the live conf fetch
+    import app.services.panels.xui as xui
+    orig = xui.XuiClient.get_user
+    xui.XuiClient.get_user = _fake_super_get_user  # type: ignore[assignment]
+    client._try_fetch_wireguard_conf = _fake_fetch  # type: ignore[attr-defined]
+    client._panel_openvpn_mirror = lambda: False  # type: ignore[attr-defined]
+    try:
+        info = await client.get_user("u2", panel_ref=f"{WG_PANEL_REF_PREFIX}raw123")
+    finally:
+        xui.XuiClient.get_user = orig  # type: ignore[assignment]
+
+    assert info.panel_ref.startswith(WG_PANEL_REF_PREFIX)
+    files = [unpack_wireguard_file(raw) for raw in info.links]
+    assert any(f is not None and f[0] == "u2.conf" for f in files)
+
+
+def test_is_config_capable_covers_wireguard_without_a_stored_file() -> None:
+    """A WireGuard / OpenVPN service is config-capable even with nothing cached yet (the file is
+    fetched live on demand), so the «get the config file» button is always offered for them."""
+    wg = _Account(panel_ref=f"{WG_PANEL_REF_PREFIX}abc", links=["vless://u@h:1#n"])
+    assert vpn_service.is_config_capable(wg) is True
+    ov = _Account(panel_ref=f"{OVPN_PANEL_REF_PREFIX}u1", links=[])
+    assert vpn_service.is_config_capable(ov) is True
+    # a plain xray sub is not file-based
+    assert vpn_service.is_config_capable(_Account(links=["vless://u@h:1#n"])) is False
+    # a stored file alone also qualifies
+    assert vpn_service.is_config_capable(_Account(links=[pack_wireguard_file("u2", SAMPLE_WG_CONF)])) is True
+
+
+def test_service_view_shows_config_button_for_wireguard_without_stored_file() -> None:
+    from types import SimpleNamespace
+
+    from app.keyboards import vpn as kb_vpn
+    from app.texts import vpn as vtexts
+
+    account = _Account(panel_ref=f"{WG_PANEL_REF_PREFIX}abc", links=["vless://u@h:1#n"])
+    account.sub_url = "https://panel.example/sub/x"
+    account.is_test = False
+    service = SimpleNamespace(id=7, status="active")
+    labels = [b.text for row in kb_vpn.service_view(service, account).inline_keyboard for b in row]
+    assert vtexts.BTN_CONFIG_FILE in labels
+
+
 def test_delivery_keyboard_offers_config_file_when_present() -> None:
     """The delivery message (OpenVPN / WireGuard) must carry the «دریافت فایل کانفیگ» button so the
     buyer can re-receive the file right there, not only from the «my services» screen."""
