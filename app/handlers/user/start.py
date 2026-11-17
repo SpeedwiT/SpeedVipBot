@@ -63,21 +63,22 @@ async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> I
     kb = Kb()
     for category in featured:
         kb.row(green(f"خرید {category.title} {category.icon or '⭐️'}", MenuCB(action="cat", arg=category.id)))
-    kb.row(
-        green(common.BTN_BUY_VPN, MenuCB(action="buy")) if on("vpn") else None,
-        green(common.BTN_TEST, MenuCB(action="test")) if on("test", extra=test_enabled) else None,
-    )
-    kb.row(
-        green(common.BTN_BUY_VPS, MenuCB(action="vps")) if on("vps") else None,
-        green(common.BTN_BUY_HOST, MenuCB(action="host")) if on("host", extra=host_available) else None,
-    )
-    kb.row(
-        green(common.BTN_BUY_DOMAIN, MenuCB(action="domain")) if on("domain", extra=domain_enabled) else None,
-    )
-    kb.row(
-        green(common.BTN_BUY_RESELLER, MenuCB(action="reseller")) if on("reseller") else None,
-        green(virtual_texts.BTN_VIRTUAL, MenuCB(action="virtual")) if on("virtual", extra=virtual_enabled) else None,
-    )
+    # Shop buttons auto-pack two per row so the layout never leaves a gap when one is hidden
+    # (e.g. no host plans, or domain/test turned off).
+    shop_buttons = [
+        btn
+        for btn in (
+            green(common.BTN_BUY_VPN, MenuCB(action="buy")) if on("vpn") else None,
+            green(common.BTN_TEST, MenuCB(action="test")) if on("test", extra=test_enabled) else None,
+            green(common.BTN_BUY_VPS, MenuCB(action="vps")) if on("vps") else None,
+            green(common.BTN_BUY_HOST, MenuCB(action="host")) if on("host", extra=host_available) else None,
+            green(common.BTN_BUY_DOMAIN, MenuCB(action="domain")) if on("domain", extra=domain_enabled) else None,
+            green(common.BTN_BUY_RESELLER, MenuCB(action="reseller")) if on("reseller") else None,
+            green(virtual_texts.BTN_VIRTUAL, MenuCB(action="virtual")) if on("virtual", extra=virtual_enabled) else None,
+        )
+        if btn is not None
+    ]
+    kb.rows(shop_buttons, width=2)
     kb.row(red(common.BTN_MY_SERVICES, MenuCB(action="services")) if on("services") else None)
     kb.row(
         blue(common.BTN_RENEW, MenuCB(action="renew")) if on("renew") else None,
