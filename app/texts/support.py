@@ -79,7 +79,35 @@ BTN_TUT_DISABLE = "غیرفعال کردن ⛔️"
 BTN_TUT_DELETE = "حذف آموزش 🗑"
 BTN_TUT_DELETE_CONFIRM = "بله، حذف شود 🗑"
 BTN_TUT_SAVE = "تایید و ذخیره ✅"
+BTN_TUT_BUTTONS = "🎛 دکمه‌های شیشه‌ای"
 BTN_CHANNEL_CLEAR = "حذف کانال 🗑"
+
+# ---- tutorial inline "glass" button builder ----
+TUT_BUILDER = (
+    "🎛 <b>دکمه‌های آموزش</b>\n\n"
+    "می‌توانید زیر این آموزش دکمه‌های شیشه‌ای رنگی اضافه کنید؛ هر دکمه می‌تواند به یکی از بخش‌های "
+    "ربات (خرید کانفیگ، کیف پول، سرور مجازی و …) یا به یک لینک دلخواه خارج از ربات وصل شود.\n\n"
+    "<b>دکمه‌های فعلی:</b>\n{buttons}"
+)
+TUT_NO_BUTTONS = "— هنوز دکمه‌ای اضافه نشده —"
+TUT_BUTTON_LINE = "{i}. {color} <b>{label}</b> ← {target}"
+TUT_BTN_ADD = "افزودن دکمه ➕"
+TUT_BTN_CLEAR = "حذف همه دکمه‌ها 🗑"
+TUT_BTN_DONE = "ذخیره دکمه‌ها ✅"
+TUT_MAX_BUTTONS = "حداکثر تعداد دکمه‌ها اضافه شده است."
+TUT_ASK_LABEL = "✍️ متن روی دکمه را بفرستید (حداکثر ۶۴ کاراکتر):"
+TUT_LABEL_BAD = "❗️ متن دکمه نامعتبر است (۱ تا ۶۴ کاراکتر)."
+TUT_ASK_COLOR = "🎨 رنگ دکمه «<b>{label}</b>» را انتخاب کنید:"
+TUT_COLOR_BLUE = "آبی 🔵"
+TUT_COLOR_GREEN = "سبز 🟢"
+TUT_COLOR_RED = "قرمز 🔴"
+TUT_ASK_TARGET = "🎯 مقصد دکمه «<b>{label}</b>» را انتخاب کنید:"
+TUT_TARGET_CUSTOM = "لینک دلخواه 🔗"
+TUT_ASK_URL = "🔗 لینک دکمه را بفرستید (با http:// یا https://):"
+TUT_BAD_URL = "❗️ لینک نامعتبر است."
+TUT_BUTTON_ADDED = "دکمه «{label}» اضافه شد ✅"
+TUT_BUTTONS_CLEARED = "همه دکمه‌ها حذف شدند."
+TUT_CONFIRM_BUTTONS = "\n🎛 دکمه‌های پیوست‌شده: <b>{count}</b>"
 
 # =====================================================================================
 # Shared labels

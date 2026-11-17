@@ -177,7 +177,25 @@ async def tutorial_view(
         text, markup = await tutorials_screen(app, session)
         await render(call, app, text, markup)
         return
-    await show_tutorial(call, app, bot, tutorial, kb.tutorial_back())
+    markup = await _tutorial_markup(app, bot, tutorial)
+    await show_tutorial(call, app, bot, tutorial, markup)
+
+
+async def _tutorial_markup(app: App, bot: Bot, tutorial: Tutorial) -> InlineKeyboardMarkup:
+    """The tutorial's own glass buttons (deep links / URLs), followed by the back button."""
+    from app.ui import glass_buttons as gb
+    from app.ui.buttons import Kb
+
+    buttons = list(tutorial.buttons or [])
+    if not buttons:
+        return kb.tutorial_back()
+    username = await gb.bot_username(app, bot)
+    builder = Kb()
+    for b in buttons:
+        helper = gb.COLORS[gb.color_of(b)][1]
+        builder.row(helper(b["label"], url=gb.button_url(username, b)))
+    builder.back(kb.UCB(action="list"), texts.BTN_BACK_TO_TUTORIALS)
+    return builder.markup()
 
 
 __all__ = ["channel_link", "normalize_channel", "router", "show_tutorial", "tutorials_screen"]
