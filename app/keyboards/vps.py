@@ -492,10 +492,11 @@ def admin_plans(plans: list[Product], locations: dict[int, Category], category_i
     return kb.back(back).markup()
 
 
-def admin_plan(product: Product, field_buttons: list[tuple[str, str]]) -> InlineKeyboardMarkup:
+def admin_plan(product: Product, field_buttons: list[tuple[str, str]], os_pick: bool = True) -> InlineKeyboardMarkup:
     kb = Kb()
     kb.rows([blue(label, AxpCB(action="edit", id=product.id, arg=key)) for key, label in field_buttons], width=2)
-    kb.row(blue(T.BTN_PLAN_OS_PICK, AxpCB(action="os", id=product.id)))
+    if os_pick:
+        kb.row(blue(T.BTN_PLAN_OS_PICK, AxpCB(action="os", id=product.id)))
     toggle = (
         red(T.BTN_DEACTIVATE, AxpCB(action="toggle", id=product.id))
         if product.is_active

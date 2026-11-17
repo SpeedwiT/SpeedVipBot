@@ -28,6 +28,9 @@ class AdminShell(StatesGroup):
 
     class Broadcast(StatesGroup):
         content = State()
+        button_label = State()
+        button_target = State()
+        button_url = State()
         confirm = State()
 
     class ChannelPost(StatesGroup):   # compose and send a post (text/photo + inline buttons) to a channel

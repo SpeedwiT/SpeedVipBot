@@ -62,11 +62,11 @@ def _progress_key(broadcast_id: int) -> str:
     return f"vipbot:broadcast:{broadcast_id}:last_id"
 
 
-async def _deliver(bot: Bot, chat_id: int, from_chat_id: int, message_id: int) -> bool:
+async def _deliver(bot: Bot, chat_id: int, from_chat_id: int, message_id: int, reply_markup: Any = None) -> bool:
     """Copy the message to one user. True = delivered, False = failed (blocked, deactivated, ...)."""
     for _ in range(MAX_ATTEMPTS):
         try:
-            await bot.copy_message(chat_id, from_chat_id, message_id)
+            await bot.copy_message(chat_id, from_chat_id, message_id, reply_markup=reply_markup)
             return True
         except TelegramRetryAfter as exc:
             await _sleep(exc.retry_after + RETRY_MARGIN)
@@ -126,7 +126,13 @@ async def run_broadcast(app: App, bot: Bot, broadcast_id: int) -> dict[str, int]
         broadcast.status = BroadcastStatus.RUNNING.value
         from_chat_id, message_id, admin_id = broadcast.from_chat_id, broadcast.message_id, broadcast.admin_id
         sent, failed, total, created_at = broadcast.sent, broadcast.failed, broadcast.total, broadcast.created_at
+        buttons = list(broadcast.buttons or [])
         await session.commit()
+
+    # Inline "glass" buttons attached to every copied message (built once; same for all users).
+    from app.ui import glass_buttons as gb
+
+    reply_markup = await gb.markup_for(app, bot, buttons)
 
     last_id = 0
     if sent or failed:  # resuming after a worker restart
@@ -151,7 +157,7 @@ async def run_broadcast(app: App, bot: Bot, broadcast_id: int) -> dict[str, int]
             break
         for user_id in ids:
             try:
-                delivered = await _deliver(bot, user_id, from_chat_id, message_id)
+                delivered = await _deliver(bot, user_id, from_chat_id, message_id, reply_markup)
             except SourceMissing:
                 source_missing = stopped = True
                 break

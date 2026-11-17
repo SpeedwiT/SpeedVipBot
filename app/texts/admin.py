@@ -408,6 +408,37 @@ BROADCAST_REPORT = (
 BROADCAST_SOURCE_MISSING = "\n\n⚠️ پیام اصلی پیدا نشد (احتمالاً حذف شده است) و ارسال متوقف شد."
 BTN_BROADCAST_VIEW = "مشاهده جزئیات 📡"
 
+# ---- broadcast inline "glass" button builder ----
+BC_BUILDER = (
+    "🎛 <b>دکمه‌های پیام همگانی</b>\n\n"
+    "می‌توانید به پیام، دکمه‌های شیشه‌ای رنگی اضافه کنید (مثل خرید کانفیگ، کیف پول، سرویس‌های من و …).\n"
+    "متن پیام با همان قالب‌بندی و اموجی پریمیوم ارسال می‌شود.\n\n"
+    "<b>دکمه‌های فعلی:</b>\n{buttons}"
+)
+BC_NO_BUTTONS = "— هنوز دکمه‌ای اضافه نشده —"
+BC_BUTTON_LINE = "{i}. {color} <b>{label}</b> ← {target}"
+BC_BTN_ADD = "افزودن دکمه ➕"
+BC_BTN_CLEAR = "حذف همه دکمه‌ها 🗑"
+BC_BTN_PREVIEW = "پیش‌نمایش 👁"
+BC_BTN_CONTINUE = "ادامه و ارسال ✅"
+BC_BTN_EDIT_CONTENT = "ویرایش متن پیام ✏️"
+BC_MAX_BUTTONS = "حداکثر تعداد دکمه‌ها اضافه شده است."
+BC_ASK_LABEL = "✍️ متن روی دکمه را بفرستید (حداکثر ۶۴ کاراکتر):"
+BC_LABEL_BAD = "❗️ متن دکمه نامعتبر است (۱ تا ۶۴ کاراکتر)."
+BC_ASK_COLOR = "🎨 رنگ دکمه «<b>{label}</b>» را انتخاب کنید:"
+BC_COLOR_BLUE = "آبی 🔵"
+BC_COLOR_GREEN = "سبز 🟢"
+BC_COLOR_RED = "قرمز 🔴"
+BC_ASK_TARGET = "🎯 مقصد دکمه «<b>{label}</b>» را انتخاب کنید:"
+BC_TARGET_CUSTOM = "لینک دلخواه 🔗"
+BC_ASK_URL = "🔗 لینک دکمه را بفرستید (با http:// یا https://):"
+BC_BAD_URL = "❗️ لینک نامعتبر است."
+BC_BUTTON_ADDED = "دکمه «{label}» اضافه شد ✅"
+BC_BUTTONS_CLEARED = "همه دکمه‌ها حذف شدند."
+BC_PREVIEW_NOTE = "👆 پیش‌نمایش پیام همگانی با دکمه‌ها (فقط برای شما)."
+BC_CONFIRM_BUTTONS = "\n🎛 دکمه‌های پیوست‌شده: <b>{count}</b>"
+BC_BTN_OPEN_BUILDER = "🎛 دکمه‌های شیشه‌ای"
+
 # ================================================================ general settings
 BTN_SET_SHOP = "نام فروشگاه 🏷"
 BTN_SET_WELCOME = "متن خوش‌آمد 👋"

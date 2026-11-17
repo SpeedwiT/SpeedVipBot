@@ -44,6 +44,8 @@ ALL_ACTIONS = tuple(a.value for a in VpsAction)
 # Plan values stored in Product columns; everything else lives in Product.specs.
 PLAN_COLUMNS = ("category_id", "title", "days", "price", "stock", "description")
 SPEC_KEYS = (
+    "ptype",  # product type: "vps" (virtual server) or "host" (web hosting)
+    # --- VPS (virtual server) ---
     "cpu",
     "ram",
     "disk",
@@ -55,8 +57,30 @@ SPEC_KEYS = (
     "virtualization",
     "ipv4",
     "ipv6",
+    # --- Host (web hosting) ---
+    "host_panel",
+    "host_disk",
+    "host_disk_type",
+    "host_bandwidth",
+    "host_domains",
+    "host_subdomains",
+    "host_databases",
+    "host_email",
+    "host_ssl",
+    "host_backup",
     "location_note",
 )
+
+# Product types a plan can be sold as.
+PTYPE_VPS = "vps"
+PTYPE_HOST = "host"
+
+
+def plan_type(product_or_specs: Any) -> str:
+    """The product type of a plan ("vps" by default, for rows created before host sales existed)."""
+    specs = product_or_specs.specs if hasattr(product_or_specs, "specs") else product_or_specs
+    value = str((specs or {}).get("ptype") or "").strip().lower()
+    return value if value in (PTYPE_VPS, PTYPE_HOST) else PTYPE_VPS
 USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 
 
@@ -271,8 +295,16 @@ def recommended_os(tokens: list[str], options: list[dict[str, Any]] | None = Non
 
 
 def spec_summary(specs: dict[str, Any]) -> str:
-    """'2 vCPU · 4GB RAM · 80GB NVMe'"""
-    parts = []
+    """'2 vCPU · 4GB RAM · 80GB NVMe' for a server, or '20GB NVMe · cPanel · ۵ دامنه' for hosting."""
+    parts: list[str] = []
+    if plan_type(specs) == PTYPE_HOST:
+        if specs.get("host_disk") not in (None, ""):
+            parts.append(f"{fmt_num(specs['host_disk'])}GB {specs.get('host_disk_type') or ''}".strip())
+        if specs.get("host_bandwidth") not in (None, ""):
+            parts.append(str(specs["host_bandwidth"]))
+        if specs.get("host_panel") not in (None, ""):
+            parts.append(str(specs["host_panel"]))
+        return " · ".join(parts) or T.EMPTY_VALUE
     if specs.get("cpu") not in (None, ""):
         parts.append(f"{fmt_num(specs['cpu'])} vCPU")
     if specs.get("ram") not in (None, ""):
@@ -320,6 +352,22 @@ def in_stock(product: Product) -> bool:
 def plan_button_label(product: Product) -> str:
     """Short plan button label (≤ 32 chars), most informative variant that fits."""
     specs = product.specs or {}
+    if plan_type(specs) == PTYPE_HOST:
+        disk = fmt_num(specs.get("host_disk", "?"))
+        panel = str(specs.get("host_panel") or "").strip()
+        if not in_stock(product):
+            candidates = [f"{disk}GB {panel} — {T.SOLD_OUT} 🚫".strip(), f"{disk}GB — {T.SOLD_OUT} 🚫"]
+        else:
+            price = f"{product.price:,}"
+            candidates = [
+                f"{disk}GB · {panel} — {price} ⚡".replace(" · ", " · ") if panel else f"{disk}GB — {price} ⚡",
+                f"{disk}GB — {price} ⚡",
+                f"{disk}GB — {compact_price(product.price)} ⚡",
+            ]
+        for label in candidates:
+            if len(label) <= 32:
+                return label
+        return fit(candidates[-1], 32)
     cpu, ram, disk = fmt_num(specs.get("cpu", "?")), fmt_num(specs.get("ram", "?")), fmt_num(specs.get("disk", "?"))
     if not in_stock(product):
         candidates = [f"{cpu}CPU · {ram}GB — {T.SOLD_OUT} 🚫", f"{cpu}C {ram}G — {T.SOLD_OUT} 🚫"]
@@ -372,23 +420,42 @@ def plan_card(product: Product, category: Category, versions: list[str], quote: 
         name, kind = specs.get("datacenter") or "", specs.get("datacenter_type") or ""
         lines.append(T.CARD_DC.format(dc=esc(" · ".join(x for x in (name, kind) if x))))
     lines.append(T.SEP)
-    if specs.get("cpu") not in (None, ""):
-        lines.append(T.CARD_CPU.format(cpu=fmt_num(specs["cpu"])))
-    if specs.get("ram") not in (None, ""):
-        lines.append(T.CARD_RAM.format(ram=fmt_num(specs["ram"])))
-    if specs.get("disk") not in (None, ""):
-        lines.append(T.CARD_DISK.format(disk=fmt_num(specs["disk"]), disk_type=esc(specs.get("disk_type") or "")))
-    if specs.get("bandwidth"):
-        lines.append(T.CARD_BANDWIDTH.format(bandwidth=esc(specs["bandwidth"])))
-    if specs.get("port_speed"):
-        lines.append(T.CARD_PORT.format(port=esc(specs["port_speed"])))
-    if specs.get("ipv4") not in (None, "") or specs.get("ipv6"):
-        lines.append(
-            T.CARD_IP.format(ipv4=fmt_num(specs.get("ipv4") or 1), ipv6=T.CARD_IPV6 if specs.get("ipv6") else "")
-        )
-    if specs.get("virtualization"):
-        lines.append(T.CARD_VIRT.format(virt=esc(specs["virtualization"])))
-    lines.append(T.CARD_OS.format(versions=" / ".join(os_display(options, t) for t in versions)))
+    if plan_type(specs) == PTYPE_HOST:
+        if specs.get("host_panel"):
+            lines.append(T.CARD_HOST_PANEL.format(panel=esc(specs["host_panel"])))
+        if specs.get("host_disk") not in (None, ""):
+            lines.append(T.CARD_HOST_DISK.format(disk=fmt_num(specs["host_disk"]), disk_type=esc(specs.get("host_disk_type") or "")))
+        if specs.get("host_bandwidth"):
+            lines.append(T.CARD_HOST_BANDWIDTH.format(bandwidth=esc(specs["host_bandwidth"])))
+        if specs.get("host_domains"):
+            lines.append(T.CARD_HOST_DOMAINS.format(domains=esc(str(specs["host_domains"]))))
+        if specs.get("host_subdomains"):
+            lines.append(T.CARD_HOST_SUBDOMAINS.format(subdomains=esc(str(specs["host_subdomains"]))))
+        if specs.get("host_databases"):
+            lines.append(T.CARD_HOST_DATABASES.format(databases=esc(str(specs["host_databases"]))))
+        if specs.get("host_email"):
+            lines.append(T.CARD_HOST_EMAIL.format(email=esc(str(specs["host_email"]))))
+        lines.append(T.CARD_HOST_SSL.format(ssl=T.YES if specs.get("host_ssl") else T.NO))
+        if specs.get("host_backup"):
+            lines.append(T.CARD_HOST_BACKUP)
+    else:
+        if specs.get("cpu") not in (None, ""):
+            lines.append(T.CARD_CPU.format(cpu=fmt_num(specs["cpu"])))
+        if specs.get("ram") not in (None, ""):
+            lines.append(T.CARD_RAM.format(ram=fmt_num(specs["ram"])))
+        if specs.get("disk") not in (None, ""):
+            lines.append(T.CARD_DISK.format(disk=fmt_num(specs["disk"]), disk_type=esc(specs.get("disk_type") or "")))
+        if specs.get("bandwidth"):
+            lines.append(T.CARD_BANDWIDTH.format(bandwidth=esc(specs["bandwidth"])))
+        if specs.get("port_speed"):
+            lines.append(T.CARD_PORT.format(port=esc(specs["port_speed"])))
+        if specs.get("ipv4") not in (None, "") or specs.get("ipv6"):
+            lines.append(
+                T.CARD_IP.format(ipv4=fmt_num(specs.get("ipv4") or 1), ipv6=T.CARD_IPV6 if specs.get("ipv6") else "")
+            )
+        if specs.get("virtualization"):
+            lines.append(T.CARD_VIRT.format(virt=esc(specs["virtualization"])))
+        lines.append(T.CARD_OS.format(versions=" / ".join(os_display(options, t) for t in versions)))
     lines.append(T.SEP)
     days = product.days or DEFAULT_DAYS
     lines.append(T.CARD_PERIOD.format(days=days, period=period_label(days)))

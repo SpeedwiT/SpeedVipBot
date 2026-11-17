@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from typing import Any
+
 from sqlalchemy import DateTime, ForeignKey, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin
+from app.db.models.system import JSONType
 
 
 class Ticket(TimestampMixin, Base):
@@ -78,3 +81,6 @@ class Broadcast(TimestampMixin, Base):
     sent: Mapped[int] = mapped_column(default=0, server_default="0")
     failed: Mapped[int] = mapped_column(default=0, server_default="0")
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Optional inline "glass" buttons attached to every copied message. Each item:
+    # {"label": str, "color": "blue"|"green"|"red", "target": <deeplink key>} or {... "url": str}.
+    buttons: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)

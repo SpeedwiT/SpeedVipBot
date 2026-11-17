@@ -79,6 +79,12 @@ BTN_CAT_TEST_ON = "اکانت تست: فعال ✅"
 BTN_CAT_TEST_OFF = "اکانت تست: غیرفعال ❌"
 BTN_CAT_FEATURED_ON = "منوی اصلی: نمایش ✅"
 BTN_CAT_FEATURED_OFF = "منوی اصلی: عدم نمایش ❌"
+# Nova test-account protocol toggles (which protocols the free test may be issued on)
+TMODE_LABELS = {"xray": "V2Ray", "openvpn": "OpenVPN", "wireguard": "WireGuard"}
+BTN_TMODE_ON = "{name}: مجاز ✅"
+BTN_TMODE_OFF = "{name}: غیرمجاز ⚪️"
+TMODE_HINT = "پروتکل‌های مجاز برای اکانت تست (فقط پنل نوا) — فقط موارد انتخاب‌شده به کاربر پیشنهاد می‌شود:"
+TMODE_MIN_ONE = "حداقل یک پروتکل باید برای اکانت تست مجاز باشد."
 BTN_MOVE_UP = "انتقال به بالا 🔼"
 BTN_MOVE_DOWN = "انتقال به پایین 🔽"
 BTN_NO_PANEL = "بدون پنل (تحویل دستی) ✋"

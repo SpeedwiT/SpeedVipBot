@@ -11,6 +11,7 @@ Handlers never require `user`: in the support group there is no registered user 
 from __future__ import annotations
 
 import contextlib
+from decimal import Decimal
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
@@ -27,7 +28,7 @@ from app.filters import IsAdmin
 from app.keyboards import domain as kb
 from app.keyboards.common import AdminCB
 from app.keyboards.domain import AdDomCB, AdTldCB
-from app.services import domains
+from app.services import domains, rates
 from app.services.domains import DomainInputError, DomainStateError
 from app.services.notify import safe_send
 from app.services.settings import K
@@ -115,8 +116,8 @@ async def _render_tld(
 ) -> None:
     text = notice + texts.ADMIN_TLD.format(
         tld=esc(domains.to_unicode(tld.tld)),
-        register=money(tld.register_price),
-        renew=money(tld.renew_price),
+        register=_price_label(tld.register_price, tld.register_price_usd),
+        renew=_price_label(tld.renew_price, tld.renew_price_usd),
         status=texts.TLD_ACTIVE if tld.is_active else texts.TLD_INACTIVE,
         count=await _tld_domain_count(session, tld),
     )
@@ -141,6 +142,31 @@ async def _tld_exists(session: AsyncSession, name: str, exclude_id: int | None =
 def _parse_price(text: str | None) -> int | None:
     value = parse_int(text)
     return value if value is not None and 0 < value <= domains.MAX_PRICE else None
+
+
+def _price_input(text: str | None) -> int | str | None:
+    """A typed domain price: a plain number -> Toman (int), or a dollar amount ('12.5$', '$12.5',
+    '12.5 دلار') -> '$12.5' (dollar price, converted to Toman by the live rate). None if invalid."""
+    return rates.price_input(text, 1, domains.MAX_PRICE)
+
+
+async def _resolve_price(app: App, value: int | str) -> tuple[int, Decimal | None] | None:
+    """Turn a `_price_input` result into (toman, usd). Returns None when a dollar price is given but
+    no USD rate is configured yet (the caller then asks the admin to set the rate first)."""
+    if isinstance(value, str) and value.startswith("$"):
+        rate = int(await app.settings.get(K.USD_RATE) or 0)
+        if rate <= 0:
+            return None
+        step = int(await app.settings.get(K.USD_PRICE_STEP) or 1000)
+        usd = Decimal(value[1:])
+        return rates.toman_from_usd(usd, rate, step), usd
+    return int(value), None
+
+
+def _price_label(toman: int, usd: Decimal | None) -> str:
+    """'450,000 تومان' or '450,000 تومان (💵 12.5$ دلاری)'."""
+    text = money(toman)
+    return f"{text} (💵 {rates.format_usd(usd)} دلاری)" if usd is not None else text
 
 
 def _tld_error(exc: DomainInputError) -> str:
@@ -195,9 +221,12 @@ async def tld_add_register(message: Message, state: FSMContext, app: App, sessio
         return
     cancel = kb.cancel_to(AdTldCB(action="list"))
     prompt = texts.TLD_ASK_REGISTER.format(tld=esc(domains.to_unicode(name)))
-    price = _parse_price(message.text)
+    price = _price_input(message.text)
     if price is None:
         await render(message, app, f"{texts.PRICE_INVALID}\n\n{prompt}", cancel)
+        return
+    if await _resolve_price(app, price) is None:
+        await render(message, app, f"{texts.PRICE_NEED_RATE}\n\n{prompt}", cancel)
         return
     await state.update_data(adom_register=price)
     await state.set_state(AdminDomainTld.renew_price)
@@ -213,15 +242,23 @@ async def tld_add_renew(message: Message, state: FSMContext, app: App, session: 
         await _render_tlds(message, app, session)
         return
     cancel = kb.cancel_to(AdTldCB(action="list"))
-    price = _parse_price(message.text)
+    prompt = texts.TLD_ASK_RENEW.format(tld=esc(domains.to_unicode(name)))
+    price = _price_input(message.text)
     if price is None:
-        prompt = texts.TLD_ASK_RENEW.format(tld=esc(domains.to_unicode(name)))
         await render(message, app, f"{texts.PRICE_INVALID}\n\n{prompt}", cancel)
         return
+    renew_resolved = await _resolve_price(app, price)
+    if renew_resolved is None:
+        await render(message, app, f"{texts.PRICE_NEED_RATE}\n\n{prompt}", cancel)
+        return
+    register_resolved = await _resolve_price(app, register)
     await state.update_data(adom_renew=price)
     await state.set_state(AdminDomainTld.confirm)
+    reg_toman, reg_usd = register_resolved or (int(register), None)
     text = texts.TLD_CONFIRM.format(
-        tld=esc(domains.to_unicode(name)), register=money(register), renew=money(price)
+        tld=esc(domains.to_unicode(name)),
+        register=_price_label(reg_toman, reg_usd),
+        renew=_price_label(renew_resolved[0], renew_resolved[1]),
     )
     await render(message, app, text, kb.admin_tld_confirm())
 
@@ -240,7 +277,16 @@ async def tld_save(call: CallbackQuery, state: FSMContext, app: App, session: As
     if await _tld_exists(session, name):
         await _render_tlds(call, app, session, exists_text)
         return
-    tld = DomainTld(tld=name, register_price=int(register), renew_price=int(renew), is_active=True)
+    reg_toman, reg_usd = (await _resolve_price(app, register)) or (int(register), None)
+    renew_toman, renew_usd = (await _resolve_price(app, renew)) or (int(renew), None)
+    tld = DomainTld(
+        tld=name,
+        register_price=reg_toman,
+        renew_price=renew_toman,
+        register_price_usd=reg_usd,
+        renew_price_usd=renew_usd,
+        is_active=True,
+    )
     try:
         async with session.begin_nested():
             session.add(tld)
@@ -257,8 +303,8 @@ def _edit_prompt(tld: DomainTld, field: str) -> str:
     if field == "tld":
         return texts.TLD_EDIT_NAME.format(tld=name)
     if field == "register":
-        return texts.TLD_EDIT_REGISTER.format(tld=name, value=money(tld.register_price))
-    return texts.TLD_EDIT_RENEW.format(tld=name, value=money(tld.renew_price))
+        return texts.TLD_EDIT_REGISTER.format(tld=name, value=_price_label(tld.register_price, tld.register_price_usd))
+    return texts.TLD_EDIT_RENEW.format(tld=name, value=_price_label(tld.renew_price, tld.renew_price_usd))
 
 
 @router.callback_query(AdTldCB.filter(F.action == "edit"))
@@ -296,12 +342,25 @@ async def tld_edit_value(message: Message, state: FSMContext, app: App, session:
             error = texts.TLD_ERRORS["exists"].format(tld=esc(domains.to_unicode(value)))
             await render(message, app, f"{error}\n\n{_edit_prompt(tld, field)}", cancel)
             return
+        # name change path handled above; fall through to save
+        column, value = "tld", value
     else:
-        value = _parse_price(message.text)
-        if value is None:
+        parsed = _price_input(message.text)
+        if parsed is None:
             await render(message, app, f"{texts.PRICE_INVALID}\n\n{_edit_prompt(tld, field)}", cancel)
             return
-    column = {"tld": "tld", "register": "register_price", "renew": "renew_price"}[field]
+        resolved = await _resolve_price(app, parsed)
+        if resolved is None:
+            await render(message, app, f"{texts.PRICE_NEED_RATE}\n\n{_edit_prompt(tld, field)}", cancel)
+            return
+        toman, usd = resolved
+        base = "register" if field == "register" else "renew"
+        await state.clear()
+        setattr(tld, f"{base}_price", toman)
+        setattr(tld, f"{base}_price_usd", usd)
+        await session.commit()
+        await _render_tld(message, app, session, tld, texts.TLD_UPDATED + "\n\n")
+        return
     await state.clear()
     try:
         async with session.begin_nested():

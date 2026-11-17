@@ -43,6 +43,9 @@ class Category(TimestampMixin, Base):
     icon: Mapped[str | None] = mapped_column(String(16))  # emoji shown on the button
     panel_id: Mapped[int | None] = mapped_column(ForeignKey("panels.id", ondelete="SET NULL"))  # VPN only
     test_enabled: Mapped[bool] = bool_column(False)  # VPN: offer test accounts in this category
+    # VPN/Nova: which protocols the test account may be issued on (subset of xray/openvpn/wireguard).
+    # Empty list = all protocols the panel supports (backward-compatible default).
+    test_modes: Mapped[list[str]] = mapped_column(JSONType, default=list)
     is_featured: Mapped[bool] = bool_column(False)  # shown as its own button on the main menu
     sort_order: Mapped[int] = mapped_column(default=0, server_default="0")
     is_active: Mapped[bool] = bool_column(True)
@@ -75,6 +78,8 @@ class DomainTld(TimestampMixin, Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     tld: Mapped[str] = mapped_column(String(32), unique=True)  # without the dot, e.g. "com", "ir"
-    register_price: Mapped[int]  # Toman per year
+    register_price: Mapped[int]  # Toman per year (follows the USD price + rate when *_usd is set)
     renew_price: Mapped[int]
+    register_price_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    renew_price_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     is_active: Mapped[bool] = bool_column(True)

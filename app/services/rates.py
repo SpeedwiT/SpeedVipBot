@@ -26,7 +26,7 @@ import aiohttp
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.context import App
-from app.db.models import BotLicensePlan, Product
+from app.db.models import BotLicensePlan, DomainTld, Product
 from app.db.pricing import SYNC_FLAG
 from app.services.settings import K
 from app.utils.text import to_en_digits
@@ -193,6 +193,25 @@ async def sync_prices(app: App, session: AsyncSession, rate: int | None = None) 
                 price = toman_from_usd(row.price_usd, rate, step)
                 if row.price != price:
                     row.price = price
+                    changed += 1
+        # Domain TLDs carry two independently dollar-priced fields (register / renew).
+        tlds = (
+            await session.execute(
+                select(DomainTld).where(
+                    DomainTld.register_price_usd.is_not(None) | DomainTld.renew_price_usd.is_not(None)
+                )
+            )
+        ).scalars().all()
+        for tld in tlds:
+            if tld.register_price_usd is not None:
+                price = toman_from_usd(tld.register_price_usd, rate, step)
+                if tld.register_price != price:
+                    tld.register_price = price
+                    changed += 1
+            if tld.renew_price_usd is not None:
+                price = toman_from_usd(tld.renew_price_usd, rate, step)
+                if tld.renew_price != price:
+                    tld.renew_price = price
                     changed += 1
         await session.flush()
     finally:

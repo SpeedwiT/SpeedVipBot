@@ -892,6 +892,7 @@ _NOVA_TEST_MODES = (
     ("openvpn", "🔐 OpenVPN"),
     ("wireguard", "🛡 WireGuard"),
 )
+_NOVA_TEST_MODE_VALUES = tuple(v for v, _ in _NOVA_TEST_MODES)
 
 
 @router.callback_query(VTestCB.filter())
@@ -908,15 +909,26 @@ async def cb_test_category(
         return
     panel = await session.get(Panel, order.panel_id) if order.panel_id else None
     # On Nova the buyer first picks which protocol they want the test on (Xray / OpenVPN /
-    # WireGuard). On every other panel type we skip the picker and go straight to the username step.
-    if panel is not None and panel.type == "nova" and not callback_data.mode:
-        kb = Kb()
-        for value, label in _NOVA_TEST_MODES:
-            kb.row(blue(label, VTestCB(id=callback_data.id, mode=value)))
-        kb.back(MenuCB(action="test"))
-        await render(call, app, texts.TEST_PICK_MODE, kb.markup())
-        return
-    mode = (callback_data.mode or "xray").lower()
+    # WireGuard). The admin can restrict this per category via `test_modes`; we only offer the
+    # protocols they enabled. On every other panel type (and when only one protocol is allowed)
+    # we skip the picker and go straight to the username step.
+    if panel is not None and panel.type == "nova":
+        category = await session.get(Category, order.category_id)
+        allowed = [m for m in (category.test_modes or []) if m in _NOVA_TEST_MODE_VALUES] if category else []
+        modes = [(v, label) for v, label in _NOVA_TEST_MODES if not allowed or v in allowed]
+        if not callback_data.mode and len(modes) > 1:
+            kb = Kb()
+            for value, label in modes:
+                kb.row(blue(label, VTestCB(id=callback_data.id, mode=value)))
+            kb.back(MenuCB(action="test"))
+            await render(call, app, texts.TEST_PICK_MODE, kb.markup())
+            return
+        # Resolve the chosen mode, constrained to the allowed set.
+        picked = (callback_data.mode or "").lower()
+        allowed_values = [v for v, _ in modes]
+        mode = picked if picked in allowed_values else (allowed_values[0] if allowed_values else "xray")
+    else:
+        mode = (callback_data.mode or "xray").lower()
     await state.set_data({"flow": "test", "cid": order.category_id, "nova_mode": mode})
     await state.set_state(VpnStates.username)
     await _ask_username(call, app, order)

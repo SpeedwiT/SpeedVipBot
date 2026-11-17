@@ -98,6 +98,7 @@ async def test_plan_add_fsm_with_quick_buttons(admin, session):
     await admin.click_data(kb.AxlCB(action="view", id=location.id))
     await admin.click(T.BTN_ADD_PLAN_HERE)
     await admin.send("Pro")
+    await admin.click(T.BTN_PTYPE_VPS)  # product type: virtual server
     await admin.send("چهار")
     assert "عدد صحیح" in admin.screen().text
     await admin.send("۴")
@@ -123,6 +124,7 @@ async def test_plan_add_fsm_with_quick_buttons(admin, session):
     assert product.kind == "vps" and product.category_id == location.id and product.price == 2_500_000
     assert product.days == 30 and product.stock is None
     assert product.specs == {
+        "ptype": "vps",
         "cpu": 4, "ram": 8, "disk": 160, "disk_type": "NVMe", "bandwidth": "نامحدود", "port_speed": "10 Gbps",
         "datacenter": "Hetzner", "datacenter_type": "پرایوت", "virtualization": "KVM", "ipv4": 1, "ipv6": True,
     }
@@ -135,11 +137,11 @@ async def test_plan_add_from_list_asks_location_and_validates(admin, session):
     assert any(T.NEED_LOCATION_FIRST in a for a in admin.alerts())
     await make_category(session, ProductKind.VPS, title="فنلاند", icon="🇫🇮")
     await admin.click(T.BTN_ADD_PLAN)
-    assert "مرحله 1 از 17" in admin.screen().text
+    assert "مرحله 1 از 3" in admin.screen().text  # location → title → product type (specs injected after)
     await admin.send("هرچی")
     assert T.E_CHOICE in admin.screen().text
     await admin.click("فنلاند")
-    assert "مرحله 2 از 17" in admin.screen().text
+    assert "مرحله 2 از 3" in admin.screen().text
     await admin.click(common.BTN_CANCEL)
     assert "پلن‌های سرور مجازی" in admin.screen().text
     assert (await session.execute(select(func.count()).select_from(Product))).scalar_one() == 0
