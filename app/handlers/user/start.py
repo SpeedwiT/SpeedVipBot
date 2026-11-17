@@ -22,6 +22,7 @@ from app.middlewares.base import force_join_keyboard, missing_channels
 from app.services import botlicense
 from app.services import menu_items
 from app.services import virtual as virtual_shop
+from app.services import vps as vps_shop
 from app.services.notify import safe_send
 from app.services.settings import K
 from app.texts import common
@@ -53,6 +54,7 @@ async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> I
         )
     ).scalars().all()
     virtual_enabled = bool(await virtual_shop.shop_categories(session))
+    host_available = await vps_shop.has_host_plans(session)
     off = await menu_items.disabled(app)
 
     def on(key: str, *, extra: bool = True) -> bool:
@@ -67,6 +69,9 @@ async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> I
     )
     kb.row(
         green(common.BTN_BUY_VPS, MenuCB(action="vps")) if on("vps") else None,
+        green(common.BTN_BUY_HOST, MenuCB(action="host")) if on("host", extra=host_available) else None,
+    )
+    kb.row(
         green(common.BTN_BUY_DOMAIN, MenuCB(action="domain")) if on("domain", extra=domain_enabled) else None,
     )
     kb.row(

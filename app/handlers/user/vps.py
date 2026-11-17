@@ -129,6 +129,25 @@ async def shop_home(call: CallbackQuery, app: App, session: AsyncSession, state:
     await _show_shop(call, app, session)
 
 
+@router.callback_query(MenuCB.filter(F.action == "host"))
+async def host_shop_home(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
+    await state.set_state(None)
+    await _show_host_shop(call, app, session)
+
+
+async def _show_host_shop(event: Message | CallbackQuery, app: App, session: AsyncSession, notice: str | None = None) -> None:
+    plans = await svc.host_plans(session)
+    if not plans:
+        await render(event, app, _with_notice(notice, T.HOST_SHOP_EMPTY), kb.host_empty())
+        return
+    prices = [p.price for p in plans if svc.in_stock(p)]
+    text = T.HOST_SHOP_HOME.format(
+        count=num(len(plans)),
+        price=T.LOCATION_PLANS_FROM.format(price=money(min(prices))) if prices else "",
+    )
+    await render(event, app, _with_notice(notice, text), kb.host_shop(plans))
+
+
 async def _show_shop(event: Message | CallbackQuery, app: App, session: AsyncSession, notice: str | None = None) -> None:
     infos = await svc.shop_locations(session)
     if not infos:
