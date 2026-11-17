@@ -35,6 +35,27 @@ managed_proxy_render; cf=$(cat "$MANAGED_PROXY_DIR/Caddyfile")
 hasnt "a removed tenant's block is dropped" "$cf" "shop1.example.ir"
 has "the remaining tenant survives" "$cf" "shop2.example.com {"
 
+# Extra static routes: an https panel and a plain-http service sharing :443 behind the proxy.
+printf 'panel.mine.com\nhttps\nhost.docker.internal:2053\n' >"$MANAGED_PROXY_DIR/sites/xtra-panel.proxy"
+printf 'dl.mine.com\nhttp\nhost.docker.internal:8081\n' >"$MANAGED_PROXY_DIR/sites/xtra-dl.proxy"
+managed_proxy_render; cf=$(cat "$MANAGED_PROXY_DIR/Caddyfile")
+has "https panel route block" "$cf" "panel.mine.com {"
+has "https panel upstream" "$cf" "reverse_proxy https://host.docker.internal:2053"
+has "https panel skips inner-cert verify" "$cf" "tls_insecure_skip_verify"
+has "http service route" "$cf" "reverse_proxy host.docker.internal:8081"
+has "tenant still served alongside extras" "$cf" "shop2.example.com {"
+
+printf 'bad!!\nhttp\nhost.docker.internal:9\n' >"$MANAGED_PROXY_DIR/sites/xtra-bad.proxy"
+printf 'ok.com\nhttp\nnot a port\n' >"$MANAGED_PROXY_DIR/sites/xtra-badport.proxy"
+managed_proxy_render; cf=$(cat "$MANAGED_PROXY_DIR/Caddyfile")
+hasnt "a malformed extra domain is skipped" "$cf" "bad!!"
+hasnt "a malformed extra upstream is skipped" "$cf" "ok.com {"
+
+rm -f "$MANAGED_PROXY_DIR/sites/xtra-panel.proxy"
+managed_proxy_render; cf=$(cat "$MANAGED_PROXY_DIR/Caddyfile")
+hasnt "a removed extra route is dropped" "$cf" "panel.mine.com"
+has "the other extra route survives" "$cf" "dl.mine.com {"
+
 rm -rf "$tmp"
 echo "---- $pass passed, $fail failed"
 [[ $fail -eq 0 ]]
