@@ -1084,19 +1084,25 @@ managed_site_write() { # slug json
 # managed_site_state slug domain -- "STATE|ISSUER|EXPIRY" for a tenant domain, checked against the
 # shared proxy on 443 with the domain as SNI (same method as the single-site web_cert_state).
 managed_site_state() { # slug domain
-  local domain=$1 port issuer expiry text
+  local domain=$1 port issuer expiry text pem
   port=$(env_get MANAGED_HTTPS_PORT 443); port=${port:-443}
   command -v openssl >/dev/null 2>&1 || { printf 'unknown||\n'; return 0; }
-  text=$(printf '' | timeout 15 openssl s_client -connect "127.0.0.1:$port" -servername "$domain" 2>/dev/null \
-    | openssl x509 -noout -issuer -enddate 2>/dev/null) || text=""
-  [[ -n $text ]] || { printf 'none||\n'; return 0; }
+  pem=$(printf '' | timeout 15 openssl s_client -connect "127.0.0.1:$port" -servername "$domain" 2>/dev/null \
+    | openssl x509 2>/dev/null) || pem=""
+  [[ -n $pem ]] || { printf 'none||\n'; return 0; }
+  text=$(printf '%s\n' "$pem" | openssl x509 -noout -issuer -enddate 2>/dev/null)
   issuer=$(printf '%s\n' "$text" | sed -n 's/^issuer=//p' | sed 's/.*CN *= *//; s/,.*//' | head -n1)
   expiry=$(printf '%s\n' "$text" | sed -n 's/^notAfter=//p' | head -n1)
   if printf '%s' "$issuer" | grep -qi "caddy local"; then
     printf 'internal|%s|%s\n' "$issuer" "$expiry"
-  else
-    printf 'ok|%s|%s\n' "$issuer" "$expiry"
+    return 0
   fi
+  # The served certificate must be for this tenant's domain, not whatever else answers on the port.
+  if ! cert_covers_domain "$pem" "$domain"; then
+    printf 'foreign|%s|%s\n' "$issuer" "$expiry"
+    return 0
+  fi
+  printf 'ok|%s|%s\n' "$issuer" "$expiry"
 }
 
 # managed_site_report slug domain -- wait briefly for the certificate, then one `site=` line for the
@@ -1112,6 +1118,10 @@ managed_site_report() { # slug domain
   case $state in
     ok) line="site=ok domain=$domain issuer=${issuer:-?} until=${expiry:-?}"
         managed_site_write "$slug" "{\"state\":\"ok\",\"domain\":\"$domain\",\"issuer\":\"$(json_escape "${issuer:-}")\",\"until\":\"$(json_escape "${expiry:-}")\",\"at\":$(date +%s)}" ;;
+    foreign)
+      reason="port $(env_get MANAGED_HTTPS_PORT 443) is served by another program whose certificate is for a different domain"
+      line="site=foreign domain=$domain reason=$reason"
+      managed_site_write "$slug" "{\"state\":\"foreign\",\"domain\":\"$domain\",\"reason\":\"$(json_escape "$reason")\",\"at\":$(date +%s)}" ;;
     internal|none)
       reason=$(managed_proxy_compose logs --tail 400 caddy 2>/dev/null \
         | grep -iE "could not get certificate|challenge failed|no solvers|urn:ietf:params:acme|timeout|connection refused" \
@@ -3208,8 +3218,35 @@ web_dns_ips() {
 # ACME has not succeeded), or none (no certificate / the handshake failed). The handshake goes to
 # 127.0.0.1 with the domain as SNI, so it tests what Caddy actually holds without depending on the
 # DNS or on the firewall letting us back in to our own address.
+# cert_names PEM -- the DNS names a certificate is valid for (Subject CN + SAN DNS entries),
+# one per line, lowercased. Portable across openssl versions (reads the text dump).
+cert_names() {
+  local pem=$1
+  {
+    printf '%s\n' "$pem" | openssl x509 -noout -subject 2>/dev/null \
+      | grep -oiE 'CN *= *[^,/]+' | sed 's/.*= *//'
+    printf '%s\n' "$pem" | openssl x509 -noout -text 2>/dev/null \
+      | grep -oE 'DNS:[^,]+' | sed 's/DNS://'
+  } | tr 'A-Z' 'a-z' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' | sort -u
+}
+
+# cert_covers_domain PEM DOMAIN -- true when the certificate is valid for DOMAIN, honouring a
+# single-label wildcard (*.example.com covers sub.example.com).
+cert_covers_domain() {
+  local pem=$1 domain=$2 name base head rest
+  domain=$(printf '%s' "$domain" | tr 'A-Z' 'a-z')
+  while IFS= read -r name; do
+    [[ $name == "$domain" ]] && return 0
+    if [[ $name == \*.* ]]; then
+      base=${name#\*.}; head=${domain%%.*}; rest=${domain#*.}
+      [[ -n $head && $rest == "$base" ]] && return 0
+    fi
+  done < <(cert_names "$pem")
+  return 1
+}
+
 web_cert_state() {
-  local domain=$1 port issuer expiry text mode
+  local domain=$1 port issuer expiry text pem mode
   mode=$(env_get WEB_TLS_MODE none)
   if [[ $mode == dns ]]; then
     port=$(env_get HTTPS_ALT_PORT 2083)
@@ -3217,18 +3254,28 @@ web_cert_state() {
     port=$(env_get HTTPS_PORT 443)
   fi
   command -v openssl >/dev/null 2>&1 || { printf 'unknown||\n'; return 0; }
-  text=$(printf '' | timeout 15 openssl s_client -connect "127.0.0.1:$port" -servername "$domain" 2>/dev/null \
-    | openssl x509 -noout -issuer -enddate 2>/dev/null) || text=""
-  [[ -n $text ]] || { printf 'none||\n'; return 0; }
+  pem=$(printf '' | timeout 15 openssl s_client -connect "127.0.0.1:$port" -servername "$domain" 2>/dev/null \
+    | openssl x509 2>/dev/null) || pem=""
+  [[ -n $pem ]] || { printf 'none||\n'; return 0; }
+  text=$(printf '%s\n' "$pem" | openssl x509 -noout -issuer -enddate 2>/dev/null)
   issuer=$(printf '%s\n' "$text" | sed -n 's/^issuer=//p' | sed 's/.*CN *= *//; s/,.*//' | head -n1)
   expiry=$(printf '%s\n' "$text" | sed -n 's/^notAfter=//p' | head -n1)
   # Caddy issues from its own local authority when it cannot get a real one; that certificate is
-  # not trusted by any browser, so it must never be reported as working.
+  # not trusted by any browser, so it must never be reported as working (checked first: an internal
+  # cert is untrusted even when it does cover the domain).
   if printf '%s' "$issuer" | grep -qi "caddy local"; then
     printf 'internal|%s|%s\n' "$issuer" "$expiry"
-  else
-    printf 'ok|%s|%s\n' "$issuer" "$expiry"
+    return 0
   fi
+  # The certificate served on this port must actually be for OUR domain. When another program
+  # (e.g. an existing x-ui / control panel) already owns :$port it presents its own certificate for
+  # a different domain; that is a real cert from a real CA, so checking only the issuer would wrongly
+  # pass. Verify the domain is covered before reporting success.
+  if ! cert_covers_domain "$pem" "$domain"; then
+    printf 'foreign|%s|%s\n' "$issuer" "$expiry"
+    return 0
+  fi
+  printf 'ok|%s|%s\n' "$issuer" "$expiry"
 }
 
 # web_cert_error -- the last ACME failure Caddy logged, as one line (empty when there is none).
@@ -3291,6 +3338,16 @@ web_cert_wait() {
       info "The site is now reachable at https://$domain"
       return 0
       ;;
+    foreign)
+      local https_port; https_port=$(env_get HTTPS_PORT 443)
+      err "Port $https_port on this server is already used by another program (its certificate is for a different domain, not $domain)."
+      warn "Another panel or web server — for example an x-ui / 3x-ui panel — is answering on https, so your site's certificate cannot be installed and visitors see that other program instead."
+      warn "Fix it one of these ways:"
+      warn "  1. Free port $https_port (stop/move the other panel), then run: vipbot web domain $domain"
+      warn "  2. Keep the site on a different HTTPS port:                 vipbot web port <port>"
+      warn "  3. Use the portless Cloudflare tunnel (no ports needed):   vipbot web tunnel <cloudflared-token>"
+      return 1
+      ;;
     internal)
       err "No public certificate for $domain: the server is serving its own temporary one, which browsers do not trust."
       ;;
@@ -3319,6 +3376,7 @@ web_cert_report() {
   IFS='|' read -r state issuer expiry <<<"$(web_cert_state "$domain")"
   case $state in
     ok) printf 'cert=ok issuer=%s until=%s\n' "${issuer:-?}" "${expiry:-?}" ;;
+    foreign) printf 'cert=foreign issuer=%s\n' "${issuer:-?}" ;;
     internal) printf 'cert=internal reason=%s\n' "$(web_cert_error)" ;;
     unknown) printf 'cert=unknown\n' ;;
     *) printf 'cert=none reason=%s\n' "$(web_cert_error)" ;;

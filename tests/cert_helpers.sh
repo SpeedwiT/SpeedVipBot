@@ -29,6 +29,19 @@ check "a real certificate reads as ok" "${state%%|*}" "ok"
 echo "     -> $state"
 kill $server 2>/dev/null; wait $server 2>/dev/null
 
+# ---- a real cert for ANOTHER domain (e.g. an x-ui panel already on :443) must read as foreign ----
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tmp/kf.pem" -out "$tmp/cf.pem" -days 2 \
+  -subj "/CN=panel.other.com" -addext "subjectAltName=DNS:panel.other.com" >/dev/null 2>&1
+openssl s_server -quiet -accept 8443 -cert "$tmp/cf.pem" -key "$tmp/kf.pem" -naccept 20 >/dev/null 2>&1 &
+server=$!
+sleep 1
+state=$(web_cert_state shop.example.ir)
+check "a cert for a different domain reads as foreign" "${state%%|*}" "foreign"
+line=$(web_cert_report shop.example.ir)
+case $line in cert=foreign\ *) echo "ok   the foreign report line is well formed"; pass=$((pass+1)) ;;
+  *) echo "FAIL the foreign report line is well formed: got [$line]"; fail=$((fail+1)) ;; esac
+kill $server 2>/dev/null; wait $server 2>/dev/null
+
 # ---- Caddy's own internal certificate must never count as working --------------------------
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tmp/k2.pem" -out "$tmp/c2.pem" -days 2 \
   -subj "/CN=Caddy Local Authority - ECC Intermediate" >/dev/null 2>&1
