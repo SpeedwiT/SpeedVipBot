@@ -7,3 +7,7 @@ __pycache__/
 data/
 backups/
 *.sql.gz
+
+# Redis dump produced by a local test instance
+dump.rdb
+*.rdb
