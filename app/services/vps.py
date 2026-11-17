@@ -684,7 +684,8 @@ async def shop_locations(session: AsyncSession) -> list[LocationInfo]:
     ).scalars().all()
     infos = []
     for category in categories:
-        plans = [p for p in products if p.category_id == category.id]
+        # Only virtual-server plans belong in the VPS shop; hosting has its own section.
+        plans = [p for p in products if p.category_id == category.id and plan_type(p) != PTYPE_HOST]
         if not plans:
             continue
         available = [p for p in plans if in_stock(p)]
@@ -695,15 +696,40 @@ async def shop_locations(session: AsyncSession) -> list[LocationInfo]:
 
 
 async def location_plans(session: AsyncSession, category_id: int) -> list[Product]:
-    return list(
-        (
-            await session.execute(
-                select(Product)
-                .where(Product.kind == VPS, Product.is_active.is_(True), Product.category_id == category_id)
-                .order_by(Product.price, Product.sort_order, Product.id)  # cheapest first
+    rows = (
+        await session.execute(
+            select(Product)
+            .where(Product.kind == VPS, Product.is_active.is_(True), Product.category_id == category_id)
+            .order_by(Product.price, Product.sort_order, Product.id)  # cheapest first
+        )
+    ).scalars()
+    return [p for p in rows if plan_type(p) != PTYPE_HOST]  # VPS shop excludes hosting plans
+
+
+async def host_plans(session: AsyncSession) -> list[Product]:
+    """All active web-hosting plans (ptype=host) across active locations, cheapest first — the flat
+    catalogue shown in the dedicated 'Buy Host' section."""
+    active_locations = (
+        await session.execute(select(Category.id).where(Category.kind == VPS, Category.is_active.is_(True)))
+    ).scalars().all()
+    if not active_locations:
+        return []
+    rows = (
+        await session.execute(
+            select(Product)
+            .where(
+                Product.kind == VPS,
+                Product.is_active.is_(True),
+                Product.category_id.in_(list(active_locations)),
             )
-        ).scalars()
-    )
+            .order_by(Product.price, Product.sort_order, Product.id)
+        )
+    ).scalars()
+    return [p for p in rows if plan_type(p) == PTYPE_HOST]
+
+
+async def has_host_plans(session: AsyncSession) -> bool:
+    return bool(await host_plans(session))
 
 
 async def get_location(session: AsyncSession, category_id: int, *, active_only: bool = True) -> Category | None:

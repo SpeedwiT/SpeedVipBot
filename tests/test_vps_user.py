@@ -82,6 +82,47 @@ async def test_catalogue_location_plans_and_details(tg, session):
     assert styles == ["success", "primary", "danger"]
 
 
+async def test_host_shop_separate_from_vps(tg, session):
+    # A VPS plan and a web-hosting plan in the same location.
+    location, _ = await make_plan(session, title="VPS-Starter", price=1_300_000)
+    await make_plan(
+        session,
+        location=location,
+        title="Host-Eco",
+        price=2_000_000,
+        specs={
+            "ptype": "host", "host_panel": "cPanel", "host_disk": 10, "host_disk_type": "NVMe",
+            "host_bandwidth": "نامحدود", "host_domains": "۱۰", "host_databases": "۵", "host_ssl": True,
+        },
+    )
+
+    # The main menu shows a dedicated "Buy Host" button when host plans exist.
+    await tg.send("/start")
+    assert common.BTN_BUY_HOST in tg.screen().labels()
+
+    # The VPS shop lists the location (it still has the VPS plan) but NOT the host plan.
+    await _open_shop(tg)
+    await tg.click("آلمان")
+    vps_labels = " ".join(tg.screen().labels())
+    assert "cPanel" not in vps_labels  # host plan is hidden from the VPS shop
+
+    # The Buy-Host section lists the host plan with its hosting specs, not the VPS plan.
+    await tg.send("/start")
+    await tg.click(common.BTN_BUY_HOST)
+    host = tg.screen()
+    assert "خرید هاست" in host.text and "1 پلن هاست" in host.text
+    host_labels = " ".join(host.labels())
+    assert "cPanel" in host_labels
+
+    # open the host plan card
+    plan_btn = next(b for b in host.buttons() if "cPanel" in b.text)
+    await tg.click_data(plan_btn.callback_data, message=host)
+    card = tg.screen().text
+    for expected in ("🧰 کنترل‌پنل: cPanel", "10 گیگابایت NVMe", "پهنای باند", "دیتابیس: ۵", "گواهی SSL رایگان: بله", "2,000,000 تومان"):
+        assert expected in card, expected
+    assert T.BTN_BUY_HOST_PLAN in tg.screen().labels()
+
+
 # ================================================================================  purchase + delivery
 
 

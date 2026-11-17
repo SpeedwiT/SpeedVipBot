@@ -6,6 +6,7 @@ from __future__ import annotations
 BTN_BUY_VPN = "خرید اشتراک 🛒"
 BTN_TEST = "اکانت تست 🔑"
 BTN_BUY_VPS = "خرید سرور مجازی 🖥"
+BTN_BUY_HOST = "خرید هاست 🌐"
 BTN_BUY_DOMAIN = "خرید دامنه 🌐"
 BTN_BUY_RESELLER = "خرید پنل نمایندگی 💎"
 BTN_VIRTUAL = "خدمات مجازی ✨"

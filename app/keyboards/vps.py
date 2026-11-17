@@ -153,12 +153,36 @@ def location_plans(plans: list[Product], category_id: int = 0, *, types: list[st
     return kb.back(MenuCB(action="vps")).markup()
 
 
+def host_shop(plans: list[Product]) -> InlineKeyboardMarkup:
+    """Flat catalogue of web-hosting plans (dedicated 'Buy Host' section)."""
+    kb = Kb().grid(
+        [
+            blue(svc.plan_button_label(product), VpsCB(action="plan" if svc.in_stock(product) else "soldout", id=product.id))
+            for product in plans
+        ]
+    )
+    kb.row(blue(T.BTN_MY_SERVERS, VpsCB(action="mine")))
+    return kb.back(MenuCB(action="home")).markup()
+
+
+def host_empty() -> InlineKeyboardMarkup:
+    return (
+        Kb()
+        .row(blue(T.BTN_MY_SERVERS, VpsCB(action="mine")), blue(common.BTN_SUPPORT, MenuCB(action="support")))
+        .back(MenuCB(action="home"))
+        .markup()
+    )
+
+
 def plan_details(product: Product) -> InlineKeyboardMarkup:
+    is_host = svc.plan_type(product) == svc.PTYPE_HOST
     kb = Kb()
     if svc.in_stock(product):
-        kb.row(green(T.BTN_BUY_SERVER, VpsCB(action="buy", id=product.id)))
+        kb.row(green(T.BTN_BUY_HOST_PLAN if is_host else T.BTN_BUY_SERVER, VpsCB(action="buy", id=product.id)))
     kb.row(blue(common.BTN_DISCOUNT, VpsCB(action="disc", id=product.id)))
-    return kb.back(VpsCB(action="loc", id=product.category_id or 0)).markup()
+    # Hosting plans go back to the flat Buy-Host list; VPS plans to their location.
+    back = MenuCB(action="host") if is_host else VpsCB(action="loc", id=product.category_id or 0)
+    return kb.back(back).markup()
 
 
 def choose_os(product_id: int, tokens: list[str], options: list[dict] | None = None) -> InlineKeyboardMarkup:

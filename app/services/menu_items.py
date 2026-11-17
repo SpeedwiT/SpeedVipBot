@@ -17,6 +17,7 @@ ITEMS: tuple[tuple[str, str, str], ...] = (
     ("vpn", common.BTN_BUY_VPN, "buy"),
     ("test", common.BTN_TEST, "test"),
     ("vps", common.BTN_BUY_VPS, "vps"),
+    ("host", common.BTN_BUY_HOST, "host"),
     ("domain", common.BTN_BUY_DOMAIN, "domain"),
     ("reseller", common.BTN_BUY_RESELLER, "reseller"),
     ("virtual", common.BTN_VIRTUAL, "virtual"),
