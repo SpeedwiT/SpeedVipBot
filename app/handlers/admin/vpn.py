@@ -1039,6 +1039,16 @@ async def show_categories(event: Message | CallbackQuery, app: App, session: Asy
     await render(event, app, t.CATS_LIST if categories else t.CATS_EMPTY, kb.markup())
 
 
+NOVA_TEST_MODE_ORDER = ("xray", "openvpn", "wireguard")
+
+
+def _effective_test_modes(stored: list[str] | None) -> set[str]:
+    """Effective set of protocols a Nova test account may use. An empty/unset stored value
+    means "all protocols" (backward-compatible)."""
+    valid = {m for m in (stored or []) if m in NOVA_TEST_MODE_ORDER}
+    return valid or set(NOVA_TEST_MODE_ORDER)
+
+
 async def show_category(event: Message | CallbackQuery, app: App, session: AsyncSession, category: Category) -> None:
     categories = await _categories(session)
     position = next((i for i, c in enumerate(categories) if c.id == category.id), 0) + 1
@@ -1078,6 +1088,18 @@ async def show_category(event: Message | CallbackQuery, app: App, session: Async
                 AvCatCB(action="toggle", id=cid, arg="featured"),
             ),
         )
+    )
+    # On Nova, a test-enabled category can offer several protocols; let the admin pick which ones.
+    panel_obj = await session.get(Panel, category.panel_id) if category.panel_id else None
+    if category.test_enabled and panel_obj is not None and panel_obj.type == "nova":
+        effective = _effective_test_modes(category.test_modes)
+        for value in NOVA_TEST_MODE_ORDER:
+            name = t.TMODE_LABELS[value]
+            on = value in effective
+            label = (t.BTN_TMODE_ON if on else t.BTN_TMODE_OFF).format(name=name)
+            kb.row(blue(label, AvCatCB(action="test_mode", id=cid, arg=value)))
+    kb = (
+        kb
         .row(
             blue(t.BTN_MOVE_UP, AvCatCB(action="move", id=cid, arg="up")) if position > 1 else None,
             blue(t.BTN_MOVE_DOWN, AvCatCB(action="move", id=cid, arg="down")) if position < len(categories) else None,
@@ -1144,6 +1166,35 @@ async def cb_category_toggle(call: CallbackQuery, callback_data: AvCatCB, app: A
         setattr(category, attribute, not getattr(category, attribute))
         await session.flush()
         await _toast(call, t.SAVED)
+    await show_category(call, app, session, category)
+
+
+@router.callback_query(AvCatCB.filter(F.action == "test_mode"))
+async def cb_category_test_mode(call: CallbackQuery, callback_data: AvCatCB, app: App, session: AsyncSession) -> None:
+    """Toggle a single Nova protocol in/out of the test-account allow-list for this category."""
+    category = await _category_or_list(call, app, session, callback_data.id, lock=True)
+    if category is None:
+        return
+    value = callback_data.arg
+    if value not in NOVA_TEST_MODE_ORDER:
+        await _toast(call, common.NOT_FOUND)
+        await show_category(call, app, session, category)
+        return
+    effective = _effective_test_modes(category.test_modes)
+    if value in effective:
+        if len(effective) <= 1:
+            await _toast(call, t.TMODE_MIN_ONE, alert=True)
+            await show_category(call, app, session, category)
+            return
+        effective.discard(value)
+    else:
+        effective.add(value)
+    # Canonical storage: an empty list means "all protocols allowed".
+    category.test_modes = (
+        [] if effective == set(NOVA_TEST_MODE_ORDER) else [m for m in NOVA_TEST_MODE_ORDER if m in effective]
+    )
+    await session.flush()
+    await _toast(call, t.SAVED)
     await show_category(call, app, session, category)
 
 

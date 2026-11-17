@@ -25,12 +25,15 @@ from app.jobs.broadcast import SEND_INTERVAL
 from app.keyboards import admin as kb
 from app.keyboards.admin import BroadcastCB
 from app.keyboards.common import AdminCB
+from app.services import deeplink
 from app.states.admin import AdminShell
 from app.texts import admin as t
 from app.texts import common
-from app.ui.buttons import Kb, blue
+from app.ui import glass_buttons as gb
+from app.ui.buttons import Kb, blue, green, red
 from app.ui.screen import render
 from app.utils.jalali import jdatetime_str
+from app.utils.text import esc
 
 router = Router(name="admin.broadcast")
 router.message.filter(IsAdmin(), IsPrivate())
@@ -136,13 +139,190 @@ async def broadcast_content(message: Message, state: FSMContext, app: App, sessi
         # Some service messages cannot be copied; the admin's own message is the preview then.
         preview_id = None
     await state.update_data(
-        chat_id=message.chat.id, message_id=message.message_id, preview_id=preview_id, token=new_token()
+        chat_id=message.chat.id,
+        message_id=message.message_id,
+        preview_id=preview_id,
+        token=new_token(),
+        bc_buttons=_bc_buttons(await state.get_data()),  # keep any buttons across a content re-edit
     )
+    await _show_confirm(message, state, app, session)
+
+
+def _bc_buttons(data: dict) -> list[dict]:
+    return list(data.get("bc_buttons") or [])
+
+
+async def _show_confirm(event: Message | CallbackQuery, state: FSMContext, app: App, session: AsyncSession) -> None:
+    """The final confirm screen: recipient count, ETA, attached-button count, and the actions
+    (send / open the glass-button builder / cancel)."""
     await state.set_state(AdminShell.Broadcast.confirm)
+    data = await state.get_data()
+    count = await recipients_count(session)
     text = t.BROADCAST_CONFIRM.format(count=f"{count:,}", eta=eta_text(count))
-    await render(
-        message, app, text, kb.confirm_cancel(BroadcastCB(action="send"), BroadcastCB(action="cancel"), t.BTN_SEND)
+    nbtn = len(_bc_buttons(data))
+    if nbtn:
+        text += t.BC_CONFIRM_BUTTONS.format(count=nbtn)
+    markup = (
+        Kb()
+        .row(green(t.BTN_SEND, BroadcastCB(action="send")), red(common.BTN_CANCEL, BroadcastCB(action="cancel")))
+        .row(blue(t.BC_BTN_OPEN_BUILDER, BroadcastCB(action="builder")))
+        .markup()
     )
+    await render(event, app, text, markup)
+
+
+# ================================================================ inline-button builder
+
+
+async def show_builder(event: Message | CallbackQuery, state: FSMContext, app: App) -> None:
+    """The composer screen between capturing the message and confirming: lists the attached glass
+    buttons and offers add / clear / preview / continue."""
+    await state.set_state(None)
+    data = await state.get_data()
+    buttons = _bc_buttons(data)
+    if buttons:
+        lines = "\n".join(
+            t.BC_BUTTON_LINE.format(
+                i=i, color=gb.COLORS[gb.color_of(b)][0], label=esc(b["label"]), target=esc(gb.target_label(b))
+            )
+            for i, b in enumerate(buttons, 1)
+        )
+    else:
+        lines = t.BC_NO_BUTTONS
+    text = t.BC_BUILDER.format(buttons=lines)
+    builder = Kb()
+    if len(buttons) < gb.MAX_BUTTONS:
+        builder.row(green(t.BC_BTN_ADD, BroadcastCB(action="add")))
+    if buttons:
+        builder.row(red(t.BC_BTN_CLEAR, BroadcastCB(action="clear")))
+    builder.row(blue(t.BC_BTN_PREVIEW, BroadcastCB(action="preview")))
+    builder.row(green(t.BC_BTN_CONTINUE, BroadcastCB(action="review")))
+    builder.row(blue(t.BC_BTN_EDIT_CONTENT, BroadcastCB(action="editcontent")))
+    builder.back(BroadcastCB(action="review"))
+    await render(event, app, text, builder.markup())
+
+
+@router.callback_query(BroadcastCB.filter(F.action == "builder"))
+async def cb_builder(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await show_builder(call, state, app)
+
+
+@router.callback_query(BroadcastCB.filter(F.action == "editcontent"))
+async def cb_edit_content(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.set_state(AdminShell.Broadcast.content)
+    await render(call, app, t.BROADCAST_ASK, kb.cancel_kb(BroadcastCB(action="cancel")))
+
+
+@router.callback_query(BroadcastCB.filter(F.action == "add"))
+async def cb_add(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    if len(_bc_buttons(await state.get_data())) >= gb.MAX_BUTTONS:
+        await call.answer(t.BC_MAX_BUTTONS, show_alert=True)
+        return
+    await state.set_state(AdminShell.Broadcast.button_label)
+    await render(call, app, t.BC_ASK_LABEL, Kb().back(BroadcastCB(action="builder")).markup())
+
+
+@router.message(AdminShell.Broadcast.button_label, F.text, ~F.text.startswith("/"))
+async def msg_label(message: Message, state: FSMContext, app: App) -> None:
+    label = (message.text or "").strip()
+    if not label or len(label) > 64:
+        await message.answer(t.BC_LABEL_BAD)
+        return
+    await state.update_data(bc_label=label)
+    await state.set_state(None)
+    picker = Kb().row(
+        blue(t.BC_COLOR_BLUE, BroadcastCB(action="color", arg="blue")),
+        green(t.BC_COLOR_GREEN, BroadcastCB(action="color", arg="green")),
+        red(t.BC_COLOR_RED, BroadcastCB(action="color", arg="red")),
+    )
+    picker.back(BroadcastCB(action="builder"))
+    await render(message, app, t.BC_ASK_COLOR.format(label=esc(label)), picker.markup())
+
+
+async def _show_target(event: Message | CallbackQuery, app: App, state: FSMContext, label: str) -> None:
+    await state.set_state(AdminShell.Broadcast.button_target)
+    picker = Kb()
+    for key, lbl in deeplink.TARGETS.items():
+        picker.row(blue(lbl, BroadcastCB(action="target", arg=key)))
+    picker.row(green(t.BC_TARGET_CUSTOM, BroadcastCB(action="target", arg="_url")))
+    picker.back(BroadcastCB(action="builder"))
+    await render(event, app, t.BC_ASK_TARGET.format(label=esc(label)), picker.markup())
+
+
+@router.callback_query(BroadcastCB.filter(F.action == "color"))
+async def cb_color(call: CallbackQuery, callback_data: BroadcastCB, state: FSMContext, app: App) -> None:
+    color = callback_data.arg if callback_data.arg in gb.COLORS else gb.DEFAULT_COLOR
+    await state.update_data(bc_color=color)
+    data = await state.get_data()
+    await _show_target(call, app, state, str(data.get("bc_label") or ""))
+
+
+@router.callback_query(BroadcastCB.filter(F.action == "target"))
+async def cb_target(call: CallbackQuery, callback_data: BroadcastCB, state: FSMContext, app: App) -> None:
+    data = await state.get_data()
+    label = str(data.get("bc_label") or "")
+    color = str(data.get("bc_color") or gb.DEFAULT_COLOR)
+    if callback_data.arg == "_url":
+        await state.set_state(AdminShell.Broadcast.button_url)
+        await render(call, app, t.BC_ASK_URL, Kb().back(BroadcastCB(action="builder")).markup())
+        return
+    if not deeplink.is_target(callback_data.arg):
+        await call.answer()
+        return
+    buttons = _bc_buttons(data)
+    buttons.append({"label": label, "target": callback_data.arg, "color": color})
+    await state.update_data(bc_buttons=buttons, bc_label=None, bc_color=None)
+    await call.answer(t.BC_BUTTON_ADDED.format(label=label))
+    await show_builder(call, state, app)
+
+
+@router.message(AdminShell.Broadcast.button_url, F.text, ~F.text.startswith("/"))
+async def msg_url(message: Message, state: FSMContext, app: App) -> None:
+    url = (message.text or "").strip()
+    if not (url.startswith("http://") or url.startswith("https://")) or " " in url or len(url) > 256:
+        await message.answer(t.BC_BAD_URL)
+        return
+    data = await state.get_data()
+    buttons = _bc_buttons(data)
+    buttons.append({"label": str(data.get("bc_label") or ""), "url": url, "color": str(data.get("bc_color") or gb.DEFAULT_COLOR)})
+    await state.update_data(bc_buttons=buttons, bc_label=None, bc_color=None)
+    await show_builder(message, state, app)
+
+
+@router.callback_query(BroadcastCB.filter(F.action == "clear"))
+async def cb_clear(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.update_data(bc_buttons=[])
+    await call.answer(t.BC_BUTTONS_CLEARED)
+    await show_builder(call, state, app)
+
+
+@router.callback_query(BroadcastCB.filter(F.action == "preview"))
+async def cb_preview(call: CallbackQuery, state: FSMContext, app: App, bot: Bot) -> None:
+    data = await state.get_data()
+    if not data.get("message_id"):
+        await call.answer(t.FORM_EXPIRED, show_alert=True)
+        return
+    markup = await gb.markup_for(app, bot, _bc_buttons(data))
+    with contextlib.suppress(Exception):
+        await call.answer()
+    try:
+        await bot.copy_message(call.from_user.id, int(data["chat_id"]), int(data["message_id"]), reply_markup=markup)
+        await bot.send_message(call.from_user.id, t.BC_PREVIEW_NOTE)
+    except TelegramAPIError as exc:
+        await call.answer(esc(str(exc))[:180], show_alert=True)
+    await show_builder(call, state, app)
+
+
+@router.callback_query(BroadcastCB.filter(F.action == "review"))
+async def cb_review(call: CallbackQuery, state: FSMContext, app: App, session: AsyncSession) -> None:
+    data = await state.get_data()
+    if not data.get("message_id"):
+        await call.answer(t.FORM_EXPIRED, show_alert=True)
+        return
+    await _show_confirm(call, state, app, session)
+
+
+# ================================================================ send
 
 
 @router.callback_query(BroadcastCB.filter(F.action == "send"))
@@ -156,6 +336,7 @@ async def broadcast_send(
     if not await claim_once(app, data.get("token")):
         await call.answer(t.ALREADY_DONE, show_alert=True)
         return
+    buttons = _bc_buttons(data)
     await state.clear()
     await _delete_preview(bot, call.from_user.id, data)
     active = await active_broadcast(session)
@@ -170,6 +351,7 @@ async def broadcast_send(
         message_id=int(data["message_id"]),
         status=BroadcastStatus.QUEUED.value,
         total=count,
+        buttons=buttons,
     )
     session.add(broadcast)
     await session.commit()

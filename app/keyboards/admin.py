@@ -51,10 +51,12 @@ class GiftCB(CallbackData, prefix="hg"):
 
 
 class BroadcastCB(CallbackData, prefix="hb"):
-    """action: new | send | cancel | view | stop | stop_ok | history | active."""
+    """action: new | send | cancel | view | stop | stop_ok | history | active |
+    builder | editcontent | add | color | target | clear | preview (arg = colour/target key)."""
 
     action: str
     id: int = 0
+    arg: str = ""
 
 
 class ChannelPostCB(CallbackData, prefix="cp"):
