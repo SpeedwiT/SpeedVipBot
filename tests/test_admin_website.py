@@ -72,6 +72,7 @@ def host(app, tmp_path):
         ("https://shop.ir\ncert=none reason=could not get certificate", "گواهی گرفته نشد", "گواهی فعال"),
         ("https://shop.ir\ncert=internal", "گواهی معتبر صادر نشده", "گواهی فعال"),
         ("https://shop.ir\ncert=tunnel", "تونل کلادفلر", "گرفته نشد"),
+        ("https://shop.ir\ncert=foreign issuer=R11", "پورت ۴۴۳ این سرور در اختیار برنامه‌ی دیگری", "گواهی فعال است"),
     ],
 )
 async def test_certificate_state_is_shown_on_the_website_screen(admin, app, host, message, expected, unexpected):
@@ -122,6 +123,9 @@ def test_cert_line_parsing():
     bad = parse_cert_line("cert=none reason=could not get certificate: timed out")
     assert bad.state == "none" and bad.reason == "could not get certificate: timed out"
     assert not bad.working and bad.known
+
+    foreign = parse_cert_line("https://x\ncert=foreign issuer=Let's Encrypt R11")
+    assert foreign.state == "foreign" and foreign.known and not foreign.working
 
     assert not parse_cert_line("just an address").known
 

@@ -79,6 +79,8 @@ def _cert_block(app: App) -> str:
         body += t.CERT_OK.format(issuer=esc(cert.issuer or "—"), until=esc(cert.until or "—"))
     elif cert.state == "tunnel":
         body += t.CERT_TUNNEL
+    elif cert.state == "foreign":
+        body += t.CERT_FOREIGN
     elif cert.state == "internal":
         body += t.CERT_INTERNAL.format(reason=reason)
     elif cert.state == "unknown":
@@ -100,6 +102,8 @@ async def _managed_status(app: App) -> str:
         return t.MANAGED_STATUS_OK.format(domain=esc(domain), detail=detail)
     if state in ("", "pending"):
         return t.MANAGED_STATUS_PENDING.format(domain=esc(domain))
+    if state == "foreign":
+        return t.MANAGED_STATUS_FOREIGN.format(domain=esc(domain), ip=esc(ip) or "—")
     detail = ""
     return t.MANAGED_STATUS_FAIL.format(domain=esc(domain), detail=detail, ip=esc(ip) or "—")
 
