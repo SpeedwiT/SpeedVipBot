@@ -98,7 +98,6 @@ async def test_plan_add_fsm_with_quick_buttons(admin, session):
     await admin.click_data(kb.AxlCB(action="view", id=location.id))
     await admin.click(T.BTN_ADD_PLAN_HERE)
     await admin.send("Pro")
-    await admin.click(T.BTN_PTYPE_VPS)  # product type: virtual server
     await admin.send("چهار")
     assert "عدد صحیح" in admin.screen().text
     await admin.send("۴")
@@ -124,7 +123,6 @@ async def test_plan_add_fsm_with_quick_buttons(admin, session):
     assert product.kind == "vps" and product.category_id == location.id and product.price == 2_500_000
     assert product.days == 30 and product.stock is None
     assert product.specs == {
-        "ptype": "vps",
         "cpu": 4, "ram": 8, "disk": 160, "disk_type": "NVMe", "bandwidth": "نامحدود", "port_speed": "10 Gbps",
         "datacenter": "Hetzner", "datacenter_type": "پرایوت", "virtualization": "KVM", "ipv4": 1, "ipv6": True,
     }
@@ -137,14 +135,59 @@ async def test_plan_add_from_list_asks_location_and_validates(admin, session):
     assert any(T.NEED_LOCATION_FIRST in a for a in admin.alerts())
     await make_category(session, ProductKind.VPS, title="فنلاند", icon="🇫🇮")
     await admin.click(T.BTN_ADD_PLAN)
-    assert "مرحله 1 از 3" in admin.screen().text  # location → title → product type (specs injected after)
+    assert "مرحله 1 از 17" in admin.screen().text
     await admin.send("هرچی")
     assert T.E_CHOICE in admin.screen().text
     await admin.click("فنلاند")
-    assert "مرحله 2 از 3" in admin.screen().text
+    assert "مرحله 2 از 17" in admin.screen().text
     await admin.click(common.BTN_CANCEL)
     assert "پلن‌های سرور مجازی" in admin.screen().text
     assert (await session.execute(select(func.count()).select_from(Product))).scalar_one() == 0
+
+
+async def test_host_products_admin_add_and_separation(admin, session):
+    await make_category(session, ProductKind.VPS, title="آلمان", icon="🇩🇪")
+    # The dedicated host-products section.
+    await admin.click_data(AdminCB(section="host"))
+    assert "محصولات هاست" in admin.screen().text
+    await admin.click(T.BTN_ADD_HOST_PLAN)
+    await admin.click("آلمان")                 # location
+    await admin.send("هاست اقتصادی")           # title
+    await admin.click(T.BTN_PANEL_CPANEL)       # control panel
+    await admin.click(T.BTN_WS_LITESPEED)       # web server
+    await admin.send("۱ هسته")                  # cpu share
+    await admin.send("1 GB")                    # ram
+    await admin.send("10")                      # disk
+    await admin.click(T.BTN_DISK_NVME)          # disk type
+    await admin.click(T.BTN_BW_UNLIMITED)       # bandwidth
+    await admin.send("10")                      # addon domains
+    await admin.send("50")                      # subdomains
+    await admin.send("10")                      # databases
+    await admin.send("20")                      # email
+    await admin.click(common.BTN_YES)           # ssl
+    await admin.click(common.BTN_YES)           # cloudflare
+    await admin.click(common.BTN_YES)           # dns
+    await admin.click(common.BTN_YES)           # backup
+    await admin.send("آلمان")                   # datacenter
+    await admin.click(T.BTN_DAYS_30)            # days
+    await admin.send("500000")                  # price
+    await admin.click(T.BTN_STOCK_UNLIMITED)    # stock
+    await admin.click(common.BTN_SKIP)          # description
+    await admin.click(T.BTN_FORM_CONFIRM)
+    assert T.PLAN_CREATED in admin.screen().text
+
+    product = (await session.execute(select(Product))).scalar_one()
+    assert product.specs["ptype"] == "host"
+    assert product.specs["host_panel"] == "cPanel" and product.specs["host_webserver"] == "LiteSpeed"
+    assert product.specs["host_ram"] == "1 GB" and product.specs["host_cpu"] == "۱ هسته"
+    assert product.specs["host_cloudflare"] is True and product.specs["host_dns"] is True
+    assert product.price == 500_000
+
+    # It shows in the host section but NOT in the VPS plans list.
+    host_plans = await kb.svc.admin_host_plans(session)
+    assert [p.id for p in host_plans] == [product.id]
+    vps_plans = await kb.svc.admin_plans(session, only_host=False)
+    assert product.id not in [p.id for p in vps_plans]
 
 
 async def test_plan_edit_duplicate_toggle_delete(admin, session):

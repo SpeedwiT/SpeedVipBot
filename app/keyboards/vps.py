@@ -528,7 +528,21 @@ def admin_plan(product: Product, field_buttons: list[tuple[str, str]], os_pick: 
     )
     kb.row(toggle, blue(T.BTN_DUPLICATE, AxpCB(action="dup", id=product.id)))
     kb.row(red(T.BTN_DELETE, AxpCB(action="del", id=product.id)))
+    # Host plans belong to the dedicated host-products section; VPS plans to their location list.
+    if svc.plan_type(product) == svc.PTYPE_HOST:
+        return kb.back(AdminCB(section="host")).markup()
     return kb.back(AxCB(action="plans", id=product.category_id or 0)).markup()
+
+
+def admin_host_home(plans: list[Product]) -> InlineKeyboardMarkup:
+    """The dedicated host-products admin screen: every host plan, plus add."""
+    kb = Kb()
+    for product in plans:
+        state = "✅" if product.is_active else "⛔️"
+        label = T.ADMIN_HOST_PLAN_BUTTON.format(state=state, title=product.title, price=f"{product.price:,}")
+        kb.row(blue(fit(label, 40), AxpCB(action="view", id=product.id)))
+    kb.row(green(T.BTN_ADD_HOST_PLAN, AxCB(action="hostadd")))
+    return kb.back(AdminCB(section="home")).markup()
 
 
 def admin_plan_os_pick(product: Product, options: list[dict], selected: list[str] | None) -> InlineKeyboardMarkup:

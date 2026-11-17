@@ -59,6 +59,9 @@ SPEC_KEYS = (
     "ipv6",
     # --- Host (web hosting) ---
     "host_panel",
+    "host_webserver",
+    "host_cpu",
+    "host_ram",
     "host_disk",
     "host_disk_type",
     "host_bandwidth",
@@ -67,6 +70,8 @@ SPEC_KEYS = (
     "host_databases",
     "host_email",
     "host_ssl",
+    "host_cloudflare",
+    "host_dns",
     "host_backup",
     "location_note",
 )
@@ -423,6 +428,12 @@ def plan_card(product: Product, category: Category, versions: list[str], quote: 
     if plan_type(specs) == PTYPE_HOST:
         if specs.get("host_panel"):
             lines.append(T.CARD_HOST_PANEL.format(panel=esc(specs["host_panel"])))
+        if specs.get("host_webserver"):
+            lines.append(T.CARD_HOST_WEBSERVER.format(webserver=esc(specs["host_webserver"])))
+        if specs.get("host_cpu") not in (None, ""):
+            lines.append(T.CARD_HOST_CPU.format(cpu=esc(str(specs["host_cpu"]))))
+        if specs.get("host_ram") not in (None, ""):
+            lines.append(T.CARD_HOST_RAM.format(ram=esc(str(specs["host_ram"]))))
         if specs.get("host_disk") not in (None, ""):
             lines.append(T.CARD_HOST_DISK.format(disk=fmt_num(specs["host_disk"]), disk_type=esc(specs.get("host_disk_type") or "")))
         if specs.get("host_bandwidth"):
@@ -436,6 +447,10 @@ def plan_card(product: Product, category: Category, versions: list[str], quote: 
         if specs.get("host_email"):
             lines.append(T.CARD_HOST_EMAIL.format(email=esc(str(specs["host_email"]))))
         lines.append(T.CARD_HOST_SSL.format(ssl=T.YES if specs.get("host_ssl") else T.NO))
+        if specs.get("host_cloudflare"):
+            lines.append(T.CARD_HOST_CLOUDFLARE)
+        if specs.get("host_dns"):
+            lines.append(T.CARD_HOST_DNS)
         if specs.get("host_backup"):
             lines.append(T.CARD_HOST_BACKUP)
     else:
@@ -1390,11 +1405,29 @@ async def delete_location(session: AsyncSession, category_id: int) -> int:
     return 0
 
 
-async def admin_plans(session: AsyncSession, category_id: int = 0) -> list[Product]:
+async def admin_plans(session: AsyncSession, category_id: int = 0, *, only_host: bool | None = None) -> list[Product]:
+    """VPS/host plans for the admin. only_host: None=all, True=host plans only, False=VPS plans only."""
     stmt = select(Product).where(Product.kind == VPS)
     if category_id:
         stmt = stmt.where(Product.category_id == category_id)
-    return list((await session.execute(stmt.order_by(Product.category_id, Product.sort_order, Product.price, Product.id))).scalars())
+    rows = list((await session.execute(stmt.order_by(Product.category_id, Product.sort_order, Product.price, Product.id))).scalars())
+    if only_host is True:
+        return [p for p in rows if plan_type(p) == PTYPE_HOST]
+    if only_host is False:
+        return [p for p in rows if plan_type(p) != PTYPE_HOST]
+    return rows
+
+
+async def admin_host_plans(session: AsyncSession) -> list[Product]:
+    """All web-hosting plans (any location), for the dedicated host-products admin section."""
+    rows = list(
+        (
+            await session.execute(
+                select(Product).where(Product.kind == VPS).order_by(Product.sort_order, Product.price, Product.id)
+            )
+        ).scalars()
+    )
+    return [p for p in rows if plan_type(p) == PTYPE_HOST]
 
 
 async def get_admin_plan(session: AsyncSession, product_id: int) -> Product | None:
