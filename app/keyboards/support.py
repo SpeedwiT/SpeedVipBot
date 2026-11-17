@@ -74,10 +74,11 @@ class AtaCB(CallbackData, prefix="ata"):
 
 class AtuCB(CallbackData, prefix="atu"):
     """Admin tutorials. action: home | view | add | save | up | down | toggle | del | del_ok | preview |
-    channel | channel_clear."""
+    channel | channel_clear | builder | btnadd | btncolor | btntarget | btnclear | btnedit (arg = colour/target)."""
 
     action: str
     id: int = 0
+    arg: str = ""
 
 
 PRIORITY_BUTTONS = {
@@ -401,6 +402,7 @@ def admin_tutorials(items: Sequence[Tutorial]) -> InlineKeyboardMarkup:
 def admin_tutorial_view(tutorial: Tutorial, first: bool, last: bool) -> InlineKeyboardMarkup:
     kb = Kb()
     kb.row(blue(texts.BTN_TUT_PREVIEW, AtuCB(action="preview", id=tutorial.id)))
+    kb.row(blue(texts.BTN_TUT_BUTTONS, AtuCB(action="btnedit", id=tutorial.id)))
     kb.row(
         blue(texts.BTN_TUT_UP, AtuCB(action="up", id=tutorial.id)) if not first else None,
         blue(texts.BTN_TUT_DOWN, AtuCB(action="down", id=tutorial.id)) if not last else None,
@@ -430,6 +432,7 @@ def admin_tutorial_confirm() -> InlineKeyboardMarkup:
     return (
         Kb()
         .row(green(texts.BTN_TUT_SAVE, AtuCB(action="save")))
+        .row(blue(texts.BTN_TUT_BUTTONS, AtuCB(action="builder")))
         .cancel(AtuCB(action="home"))
         .markup()
     )

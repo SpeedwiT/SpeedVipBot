@@ -50,5 +50,8 @@ class Tutorial(TimestampMixin, Base):
     text: Mapped[str] = mapped_column(Text, default="", server_default="")
     media_type: Mapped[str | None] = mapped_column(String(16))  # photo | video | document | animation
     file_id: Mapped[str | None] = mapped_column(String(256))
+    # Optional inline "glass" buttons shown under the tutorial: deep links into bot sections
+    # (buy config, wallet, …) or custom URLs. Each: {"label","color","target"|"url"}.
+    buttons: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)
     sort_order: Mapped[int] = mapped_column(default=0, server_default="0")
     is_active: Mapped[bool] = bool_column(True)

@@ -21,11 +21,15 @@ from app.filters import IsAdmin
 from app.handlers.user.tutorials import channel_link, normalize_channel, plain, show_tutorial
 from app.keyboards import support as kb
 from app.keyboards.common import AdminCB
+from app.keyboards.support import AtuCB
+from app.services import deeplink
 from app.services.ai import knowledge
 from app.services.settings import K
 from app.states.support import AdminTutorialForm
 from app.texts import common
 from app.texts import support as texts
+from app.ui import glass_buttons as gb
+from app.ui.buttons import Kb, blue, green, red
 from app.ui.screen import render
 from app.utils.jalali import jdate
 from app.utils.text import esc
@@ -250,17 +254,173 @@ async def tutorial_content(message: Message, app: App, state: FSMContext) -> Non
     if media_type is None and not (message.text or "").strip():
         await render(message, app, texts.ADMIN_TUTORIAL_CONTENT_EMPTY + "\n\n" + ask, _cancel())  # type: ignore[arg-type]
         return
-    await state.update_data(media_type=media_type, file_id=file_id, text=text)
-    await state.set_state(AdminTutorialForm.confirm)
-    length = len(message.text or message.caption or "")
-    await render(
-        message,
-        app,
-        texts.ADMIN_TUTORIAL_CONFIRM.format(
-            title=esc(title), kind=texts.CONTENT_KINDS.get(media_type or "text", ""), length=length
-        ),
-        kb.admin_tutorial_confirm(),
+    await state.update_data(
+        media_type=media_type, file_id=file_id, text=text,
+        tu_buttons=_tu_buttons(data), tu_length=len(message.text or message.caption or ""),
     )
+    await _show_confirm(message, state, app)
+
+
+# ---------------------------------------------------------------- inline-button builder
+
+
+def _tu_buttons(data: dict) -> list[dict]:
+    return list(data.get("tu_buttons") or [])
+
+
+async def _show_confirm(event: Message | CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.set_state(AdminTutorialForm.confirm)
+    data = await state.get_data()
+    nbtn = len(_tu_buttons(data))
+    text = texts.ADMIN_TUTORIAL_CONFIRM.format(
+        title=esc(data.get("title", "")),
+        kind=texts.CONTENT_KINDS.get(data.get("media_type") or "text", ""),
+        length=int(data.get("tu_length") or len(plain(data.get("text") or ""))),
+    )
+    if nbtn:
+        text += texts.TUT_CONFIRM_BUTTONS.format(count=nbtn)
+    await render(event, app, text, kb.admin_tutorial_confirm())
+
+
+async def show_builder(event: Message | CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.set_state(None)
+    data = await state.get_data()
+    buttons = _tu_buttons(data)
+    if buttons:
+        lines = "\n".join(
+            texts.TUT_BUTTON_LINE.format(
+                i=i, color=gb.COLORS[gb.color_of(b)][0], label=esc(b["label"]), target=esc(gb.target_label(b))
+            )
+            for i, b in enumerate(buttons, 1)
+        )
+    else:
+        lines = texts.TUT_NO_BUTTONS
+    builder = Kb()
+    if len(buttons) < gb.MAX_BUTTONS:
+        builder.row(green(texts.TUT_BTN_ADD, AtuCB(action="btnadd")))
+    if buttons:
+        builder.row(red(texts.TUT_BTN_CLEAR, AtuCB(action="btnclear")))
+    builder.row(green(texts.TUT_BTN_DONE, AtuCB(action="builder_done")))
+    builder.back(AtuCB(action="builder_done"))
+    await render(event, app, texts.TUT_BUILDER.format(buttons=lines), builder.markup())
+
+
+@router.callback_query(AtuCB.filter(F.action == "builder"))
+async def cb_builder(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await show_builder(call, app=app, state=state)
+
+
+@router.callback_query(AtuCB.filter(F.action == "builder_done"))
+async def cb_builder_done(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
+    data = await state.get_data()
+    edit_id = data.get("tu_edit_id")
+    if edit_id:  # editing an existing tutorial's buttons
+        tutorial = await session.get(Tutorial, int(edit_id))
+        if tutorial is not None:
+            tutorial.buttons = _tu_buttons(data)
+            await session.flush()
+            await knowledge.invalidate(app)
+        await state.clear()
+        if tutorial is not None:
+            await show_detail(call, app, session, tutorial)
+        else:
+            await show_list(call, app, session)
+        return
+    await _show_confirm(call, state, app)
+
+
+@router.callback_query(AtuCB.filter(F.action == "btnadd"))
+async def cb_btn_add(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    if len(_tu_buttons(await state.get_data())) >= gb.MAX_BUTTONS:
+        await call.answer(texts.TUT_MAX_BUTTONS, show_alert=True)
+        return
+    await state.set_state(AdminTutorialForm.button_label)
+    await render(call, app, texts.TUT_ASK_LABEL, Kb().back(AtuCB(action="builder")).markup())
+
+
+@router.message(AdminTutorialForm.button_label, F.text, NOT_COMMAND)
+async def msg_btn_label(message: Message, app: App, state: FSMContext) -> None:
+    label = (message.text or "").strip()
+    if not label or len(label) > 64:
+        await message.answer(texts.TUT_LABEL_BAD)
+        return
+    await state.update_data(tu_label=label)
+    await state.set_state(None)
+    picker = Kb().row(
+        blue(texts.TUT_COLOR_BLUE, AtuCB(action="btncolor", arg="blue")),
+        green(texts.TUT_COLOR_GREEN, AtuCB(action="btncolor", arg="green")),
+        red(texts.TUT_COLOR_RED, AtuCB(action="btncolor", arg="red")),
+    )
+    picker.back(AtuCB(action="builder"))
+    await render(message, app, texts.TUT_ASK_COLOR.format(label=esc(label)), picker.markup())
+
+
+async def _show_target(event: Message | CallbackQuery, app: App, state: FSMContext, label: str) -> None:
+    await state.set_state(AdminTutorialForm.button_target)
+    picker = Kb()
+    for key, lbl in deeplink.TARGETS.items():
+        picker.row(blue(lbl, AtuCB(action="btntarget", arg=key)))
+    picker.row(green(texts.TUT_TARGET_CUSTOM, AtuCB(action="btntarget", arg="_url")))
+    picker.back(AtuCB(action="builder"))
+    await render(event, app, texts.TUT_ASK_TARGET.format(label=esc(label)), picker.markup())
+
+
+@router.callback_query(AtuCB.filter(F.action == "btncolor"))
+async def cb_btn_color(call: CallbackQuery, callback_data: AtuCB, app: App, state: FSMContext) -> None:
+    color = callback_data.arg if callback_data.arg in gb.COLORS else gb.DEFAULT_COLOR
+    await state.update_data(tu_color=color)
+    data = await state.get_data()
+    await _show_target(call, app, state, str(data.get("tu_label") or ""))
+
+
+@router.callback_query(AtuCB.filter(F.action == "btntarget"))
+async def cb_btn_target(call: CallbackQuery, callback_data: AtuCB, app: App, state: FSMContext) -> None:
+    data = await state.get_data()
+    label = str(data.get("tu_label") or "")
+    color = str(data.get("tu_color") or gb.DEFAULT_COLOR)
+    if callback_data.arg == "_url":
+        await state.set_state(AdminTutorialForm.button_url)
+        await render(call, app, texts.TUT_ASK_URL, Kb().back(AtuCB(action="builder")).markup())
+        return
+    if not deeplink.is_target(callback_data.arg):
+        await call.answer()
+        return
+    buttons = _tu_buttons(data)
+    buttons.append({"label": label, "target": callback_data.arg, "color": color})
+    await state.update_data(tu_buttons=buttons, tu_label=None, tu_color=None)
+    await call.answer(texts.TUT_BUTTON_ADDED.format(label=label))
+    await show_builder(call, app=app, state=state)
+
+
+@router.message(AdminTutorialForm.button_url, F.text, NOT_COMMAND)
+async def msg_btn_url(message: Message, app: App, state: FSMContext) -> None:
+    url = (message.text or "").strip()
+    if not (url.startswith("http://") or url.startswith("https://")) or " " in url or len(url) > 256:
+        await message.answer(texts.TUT_BAD_URL)
+        return
+    data = await state.get_data()
+    buttons = _tu_buttons(data)
+    buttons.append({"label": str(data.get("tu_label") or ""), "url": url, "color": str(data.get("tu_color") or gb.DEFAULT_COLOR)})
+    await state.update_data(tu_buttons=buttons, tu_label=None, tu_color=None)
+    await show_builder(message, app=app, state=state)
+
+
+@router.callback_query(AtuCB.filter(F.action == "btnclear"))
+async def cb_btn_clear(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.update_data(tu_buttons=[])
+    await call.answer(texts.TUT_BUTTONS_CLEARED)
+    await show_builder(call, app=app, state=state)
+
+
+@router.callback_query(AtuCB.filter(F.action == "btnedit"))
+async def cb_btn_edit(call: CallbackQuery, callback_data: AtuCB, app: App, session: AsyncSession, state: FSMContext) -> None:
+    """Open the glass-button builder for an already-saved tutorial."""
+    tutorial = await _get(call, session, callback_data.id)
+    if tutorial is None:
+        return
+    await state.set_state(None)
+    await state.set_data({"tu_edit_id": tutorial.id, "tu_buttons": list(tutorial.buttons or [])})
+    await show_builder(call, app=app, state=state)
 
 
 @router.message(AdminTutorialForm.confirm, NOT_COMMAND)
@@ -297,6 +457,7 @@ async def tutorial_save(call: CallbackQuery, app: App, session: AsyncSession, st
         text=data.get("text") or "",
         media_type=data.get("media_type"),
         file_id=data.get("file_id"),
+        buttons=_tu_buttons(data),
         sort_order=(max_order if max_order is not None else -1) + 1,
         is_active=True,
     )

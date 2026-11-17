@@ -35,4 +35,7 @@ class AdminTutorialForm(StatesGroup):
     title = State()
     content = State()
     confirm = State()
+    button_label = State()
+    button_target = State()
+    button_url = State()
     channel = State()
