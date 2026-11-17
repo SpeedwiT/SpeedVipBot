@@ -213,17 +213,6 @@ PLAN_FIELDS: dict[str, Field] = {
         "category_id", T.F_PLAN_LOCATION, T.P_PLAN_LOCATION, dynamic="locations", strict=True, width=1, button=T.BTN_PF_LOCATION
     ),
     "title": Field("title", T.F_PLAN_TITLE, T.P_PLAN_TITLE, p_text(2, 64), button=T.BTN_PF_TITLE),
-    "ptype": Field(
-        "ptype",
-        T.F_PLAN_PTYPE,
-        T.P_PLAN_PTYPE,
-        p_choice,
-        choices=((T.BTN_PTYPE_VPS, svc.PTYPE_VPS), (T.BTN_PTYPE_HOST, svc.PTYPE_HOST)),
-        strict=True,
-        width=2,
-        display=lambda v: T.PTYPE_LABELS.get(str(v), str(v)),
-        button=T.BTN_PF_PTYPE,
-    ),
     "cpu": Field("cpu", T.F_PLAN_CPU, T.P_PLAN_CPU, p_int(1, 512), button=T.BTN_PF_CPU),
     "ram": Field("ram", T.F_PLAN_RAM, T.P_PLAN_RAM, p_number(0.25, 4096), button=T.BTN_PF_RAM),
     "disk": Field("disk", T.F_PLAN_DISK, T.P_PLAN_DISK, p_int(1, 1_000_000), button=T.BTN_PF_DISK),
@@ -292,6 +281,17 @@ PLAN_FIELDS: dict[str, Field] = {
         width=2,
         button=T.BTN_HF_PANEL,
     ),
+    "host_webserver": Field(
+        "host_webserver",
+        T.F_HOST_WEBSERVER,
+        T.P_HOST_WEBSERVER,
+        p_text(2, 24),
+        choices=((T.BTN_WS_LITESPEED, "LiteSpeed"), (T.BTN_WS_APACHE, "Apache"), (T.BTN_WS_NGINX, "Nginx")),
+        width=3,
+        button=T.BTN_HF_WEBSERVER,
+    ),
+    "host_cpu": Field("host_cpu", T.F_HOST_CPU, T.P_HOST_CPU, p_text(1, 24), button=T.BTN_HF_CPU),
+    "host_ram": Field("host_ram", T.F_HOST_RAM, T.P_HOST_RAM, p_text(1, 24), button=T.BTN_HF_RAM),
     "host_disk": Field("host_disk", T.F_HOST_DISK, T.P_HOST_DISK, p_int(1, 1_000_000), button=T.BTN_HF_DISK),
     "host_disk_type": Field(
         "host_disk_type",
@@ -351,6 +351,24 @@ PLAN_FIELDS: dict[str, Field] = {
         display=d_bool,
         button=T.BTN_HF_SSL,
     ),
+    "host_cloudflare": Field(
+        "host_cloudflare",
+        T.F_HOST_CLOUDFLARE,
+        T.P_HOST_CLOUDFLARE,
+        p_yes_no,
+        choices=((common.BTN_YES, True), (common.BTN_NO, False)),
+        display=d_bool,
+        button=T.BTN_HF_CLOUDFLARE,
+    ),
+    "host_dns": Field(
+        "host_dns",
+        T.F_HOST_DNS,
+        T.P_HOST_DNS,
+        p_yes_no,
+        choices=((common.BTN_YES, True), (common.BTN_NO, False)),
+        display=d_bool,
+        button=T.BTN_HF_DNS,
+    ),
     "host_backup": Field(
         "host_backup",
         T.F_HOST_BACKUP,
@@ -382,27 +400,27 @@ PLAN_FIELDS: dict[str, Field] = {
         "location_note", T.F_PLAN_NOTE, T.P_PLAN_NOTE, p_text(1, 200), optional=True, button=T.BTN_PF_NOTE
     ),
 }
-# Plan creation is type-aware: the admin first picks the product type, then the matching spec
-# fields are injected. `category_id` is dropped when a location is pre-selected.
-PLAN_HEAD_KEYS = ["category_id", "title", "ptype"]
+# VPS and web-hosting are separate product lines but share the plan form, the Product row
+# (kind=VPS, with specs.ptype), the plan detail card and the edit/delete handlers. VPS plans are
+# created from the "سرور مجازی" section; host plans from the dedicated "محصولات هاست" section
+# (which pre-seeds ptype=host). `category_id` is dropped when a location is pre-selected.
+PLAN_HEAD_KEYS = ["category_id", "title"]
 VPS_SPEC_KEYS = [
     "cpu", "ram", "disk", "disk_type", "bandwidth", "port_speed",
     "datacenter", "datacenter_type", "virtualization", "ipv4", "ipv6",
 ]
 HOST_SPEC_KEYS = [
-    "host_panel", "host_disk", "host_disk_type", "host_bandwidth", "host_domains",
-    "host_subdomains", "host_databases", "host_email", "host_ssl", "host_backup", "datacenter",
+    "host_panel", "host_webserver", "host_cpu", "host_ram", "host_disk", "host_disk_type",
+    "host_bandwidth", "host_domains", "host_subdomains", "host_databases", "host_email",
+    "host_ssl", "host_cloudflare", "host_dns", "host_backup", "datacenter",
 ]
 PLAN_TAIL_KEYS = ["days", "price", "stock", "description"]
+VPS_PLAN_KEYS = PLAN_HEAD_KEYS + VPS_SPEC_KEYS + PLAN_TAIL_KEYS
+HOST_PLAN_KEYS = PLAN_HEAD_KEYS + HOST_SPEC_KEYS + PLAN_TAIL_KEYS
 
 
-def _plan_keys_for(ptype: str) -> list[str]:
-    specs = HOST_SPEC_KEYS if str(ptype) == svc.PTYPE_HOST else VPS_SPEC_KEYS
-    return PLAN_HEAD_KEYS + specs + PLAN_TAIL_KEYS
-
-
-def _plan_buttons(ptype: str) -> list[tuple[str, str]]:
-    keys = PLAN_HEAD_KEYS + (HOST_SPEC_KEYS if ptype == svc.PTYPE_HOST else VPS_SPEC_KEYS) + PLAN_TAIL_KEYS + ["location_note"]
+def _plan_buttons(is_host: bool) -> list[tuple[str, str]]:
+    keys = PLAN_HEAD_KEYS + (HOST_SPEC_KEYS if is_host else VPS_SPEC_KEYS) + PLAN_TAIL_KEYS + ["location_note"]
     return [(k, PLAN_FIELDS[k].button) for k in keys if PLAN_FIELDS[k].button]  # type: ignore[misc]
 
 SRV_FIELDS: dict[str, Field] = {
@@ -576,10 +594,6 @@ async def _advance(
     if field.secret and value is not None:
         value = app.cipher.encrypt(str(value))  # never keep secrets in plain text in the FSM storage
     form["values"][field.key] = value
-    # Picking the product type reveals the matching spec fields (VPS vs. web hosting).
-    if form["name"] == "plan_add" and field.key == "ptype":
-        tail = _plan_keys_for(str(value))[len(PLAN_HEAD_KEYS):]
-        form["keys"] = form["keys"][: form["step"] + 1] + tail
     form["step"] += 1
     if form["step"] < len(form["keys"]):
         await _render_step(event, app, session, state, form, delete=delete)
@@ -762,7 +776,7 @@ async def _show_location(event: Event, app: App, session: AsyncSession, category
     if category is None:
         await _show_locations(event, app, session, notice=T.LOCATION_NOT_FOUND)
         return
-    plans = await svc.admin_plans(session, category.id)
+    plans = await svc.admin_plans(session, category.id, only_host=False)
     text = T.ADMIN_LOCATION.format(
         flag=category.icon or "📍",
         title=esc(category.title),
@@ -885,7 +899,7 @@ async def _show_plans(
     category = await svc.get_location(session, category_id, active_only=False) if category_id else None
     if category is None:
         category_id = 0
-    products = await svc.admin_plans(session, category_id)
+    products = await svc.admin_plans(session, category_id, only_host=False)
     locations = {c.id: c for c, _, _ in await svc.all_locations(session)}
     items = products[page * PLANS_PAGE : (page + 1) * PLANS_PAGE]
     more = len(products) > (page + 1) * PLANS_PAGE
@@ -941,6 +955,9 @@ async def _show_plan(event: Event, app: App, session: AsyncSession, product_id: 
     if svc.plan_type(specs) == svc.PTYPE_HOST:
         text = T.ADMIN_HOST_PLAN.format(
             panel=spec("host_panel"),
+            webserver=spec("host_webserver"),
+            cpu=spec("host_cpu"),
+            ram=spec("host_ram"),
             disk=spec("host_disk"),
             disk_type=spec("host_disk_type"),
             bandwidth=spec("host_bandwidth"),
@@ -950,10 +967,12 @@ async def _show_plan(event: Event, app: App, session: AsyncSession, product_id: 
             email=spec("host_email"),
             ssl=T.YES if specs.get("host_ssl") else T.NO,
             backup=T.YES if specs.get("host_backup") else T.NO,
+            cloudflare=T.YES if specs.get("host_cloudflare") else T.NO,
+            dns=T.YES if specs.get("host_dns") else T.NO,
             dc=spec("datacenter"),
             **common_kw,
         )
-        await render(event, app, _with_notice(notice, text), kb.admin_plan(product, _plan_buttons(svc.PTYPE_HOST), os_pick=False))
+        await render(event, app, _with_notice(notice, text), kb.admin_plan(product, _plan_buttons(True), os_pick=False))
         return
     text = T.ADMIN_PLAN.format(
         cpu=spec("cpu"),
@@ -969,7 +988,7 @@ async def _show_plan(event: Event, app: App, session: AsyncSession, product_id: 
         ipv6=T.YES if specs.get("ipv6") else T.NO,
         **common_kw,
     )
-    await render(event, app, _with_notice(notice, text), kb.admin_plan(product, _plan_buttons(svc.PTYPE_VPS), os_pick=True))
+    await render(event, app, _with_notice(notice, text), kb.admin_plan(product, _plan_buttons(False), os_pick=True))
 
 
 @router.callback_query(kb.AxpCB.filter(F.action == "view"))
@@ -985,12 +1004,40 @@ async def plan_add(call: CallbackQuery, callback_data: kb.AxpCB, app: App, sessi
         return
     category = await svc.get_location(session, callback_data.id, active_only=False) if callback_data.id else None
     if category is not None:
-        keys = [k for k in PLAN_HEAD_KEYS if k != "category_id"]  # type first; specs injected after the pick
+        keys = [k for k in VPS_PLAN_KEYS if k != "category_id"]
         await _start_form(
             call, app, session, state, "plan_add", keys, ctx=0, back=kb.AxlCB(action="view", id=category.id), values={"category_id": category.id}
         )
         return
-    await _start_form(call, app, session, state, "plan_add", list(PLAN_HEAD_KEYS), ctx=0, back=kb.AxCB(action="plans"))
+    await _start_form(call, app, session, state, "plan_add", list(VPS_PLAN_KEYS), ctx=0, back=kb.AxCB(action="plans"))
+
+
+# =====================================================================================  host products
+
+
+@router.callback_query(AdminCB.filter(F.section == "host"))
+async def host_home(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
+    await state.clear()
+    await _show_host_home(call, app, session)
+
+
+async def _show_host_home(event: Event, app: App, session: AsyncSession, notice: str | None = None) -> None:
+    plans = await svc.admin_host_plans(session)
+    active = sum(1 for p in plans if p.is_active)
+    text = T.ADMIN_HOST_HOME.format(total=len(plans), active=active)
+    await render(event, app, _with_notice(notice, text), kb.admin_host_home(plans))
+
+
+@router.callback_query(kb.AxCB.filter(F.action == "hostadd"))
+async def host_add(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
+    if not await svc.all_locations(session):
+        await _alert(call, T.NEED_LOCATION_FIRST)
+        return
+    # Same plan form, pre-seeded as a hosting product (its spec fields are injected by HOST_PLAN_KEYS).
+    await _start_form(
+        call, app, session, state, "plan_add", list(HOST_PLAN_KEYS), ctx=0,
+        back=kb.AxCB(action="host"), values={"ptype": svc.PTYPE_HOST},
+    )
 
 
 @router.callback_query(kb.AxpCB.filter(F.action == "edit"))
