@@ -901,6 +901,69 @@ async def place_order(
     return Order(service, server, product, category, quote, result, days)
 
 
+async def place_host_order(
+    session: AsyncSession, app: App, *, user_id: int, product_id: int, code: str | None
+) -> Order:
+    """Charge the wallet and create a PENDING hosting service (+ HostAccount) for the admins to deliver.
+
+    Raises VpsError (unavailable | sold_out), DiscountError or InsufficientBalance. The caller
+    must run this inside a savepoint so a failed checkout leaves nothing behind.
+    """
+    from app.db.models import HostAccount
+
+    product = (
+        await session.execute(
+            select(Product).where(Product.id == product_id).with_for_update().execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if product is None or product.kind != VPS or not product.is_active or product.category_id is None:
+        raise VpsError("unavailable")
+    if plan_type(product) != PTYPE_HOST:
+        raise VpsError("unavailable")
+    category = await get_location(session, product.category_id)
+    if category is None:
+        raise VpsError("unavailable")
+    if not in_stock(product):
+        raise VpsError("sold_out")
+    quote = await quote_price(session, user_id=user_id, kind=ProductKind.VPS, base_price=product.price, code=code)
+    result = await checkout(
+        session,
+        app,
+        user_id=user_id,
+        kind=ProductKind.VPS,
+        quote=quote,
+        title=f"خرید هاست {product.title} ({category.title})",
+        product_id=product.id,
+    )
+    days = product.days or DEFAULT_DAYS
+    service = await create_service(
+        session,
+        user_id=user_id,
+        kind=ProductKind.VPS,
+        title=fit(f"{product.title} - {category.title}", 128),
+        price=quote.final_price,
+        product_id=product.id,
+        status=ServiceStatus.PENDING,
+        expires_at=utcnow() + timedelta(days=days),
+    )
+    specs = dict(product.specs or {})
+    specs.update(
+        location=category.title,
+        flag=category.icon or "",
+        plan_title=product.title,
+        period_days=days,
+        base_price=product.price,
+    )
+    host = HostAccount(service_id=service.id, specs=specs)
+    session.add(host)
+    if product.stock is not None:
+        product.stock -= 1
+    result.invoice.service_id = service.id
+    await session.flush()
+    await session.refresh(service, ["host"])
+    return Order(service, host, product, category, quote, result, days)
+
+
 # =====================================================================================  renewal
 
 

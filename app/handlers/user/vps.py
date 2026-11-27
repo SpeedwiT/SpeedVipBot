@@ -302,7 +302,7 @@ async def discount_input(message: Message, app: App, session: AsyncSession, stat
 
 
 @router.callback_query(kb.VpsCB.filter(F.action == "buy"))
-async def choose_os(call: CallbackQuery, callback_data: kb.VpsCB, app: App, session: AsyncSession, state: FSMContext) -> None:
+async def choose_os(call: CallbackQuery, callback_data: kb.VpsCB, app: App, session: AsyncSession, state: FSMContext, user: User) -> None:
     await state.set_state(None)
     found = await svc.get_plan(session, callback_data.id)
     if found is None:
@@ -312,6 +312,27 @@ async def choose_os(call: CallbackQuery, callback_data: kb.VpsCB, app: App, sess
     if not svc.in_stock(product):
         await _alert(call, T.PLAN_SOLD_OUT_ALERT)
         return
+
+    # --- Hosting plans skip the OS picker entirely ---
+    if svc.plan_type(product) == svc.PTYPE_HOST:
+        quote = await _quote(session, state, user.id, f"p{product.id}", product.price)
+        token = await _new_token(state)
+        days = product.days or svc.DEFAULT_DAYS
+        specs = product.specs or {}
+        text = T.CONFIRM_HOST_ORDER.format(
+            plan=esc(product.title),
+            flag=category.icon or "📍",
+            location=esc(category.title),
+            specs=esc(svc.spec_summary(specs)),
+            days=days,
+            period=svc.period_label(days),
+            price_lines=svc.price_lines(quote),
+            balance=money(user.balance),
+        )
+        await render(call, app, text, kb.confirm_host_order(product.id, token))
+        return
+
+    # --- VPS: show OS picker as before ---
     options = await svc.plan_os_options(app, product)
     if not options:
         await _alert(call, T.PLAN_OS_EMPTY)
@@ -469,6 +490,105 @@ async def pay_order(
         specs=esc(" · ".join(x for x in (svc.spec_summary(specs), specs.get("port_speed") or "") if x)),
         dc=esc(" · ".join(x for x in (svc.dc_text(specs), specs.get("virtualization") or "") if x)),
         os=esc(svc.os_display(None, version)),
+        days=order.days,
+        price=money(quote.final_price),
+        discount=T.ADMIN_ORDER_DISCOUNT.format(code=esc(quote.code)) if quote.code else "",
+        code=invoice.code,
+    )
+    await notify_admins(bot, app, admin_text, kb.admin_new_order(service.id))
+
+
+@router.callback_query(kb.VpsCB.filter(F.action == "hpay"))
+async def pay_host_order(
+    call: CallbackQuery,
+    callback_data: kb.VpsCB,
+    app: App,
+    session: AsyncSession,
+    state: FSMContext,
+    user: User,
+    bot: Bot,
+) -> None:
+    """Pay for a hosting plan (no OS version involved)."""
+    product_id = callback_data.id
+    async with _user_lock(app, user.id) as acquired:
+        if not acquired:
+            await _alert(call, T.ORDER_BUSY)
+            return
+        if not await _take_token(state, callback_data.t):
+            await _alert(call, T.ORDER_STALE)
+            return
+        code = (await _codes(state)).get(f"p{product_id}")
+        try:
+            async with session.begin_nested():
+                order = await svc.place_host_order(
+                    session, app, user_id=user.id, product_id=product_id, code=code
+                )
+        except InsufficientBalance as exc:
+            text = common.INSUFFICIENT_BALANCE.format(
+                balance=money(exc.balance), price=money(exc.required), missing=money(exc.missing)
+            )
+            await render(call, app, text, insufficient_balance(exc.missing, kb.VpsCB(action="buy", id=product_id)))
+            return
+        except DiscountError as exc:
+            await _set_code(state, f"p{product_id}", None)
+            notice = common.DISCOUNT_ERRORS.get(exc.reason, common.DISCOUNT_ERRORS["not_found"])
+            await _show_plan(call, app, session, state, user, product_id, notice=notice)
+            return
+        except svc.VpsError as exc:
+            if exc.code == "sold_out":
+                await _alert(call, T.PLAN_SOLD_OUT_ALERT)
+            else:
+                await _alert(call, T.PLAN_UNAVAILABLE)
+            return
+        await session.commit()
+
+    await _set_code(state, f"p{product_id}", None)
+    service, quote, invoice = order.service, order.quote, order.result.invoice
+    flag, location_title = order.category.icon or "📍", esc(order.category.title)
+    text = T.HOST_ORDER_DONE.format(
+        id=service.id,
+        plan=esc(order.product.title),
+        flag=flag,
+        location=location_title,
+        price=money(quote.final_price),
+        code=invoice.code,
+    )
+    await render(call, app, text, kb.order_done(service.id))
+    await _notify_referrer(bot, order.result.referrer_id, order.result.referral_amount)
+    specs = order.product.specs or {}
+    admin_text = T.ADMIN_NEW_HOST_ORDER.format(
+        time=jdatetime_str(datetime.now(timezone.utc), app.config.tz),
+        id=service.id,
+        user=svc.user_display(user, user.id),
+        user_id=user.id,
+        flag=flag,
+        location=location_title,
+        plan=esc(order.product.title),
+        specs=esc(svc.spec_summary(specs)),
+        days=order.days,
+        price=money(quote.final_price),
+        discount=T.ADMIN_ORDER_DISCOUNT.format(code=esc(quote.code)) if quote.code else "",
+        code=invoice.code,
+    )
+    await notify_admins(bot, app, admin_text, kb.admin_new_order(service.id))
+        plan=esc(order.product.title),
+        flag=flag,
+        location=location_title,
+        price=money(quote.final_price),
+        code=invoice.code,
+    )
+    await render(call, app, text, kb.order_done(service.id))
+    await _notify_referrer(bot, order.result.referrer_id, order.result.referral_amount)
+    specs = order.product.specs or {}
+    admin_text = T.ADMIN_NEW_HOST_ORDER.format(
+        time=jdatetime_str(datetime.now(timezone.utc), app.config.tz),
+        id=service.id,
+        user=svc.user_display(user, user.id),
+        user_id=user.id,
+        flag=flag,
+        location=location_title,
+        plan=esc(order.product.title),
+        specs=esc(svc.spec_summary(specs)),
         days=order.days,
         price=money(quote.final_price),
         discount=T.ADMIN_ORDER_DISCOUNT.format(code=esc(quote.code)) if quote.code else "",
