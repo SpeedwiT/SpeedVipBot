@@ -211,6 +211,15 @@ def confirm_order(product_id: int, version: str, token: str) -> InlineKeyboardMa
     )
 
 
+def confirm_host_order(product_id: int, token: str) -> InlineKeyboardMarkup:
+    return (
+        Kb()
+        .row(green(T.BTN_PAY_ORDER, VpsCB(action="hpay", id=product_id, t=token)))
+        .back(VpsCB(action="plan", id=product_id))
+        .markup()
+    )
+
+
 def order_done(service_id: int) -> InlineKeyboardMarkup:
     return (
         Kb()

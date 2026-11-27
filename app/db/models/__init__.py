@@ -13,6 +13,7 @@ from app.db.models.license import BotLicenseActivation, BotLicensePlan, IssuedBo
 from app.db.models.managed import ManagedBot
 from app.db.models.service import (
     DomainOrder,
+    HostAccount,
     ResellerAccount,
     Service,
     VirtualOrder,
@@ -41,6 +42,7 @@ __all__ = [
     "DomainTld",
     "EmojiReplacement",
     "ForceJoinChannel",
+    "HostAccount",
     "Invoice",
     "IssuedBotLicense",
     "ManagedBot",

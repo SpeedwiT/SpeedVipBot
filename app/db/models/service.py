@@ -34,6 +34,7 @@ class Service(TimestampMixin, Base):
 
     vpn: Mapped[VpnAccount | None] = relationship(back_populates="service", uselist=False, lazy="selectin")
     vps: Mapped[VpsServer | None] = relationship(back_populates="service", uselist=False, lazy="selectin")
+    host: Mapped[HostAccount | None] = relationship(back_populates="service", uselist=False, lazy="selectin")
     domain: Mapped[DomainOrder | None] = relationship(back_populates="service", uselist=False, lazy="selectin")
     reseller: Mapped[ResellerAccount | None] = relationship(
         back_populates="service", uselist=False, lazy="selectin"
@@ -97,6 +98,25 @@ class VpsRequest(TimestampMixin, Base):
     admin_note: Mapped[str | None] = mapped_column(Text)  # admin's reply / reason, shown to the user
     handled_by: Mapped[int | None]
     handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class HostAccount(TimestampMixin, Base):
+    """Web-hosting account delivered by an admin (cPanel / DirectAdmin / Plesk).
+
+    Stored separately from VpsServer so the host panel never shows SSH fields.
+    """
+
+    __tablename__ = "host_accounts"
+
+    service_id: Mapped[int] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), primary_key=True)
+    panel_url: Mapped[str | None] = mapped_column(String(256))   # e.g. https://cp.example.com:2083
+    username: Mapped[str | None] = mapped_column(String(128))
+    password_enc: Mapped[str | None] = mapped_column(Text)        # Fernet-encrypted
+    domain: Mapped[str | None] = mapped_column(String(253))       # primary domain on this account
+    specs: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict)   # location/plan snapshot
+    admin_note: Mapped[str | None] = mapped_column(Text)          # shown to user on the panel
+
+    service: Mapped[Service] = relationship(back_populates="host")
 
 
 class DomainOrder(TimestampMixin, Base):
