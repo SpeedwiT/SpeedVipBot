@@ -523,8 +523,21 @@ def server_password(app: App, server: VpsServer | None) -> str:
         return ""
 
 
+def host_password(app: App, host: HostAccount | None) -> str:
+    if host is None or not host.password_enc:
+        return ""
+    try:
+        return app.cipher.decrypt(host.password_enc)
+    except ValueError:
+        return ""
+
+
 def is_delivered(service: Service) -> bool:
-    return service.vps is not None and bool(service.vps.ip_address)
+    if service.vps is not None:
+        return bool(service.vps.ip_address)
+    if service.host is not None:
+        return bool(service.host.panel_url)
+    return False
 
 
 def renewal_price(product: Product | None, service: Service) -> int:
@@ -575,9 +588,11 @@ def panel_text(
     """The professional server panel (login info as tap-to-copy <code>)."""
     tz = app.config.tz
     server = service.vps
+    host = service.host
     specs = server_specs(service)
     status = service.status
-    lines = [T.PANEL_HEADER.format(id=service.id, flag=flag_of(specs), location=location_name(specs))]
+    header = T.PANEL_HOST_HEADER if host else T.PANEL_HEADER
+    lines = [header.format(id=service.id, flag=flag_of(specs), location=location_name(specs))]
     summary = spec_summary(specs)
     if specs.get("datacenter_type"):
         summary = f"{specs['datacenter_type']} · {summary}"
@@ -594,21 +609,26 @@ def panel_text(
         lines.append(T.PANEL_RENEW_PRICE.format(price=money(renew_price), period=period_label(renew_days)))
     lines.append(T.SEP)
     show_login = is_delivered(service) and status in (ServiceStatus.ACTIVE.value, ServiceStatus.EXPIRED.value)
-    if show_login and server is not None:
-        password = server_password(app, server)
-        lines.append(T.PANEL_LOGIN_TITLE)
-        lines.append(T.PANEL_IP.format(ip=esc(server.ip_address)))
-        lines.append(T.PANEL_USER_PASS.format(user=esc(server.username), password=esc(password or T.EMPTY_VALUE)))
-        lines.append(T.PANEL_SSH.format(ssh=esc(ssh_command(server.username, server.ip_address or "", server.ssh_port))))
-        lines.append(T.PANEL_OS.format(os=esc(os_display(None, server.os_version))))
+    if show_login:
+        if server is not None:
+            password = server_password(app, server)
+            lines.append(T.PANEL_LOGIN_TITLE)
+            lines.append(T.PANEL_IP.format(ip=esc(server.ip_address)))
+            lines.append(T.PANEL_USER_PASS.format(user=esc(server.username), password=esc(password or T.EMPTY_VALUE)))
+            lines.append(T.PANEL_SSH.format(ssh=esc(ssh_command(server.username, server.ip_address or "", server.ssh_port))))
+            lines.append(T.PANEL_OS.format(os=esc(os_display(None, server.os_version))))
+        elif host is not None:
+            password = host_password(app, host)
+            lines.append(T.PANEL_HOST_LOGIN_TITLE)
+            lines.append(T.PANEL_HOST_URL.format(url=esc(host.panel_url)))
+            lines.append(T.PANEL_USER_PASS.format(user=esc(host.username or T.EMPTY_VALUE), password=esc(password or T.EMPTY_VALUE)))
+            lines.append(T.PANEL_HOST_DOMAIN.format(domain=esc(host.domain or T.EMPTY_VALUE)))
     elif status == ServiceStatus.PENDING.value:
         lines.append(T.PANEL_PREPARING)
-        if server is not None:
-            lines.append(T.PANEL_OS.format(os=esc(os_display(None, server.os_version))))
-    elif server is not None:
-        lines.append(T.PANEL_OS.format(os=esc(os_display(None, server.os_version))))
     if server is not None and server.admin_note:
         lines.append(T.PANEL_NOTE.format(note=esc(server.admin_note)))
+    elif host is not None and host.admin_note:
+        lines.append(T.PANEL_NOTE.format(note=esc(host.admin_note)))
     if open_req is not None:
         lines.append(
             T.PANEL_OPEN_REQUEST.format(
@@ -647,6 +667,66 @@ def delivered_text(app: App, service: Service, password: str) -> str:
         days=days,
         note=T.DELIVERED_NOTE.format(note=esc(server.admin_note)) if server.admin_note else "",
     )
+
+
+def host_delivered_text(app: App, service: Service, password: str) -> str:
+    host = service.host
+    assert host is not None
+    specs = server_specs(service)
+    days = remaining_days(service.expires_at) or 0
+    return T.HOST_DELIVERED.format(
+        id=service.id,
+        flag=flag_of(specs),
+        location=location_name(specs),
+        specs=esc(spec_summary(specs)),
+        url=esc(host.panel_url or T.EMPTY_VALUE),
+        user=esc(host.username or T.EMPTY_VALUE),
+        password=esc(password),
+        domain=esc(host.domain or T.EMPTY_VALUE),
+        date=jdate(service.expires_at, app.config.tz),
+        days=days,
+        note=T.DELIVERED_NOTE.format(note=esc(host.admin_note)) if host.admin_note else "",
+    )
+
+
+async def deliver_host(
+    session: AsyncSession,
+    app: App,
+    *,
+    service_id: int,
+    panel_url: str,
+    username: str,
+    password: str,
+    domain: str | None,
+    note: str | None,
+) -> Service:
+    """Store the hosting login info and activate the service."""
+    from app.db.models import HostAccount
+
+    service = await lock_server(session, service_id)
+    if service is None:
+        raise VpsError("not_found")
+    if service.status in (ServiceStatus.CANCELLED.value, ServiceStatus.FAILED.value):
+        raise VpsError("cancelled")
+    if service.status != ServiceStatus.PENDING.value or service.host is not None and service.host.panel_url:
+        raise VpsError("delivered")
+    host = service.host
+    if host is None:
+        host = HostAccount(service_id=service.id, specs={})
+        session.add(host)
+    host.panel_url = panel_url
+    host.username = username
+    host.password_enc = app.cipher.encrypt(password)
+    host.domain = domain
+    host.admin_note = note or None
+    product = await server_product(session, service)
+    days = renewal_days(product, service)
+    service.expires_at = utcnow() + timedelta(days=days)
+    service.status = ServiceStatus.ACTIVE.value
+    reset_reminders(service)
+    await session.flush()
+    await session.refresh(service, ["host"])
+    return service
 
 
 def login_updated_text(app: App, service: Service) -> str:

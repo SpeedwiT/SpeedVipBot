@@ -439,6 +439,16 @@ SRV_FIELDS: dict[str, Field] = {
 }
 DELIVER_KEYS = ["ip_address", "ssh_port", "username", "password", "note"]
 
+# Host delivery form: asks for cPanel/DirectAdmin info instead of IP/SSH
+HOST_FIELDS: dict[str, Field] = {
+    "panel_url": Field("panel_url", T.F_HOST_PANEL_URL, T.P_HOST_PANEL_URL, p_text(5, 256)),
+    "username": Field("username", T.F_HOST_USERNAME, T.P_HOST_USERNAME, p_text(1, 128)),
+    "password": Field("password", T.F_HOST_PASSWORD, T.P_HOST_PASSWORD, p_password, secret=True, generate=True),
+    "domain": Field("domain", T.F_HOST_DOMAIN, T.P_HOST_DOMAIN, p_text(1, 253), optional=True),
+    "note": Field("note", T.F_HOST_NOTE, T.P_HOST_NOTE, p_text(1, 1000), optional=True),
+}
+HOST_DELIVER_KEYS = ["panel_url", "username", "password", "domain", "note"]
+
 EXTRA_FIELDS: dict[str, Field] = {
     "days": Field("days", T.F_EXTEND_DAYS, T.P_EXTEND_DAYS, p_int(1, 3650), choices=((T.BTN_DAYS_30, 30),), display=d_days),
     "password": Field("password", T.F_REQ_PASS, T.P_REQ_PASS, p_password, secret=True, generate=True),
@@ -1267,9 +1277,16 @@ async def deliver_start(call: CallbackQuery, callback_data: kb.AxsCB, app: App, 
     if service.status != ServiceStatus.PENDING.value or svc.is_delivered(service):
         await _alert(call, T.ALREADY_DELIVERED)
         return
-    await _start_form(
-        call, app, session, state, "deliver", list(DELIVER_KEYS), ctx=service.id, back=kb.AxsCB(action="view", id=service.id)
-    )
+
+    # Check if this is a hosting service
+    if service.host is not None:
+        await _start_form(
+            call, app, session, state, "deliver_host", list(HOST_DELIVER_KEYS), ctx=service.id, back=kb.AxsCB(action="view", id=service.id)
+        )
+    else:
+        await _start_form(
+            call, app, session, state, "deliver", list(DELIVER_KEYS), ctx=service.id, back=kb.AxsCB(action="view", id=service.id)
+        )
 
 
 async def _submit_deliver(c: Ctx) -> None:
@@ -1291,6 +1308,29 @@ async def _submit_deliver(c: Ctx) -> None:
     await c.session.commit()
     await safe_send(
         c.bot, service.user_id, svc.delivered_text(c.app, service, c.values["password"]), kb.notify_server(service.id)
+    )
+    await _show_server(c.event, c.app, c.session, service.id, notice=T.DELIVERED_ADMIN.format(id=service.id))
+
+
+async def _submit_deliver_host(c: Ctx) -> None:
+    try:
+        service = await svc.deliver_host(
+            c.session,
+            c.app,
+            service_id=c.id,
+            panel_url=c.values["panel_url"],
+            username=c.values["username"],
+            password=c.values["password"],
+            domain=c.values.get("domain"),
+            note=c.values.get("note"),
+        )
+    except svc.VpsError as exc:
+        notice = {"delivered": T.ALREADY_DELIVERED, "cancelled": T.ORDER_CANCELLED_ALERT}.get(exc.code, T.SERVER_ADMIN_NOT_FOUND)
+        await _show_server(c.event, c.app, c.session, c.id, notice=notice)
+        return
+    await c.session.commit()
+    await safe_send(
+        c.bot, service.user_id, svc.host_delivered_text(c.app, service, c.values["password"]), kb.notify_server(service.id)
     )
     await _show_server(c.event, c.app, c.session, service.id, notice=T.DELIVERED_ADMIN.format(id=service.id))
 
