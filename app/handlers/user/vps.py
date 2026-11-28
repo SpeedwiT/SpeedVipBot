@@ -571,30 +571,6 @@ async def pay_host_order(
         code=invoice.code,
     )
     await notify_admins(bot, app, admin_text, kb.admin_new_order(service.id))
-        plan=esc(order.product.title),
-        flag=flag,
-        location=location_title,
-        price=money(quote.final_price),
-        code=invoice.code,
-    )
-    await render(call, app, text, kb.order_done(service.id))
-    await _notify_referrer(bot, order.result.referrer_id, order.result.referral_amount)
-    specs = order.product.specs or {}
-    admin_text = T.ADMIN_NEW_HOST_ORDER.format(
-        time=jdatetime_str(datetime.now(timezone.utc), app.config.tz),
-        id=service.id,
-        user=svc.user_display(user, user.id),
-        user_id=user.id,
-        flag=flag,
-        location=location_title,
-        plan=esc(order.product.title),
-        specs=esc(svc.spec_summary(specs)),
-        days=order.days,
-        price=money(quote.final_price),
-        discount=T.ADMIN_ORDER_DISCOUNT.format(code=esc(quote.code)) if quote.code else "",
-        code=invoice.code,
-    )
-    await notify_admins(bot, app, admin_text, kb.admin_new_order(service.id))
 
 
 # ================================================================================  my servers / panel
