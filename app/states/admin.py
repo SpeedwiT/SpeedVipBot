@@ -24,6 +24,10 @@ class AdminShell(StatesGroup):
 
     class UserMessage(StatesGroup):
         content = State()
+        button_label = State()
+        button_icon = State()
+        button_target = State()
+        button_url = State()
         confirm = State()
 
     class Broadcast(StatesGroup):
