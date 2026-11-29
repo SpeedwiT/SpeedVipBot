@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import logging
 
-from aiogram import Router
+from aiogram import F, Router
 from aiogram.exceptions import TelegramAPIError
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
@@ -21,6 +21,12 @@ logger = logging.getLogger(__name__)
 router = Router(name="fallback")
 router.message.filter(IsPrivate())
 router.callback_query.filter(IsPrivate())
+
+
+@router.callback_query(F.data == "gb:noop")
+async def noop_glass_button(call: CallbackQuery) -> None:
+    with contextlib.suppress(TelegramAPIError):
+        await call.answer()
 
 
 @router.callback_query()
