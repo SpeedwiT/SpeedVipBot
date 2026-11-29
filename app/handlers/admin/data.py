@@ -265,7 +265,8 @@ async def _details(app: App, session: AsyncSession, service: Service) -> str:
         )
     if service.kind == "vps":
         vps = service.vps
-        if vps is None:
+        host = service.host
+        if vps is None and host is None:
             return t.DETAILS_MISSING
         open_requests = (
             await session.execute(
@@ -275,6 +276,15 @@ async def _details(app: App, session: AsyncSession, service: Service) -> str:
                 )
             )
         ).scalar_one()
+        if host is not None and vps is None:
+            specs = "، ".join(f"{esc(k)}: {esc(v)}" for k, v in (host.specs or {}).items()) or t.NONE
+            return (
+                f"🌐 هاست: <code>{esc(host.domain or '—')}</code>\n"
+                f"🧰 پنل: <code>{esc(host.panel_url or '—')}</code>\n"
+                f"👤 یوزرنیم: <code>{esc(host.username or '—')}</code>\n"
+                f"⚙️ مشخصات: {fit(specs, 400)}\n"
+                f"🛠 درخواست‌های باز: {open_requests}"
+            )
         specs = "، ".join(f"{esc(k)}: {esc(v)}" for k, v in (vps.specs or {}).items()) or t.NONE
         return t.VPS_DETAILS.format(
             ip=esc(vps.ip_address or "—"), port=vps.ssh_port, user=esc(vps.username), os=esc(vps_svc.os_display(None, vps.os_version)),

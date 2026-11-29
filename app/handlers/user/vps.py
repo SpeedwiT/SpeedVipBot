@@ -553,7 +553,7 @@ async def pay_host_order(
         price=money(quote.final_price),
         code=invoice.code,
     )
-    await render(call, app, text, kb.order_done(service.id))
+    await render(call, app, text, kb.order_done(service.id, is_host=True))
     await _notify_referrer(bot, order.result.referrer_id, order.result.referral_amount)
     specs = order.product.specs or {}
     admin_text = T.ADMIN_NEW_HOST_ORDER.format(
@@ -570,7 +570,7 @@ async def pay_host_order(
         discount=T.ADMIN_ORDER_DISCOUNT.format(code=esc(quote.code)) if quote.code else "",
         code=invoice.code,
     )
-    await notify_admins(bot, app, admin_text, kb.admin_new_order(service.id))
+    await notify_admins(bot, app, admin_text, kb.admin_new_order(service.id, is_host=True))
 
 
 # ================================================================================  my servers / panel
@@ -593,7 +593,10 @@ async def _show_panel(event: Message | CallbackQuery, app: App, session: AsyncSe
         renew_price=svc.renewal_price(product, service),
         renew_days=svc.renewal_days(product, service),
     )
-    password = svc.server_password(app, service.vps) if svc.is_delivered(service) else ""
+    if svc.is_delivered(service):
+        password = svc.host_password(app, service.host) if svc.is_host_service(service) else svc.server_password(app, service.vps)
+    else:
+        password = ""
     await render(event, app, _with_notice(notice, text), kb.server_panel(service, password))
 
 
@@ -669,6 +672,9 @@ async def health_check(call: CallbackQuery, callback_data: kb.XsCB, app: App, se
     if service.status not in (ServiceStatus.ACTIVE.value, ServiceStatus.EXPIRED.value):
         await _alert(call, T.SERVER_NOT_ACTIVE)
         return
+    if svc.is_host_service(service) or service.vps is None:
+        await _alert(call, T.HOST_HEALTH_UNSUPPORTED)
+        return
     wait = await health.acquire_slot(app, service.id)
     if wait:
         await _alert(call, T.HEALTH_RATE_LIMIT.format(seconds=wait))
@@ -712,19 +718,35 @@ async def _show_renew(
     new_expiry = max(now, service.expires_at or now) + timedelta(days=days)
     specs = svc.server_specs(service)
     token = await _new_token(state)
-    text = T.RENEW.format(
-        id=service.id,
-        plan=esc(specs.get("plan_title") or service.title),
-        flag=svc.flag_of(specs),
-        location=svc.location_name(specs),
-        ip=esc(service.vps.ip_address if service.vps else T.EMPTY_VALUE),
-        current=current,
-        days=days,
-        period=svc.period_label(days),
-        new=jdate(new_expiry, app.config.tz),
-        price_lines=svc.price_lines(quote),
-        balance=money(user.balance),
-    )
+    if svc.is_host_service(service):
+        domain = (service.host.domain if service.host and service.host.domain else None) or T.EMPTY_VALUE
+        text = T.HOST_RENEW.format(
+            id=service.id,
+            plan=esc(specs.get("plan_title") or service.title),
+            flag=svc.flag_of(specs),
+            location=svc.location_name(specs),
+            domain=esc(domain),
+            current=current,
+            days=days,
+            period=svc.period_label(days),
+            new=jdate(new_expiry, app.config.tz),
+            price_lines=svc.price_lines(quote),
+            balance=money(user.balance),
+        )
+    else:
+        text = T.RENEW.format(
+            id=service.id,
+            plan=esc(specs.get("plan_title") or service.title),
+            flag=svc.flag_of(specs),
+            location=svc.location_name(specs),
+            ip=esc(service.vps.ip_address if service.vps else T.EMPTY_VALUE),
+            current=current,
+            days=days,
+            period=svc.period_label(days),
+            new=jdate(new_expiry, app.config.tz),
+            price_lines=svc.price_lines(quote),
+            balance=money(user.balance),
+        )
     await render(event, app, _with_notice(notice, text), kb.renew(service.id, token))
 
 
@@ -785,7 +807,9 @@ async def renew_pay(
 
     await _set_code(state, f"r{service_id}", None)
     service = renewal.service
-    text = T.RENEW_DONE.format(
+    is_host = svc.is_host_service(service)
+    done_tpl = T.HOST_RENEW_DONE if is_host else T.RENEW_DONE
+    text = done_tpl.format(
         id=service.id,
         date=jdate(service.expires_at, app.config.tz),
         days=remaining_days(service.expires_at) or 0,
@@ -793,22 +817,38 @@ async def renew_pay(
         code=renewal.result.invoice.code,
     )
     if renewal.was_expired:
-        text += T.RENEW_DONE_REACTIVATE
-    await render(call, app, text, kb.renew_done(service.id))
+        text += T.HOST_RENEW_DONE_REACTIVATE if is_host else T.RENEW_DONE_REACTIVATE
+    await render(call, app, text, kb.renew_done(service.id, is_host=is_host))
     await _notify_referrer(bot, renewal.result.referrer_id, renewal.result.referral_amount)
     specs = svc.server_specs(service)
-    admin_text = T.ADMIN_RENEWED.format(time=jdatetime_str(datetime.now(timezone.utc), app.config.tz), 
-        id=service.id,
-        flag=svc.flag_of(specs),
-        location=svc.location_name(specs),
-        ip=esc(service.vps.ip_address if service.vps else T.EMPTY_VALUE),
-        user=svc.user_display(user, user.id),
-        user_id=user.id,
-        price=money(renewal.quote.final_price),
-        date=jdate(service.expires_at, app.config.tz),
-    )
-    if renewal.was_expired:
-        admin_text += T.ADMIN_RENEWED_REACTIVATE
+    if is_host:
+        domain = (service.host.domain if service.host and service.host.domain else None) or T.EMPTY_VALUE
+        admin_text = T.ADMIN_HOST_RENEWED.format(
+            time=jdatetime_str(datetime.now(timezone.utc), app.config.tz),
+            id=service.id,
+            flag=svc.flag_of(specs),
+            location=svc.location_name(specs),
+            domain=esc(domain),
+            user=svc.user_display(user, user.id),
+            user_id=user.id,
+            price=money(renewal.quote.final_price),
+            date=jdate(service.expires_at, app.config.tz),
+        )
+        if renewal.was_expired:
+            admin_text += T.ADMIN_HOST_RENEWED_REACTIVATE
+    else:
+        admin_text = T.ADMIN_RENEWED.format(time=jdatetime_str(datetime.now(timezone.utc), app.config.tz), 
+            id=service.id,
+            flag=svc.flag_of(specs),
+            location=svc.location_name(specs),
+            ip=esc(service.vps.ip_address if service.vps else T.EMPTY_VALUE),
+            user=svc.user_display(user, user.id),
+            user_id=user.id,
+            price=money(renewal.quote.final_price),
+            date=jdate(service.expires_at, app.config.tz),
+        )
+        if renewal.was_expired:
+            admin_text += T.ADMIN_RENEWED_REACTIVATE
     await notify_admins(bot, app, admin_text, kb.admin_server_button(service.id))
 
 
@@ -867,14 +907,24 @@ async def _show_manage(event: Message | CallbackQuery, app: App, session: AsyncS
     if open_req is not None:
         icon, action = svc.request_label(open_req)
         open_text = T.MANAGE_OPEN.format(rid=open_req.id, action=f"{icon} {action}", status=T.REQ_STATUS[open_req.status])
-    server = service.vps
-    text = T.MANAGE.format(
-        id=service.id,
-        ip=esc(server.ip_address if server else T.EMPTY_VALUE),
-        os=esc(svc.os_display(None, server.os_version) if server else T.EMPTY_VALUE),
-        open=open_text,
-    )
-    await render(event, app, _with_notice(notice, text), kb.manage(service.id))
+    is_host = svc.is_host_service(service)
+    if is_host:
+        host = service.host
+        text = T.HOST_MANAGE.format(
+            id=service.id,
+            domain=esc((host.domain if host and host.domain else None) or T.EMPTY_VALUE),
+            url=esc((host.panel_url if host and host.panel_url else None) or T.EMPTY_VALUE),
+            open=open_text,
+        )
+    else:
+        server = service.vps
+        text = T.MANAGE.format(
+            id=service.id,
+            ip=esc(server.ip_address if server else T.EMPTY_VALUE),
+            os=esc(svc.os_display(None, server.os_version) if server else T.EMPTY_VALUE),
+            open=open_text,
+        )
+    await render(event, app, _with_notice(notice, text), kb.manage(service.id, is_host=is_host))
 
 
 @router.callback_query(kb.XrCB.filter(F.action == "new"))
@@ -887,6 +937,9 @@ async def new_request(
     action = callback_data.arg
     if action not in svc.ALL_ACTIONS:
         await _alert(call, common.NOT_FOUND)
+        return
+    if svc.is_host_service(service) and action not in svc.TEXT_ACTIONS:
+        await _alert(call, T.HOST_REBUILD_UNSUPPORTED)
         return
     existing = await svc.open_request(session, service.id)
     if existing is not None:
@@ -1034,28 +1087,45 @@ async def _submit(
 
 async def _notify_admins_request(bot: Bot, app: App, service: Service, request: VpsRequest, user: User) -> None:
     specs = svc.server_specs(service)
-    server = service.vps
     icon, name = svc.request_label(request)
     limit = 500 if request.file_id else 2500  # photo captions are limited to 1024 characters
-    text = T.ADMIN_NEW_REQUEST.format(
-        rid=request.id,
-        icon=icon,
-        action=name,
-        os=T.ADMIN_REQUEST_OS.format(
-            os=esc(svc.os_display(None, request.os_version)),
-            current=esc(svc.os_display(None, server.os_version) if server else "—"),
+    details_txt = T.ADMIN_REQUEST_DETAILS.format(details=esc(fit(request.details, limit))) if request.details else ""
+    if svc.is_host_service(service):
+        host = service.host
+        text = T.ADMIN_NEW_REQUEST_HOST.format(
+            rid=request.id,
+            icon=icon,
+            action=name,
+            id=service.id,
+            flag=svc.flag_of(specs),
+            location=svc.location_name(specs),
+            domain=esc((host.domain if host and host.domain else None) or T.EMPTY_VALUE),
+            url=esc((host.panel_url if host and host.panel_url else None) or T.EMPTY_VALUE),
+            user=svc.user_display(user, user.id),
+            user_id=user.id,
+            details=details_txt,
         )
-        if request.os_version
-        else "",
-        id=service.id,
-        flag=svc.flag_of(specs),
-        location=svc.location_name(specs),
-        ip=esc(server.ip_address if server else T.EMPTY_VALUE),
-        port=server.ssh_port if server else 22,
-        user=svc.user_display(user, user.id),
-        user_id=user.id,
-        details=T.ADMIN_REQUEST_DETAILS.format(details=esc(fit(request.details, limit))) if request.details else "",
-    )
+    else:
+        server = service.vps
+        text = T.ADMIN_NEW_REQUEST.format(
+            rid=request.id,
+            icon=icon,
+            action=name,
+            os=T.ADMIN_REQUEST_OS.format(
+                os=esc(svc.os_display(None, request.os_version)),
+                current=esc(svc.os_display(None, server.os_version) if server else "—"),
+            )
+            if request.os_version
+            else "",
+            id=service.id,
+            flag=svc.flag_of(specs),
+            location=svc.location_name(specs),
+            ip=esc(server.ip_address if server else T.EMPTY_VALUE),
+            port=server.ssh_port if server else 22,
+            user=svc.user_display(user, user.id),
+            user_id=user.id,
+            details=details_txt,
+        )
     await notify_admins(bot, app, text, kb.admin_request_actions(request, with_back=False), photo=request.file_id)
 
 
