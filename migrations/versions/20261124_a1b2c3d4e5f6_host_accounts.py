@@ -1,7 +1,7 @@
 """host_accounts: web-hosting delivery table (cPanel/DirectAdmin/Plesk)
 
 Revision ID: a1b2c3d4e5f6
-Revises: f1b8d3a6c2e9
+Revises: c7e1a4f9b2d6
 Create Date: 2026-11-24
 """
 
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "a1b2c3d4e5f6"
-down_revision = "f1b8d3a6c2e9"
+down_revision = "c7e1a4f9b2d6"
 branch_labels = None
 depends_on = None
 
