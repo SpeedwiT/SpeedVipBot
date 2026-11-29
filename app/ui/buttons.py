@@ -34,6 +34,7 @@ def button(
     style: Style | None = Style.BLUE,
     url: str | None = None,
     copy_text: str | None = None,
+    icon_custom_emoji_id: str | None = None,
 ) -> InlineKeyboardButton:
     """One inline button. Exactly one of `callback`, `url` or `copy_text` must be given."""
     if sum(x is not None for x in (callback, url, copy_text)) != 1:
@@ -41,6 +42,8 @@ def button(
     kwargs: dict = {"text": fit(text, MAX_LABEL)}
     if style is not None:
         kwargs["style"] = style.value
+    if icon_custom_emoji_id:
+        kwargs["icon_custom_emoji_id"] = str(icon_custom_emoji_id)
     if callback is not None:
         kwargs["callback_data"] = callback.pack() if isinstance(callback, CallbackData) else callback
     elif url is not None:

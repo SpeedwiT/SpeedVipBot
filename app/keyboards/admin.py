@@ -41,6 +41,16 @@ class UserCB(CallbackData, prefix="hu"):
     id: int = 0
 
 
+class UserMsgBtnCB(CallbackData, prefix="hum"):
+    """Glass-button builder for direct messages to a user.
+
+    action: builder | add | color | icon_skip | target | clear | preview | review | editcontent."""
+
+    action: str
+    id: int = 0
+    arg: str = ""
+
+
 class GiftCB(CallbackData, prefix="hg"):
     """Gifting a product to a user. action: kind (id=user) | prod (id=user, arg=kind) |
     pick (id=product, arg=user) | ok (id=product, arg=user)."""

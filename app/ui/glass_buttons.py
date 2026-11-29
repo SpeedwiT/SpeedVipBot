@@ -68,7 +68,8 @@ def build_markup(username: str, buttons: list[dict]) -> InlineKeyboardMarkup | N
     kb = Kb()
     for b in buttons:
         helper = COLORS[color_of(b)][1]
-        kb.row(helper(b["label"], url=button_url(username, b)))
+        icon = b.get("icon") or None
+        kb.row(helper(b["label"], url=button_url(username, b), icon_custom_emoji_id=icon))
     return kb.markup()
 
 

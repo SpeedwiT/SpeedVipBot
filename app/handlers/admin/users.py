@@ -8,6 +8,7 @@ Owner: feature F.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
 from datetime import datetime, timedelta
@@ -24,17 +25,19 @@ from app.core.context import App
 from app.db.enums import InvoiceKind, InvoiceStatus, PaymentMethod, ProductKind, TicketStatus
 from app.db.models import Invoice, Product, Service, Ticket, User
 from app.filters import IsAdmin, IsPrivate
+from app.handlers.admin.emoji import premium_entity
 from app.handlers.admin.home import claim_once, display_name, find_user, local_day_start, new_token, parse_user_ref
 from app.keyboards import admin as kb
-from app.keyboards.admin import UserCB
+from app.keyboards.admin import UserCB, UserMsgBtnCB
 from app.keyboards.common import AdminCB, AdminListCB
-from app.services import gift, kyc, wallet
+from app.services import deeplink, gift, kyc, wallet
 from app.services import vpn as vpn_service
 from app.services.notify import safe_send
 from app.states.admin import AdminShell
 from app.texts import admin as t
 from app.texts import common
-from app.ui.buttons import Kb, blue
+from app.ui import glass_buttons as gb
+from app.ui.buttons import Kb, blue, green, red
 from app.ui.screen import render
 from app.utils.jalali import jdatetime_str
 from app.utils.text import esc, fit, money, parse_int
@@ -542,6 +545,28 @@ def _content_kind(message: Message) -> str:
     return "other"
 
 
+def _um_buttons(data: dict) -> list[dict]:
+    return list(data.get("um_buttons") or [])
+
+
+async def _show_msg_confirm(
+    event: Message | CallbackQuery, state: FSMContext, app: App, target: User
+) -> None:
+    await state.set_state(AdminShell.UserMessage.confirm)
+    data = await state.get_data()
+    text = t.USER_MSG_CONFIRM.format(name=display_name(target), id=target.id)
+    nbtn = len(_um_buttons(data))
+    if nbtn:
+        text += t.BC_CONFIRM_BUTTONS.format(count=nbtn)
+    markup = (
+        Kb()
+        .row(green(t.BTN_SEND, UserCB(action="msg_ok", id=target.id)), red(common.BTN_CANCEL, _cancel(target.id)))
+        .row(blue(t.BC_BTN_OPEN_BUILDER, UserMsgBtnCB(action="builder", id=target.id)))
+        .markup()
+    )
+    await render(event, app, text, markup)
+
+
 @router.message(AdminShell.UserMessage.content)
 async def message_content(message: Message, state: FSMContext, app: App, session: AsyncSession) -> None:
     data = await state.get_data()
@@ -559,26 +584,240 @@ async def message_content(message: Message, state: FSMContext, app: App, session
         plain_len=len(message.text or message.caption or ""),
         token=new_token(),
     )
-    await state.set_state(AdminShell.UserMessage.confirm)
-    await render(
-        message,
-        app,
-        t.USER_MSG_CONFIRM.format(name=display_name(target), id=target.id),
-        kb.confirm_cancel(UserCB(action="msg_ok", id=target.id), _cancel(target.id), t.BTN_SEND),
+    await _show_msg_confirm(message, state, app, target)
+
+
+async def _show_um_builder(event: Message | CallbackQuery, state: FSMContext, app: App, uid: int) -> None:
+    await state.set_state(None)
+    data = await state.get_data()
+    buttons = _um_buttons(data)
+    if buttons:
+        lines = "\n".join(
+            t.BC_BUTTON_LINE.format(
+                i=i,
+                color=gb.COLORS[gb.color_of(b)][0],
+                label=esc(b["label"]) + (" ✨" if b.get("icon") else ""),
+                target=esc(gb.target_label(b)),
+            )
+            for i, b in enumerate(buttons, 1)
+        )
+    else:
+        lines = t.BC_NO_BUTTONS
+    text = t.UM_BUILDER.format(buttons=lines)
+    builder = Kb()
+    if len(buttons) < gb.MAX_BUTTONS:
+        builder.row(green(t.BC_BTN_ADD, UserMsgBtnCB(action="add", id=uid)))
+    if buttons:
+        builder.row(red(t.BC_BTN_CLEAR, UserMsgBtnCB(action="clear", id=uid)))
+    builder.row(blue(t.BC_BTN_PREVIEW, UserMsgBtnCB(action="preview", id=uid)))
+    builder.row(green(t.BC_BTN_CONTINUE, UserMsgBtnCB(action="review", id=uid)))
+    builder.row(blue(t.BC_BTN_EDIT_CONTENT, UserMsgBtnCB(action="editcontent", id=uid)))
+    builder.back(UserMsgBtnCB(action="review", id=uid))
+    await render(event, app, text, builder.markup())
+
+
+@router.callback_query(UserMsgBtnCB.filter(F.action == "builder"))
+async def um_builder(call: CallbackQuery, callback_data: UserMsgBtnCB, state: FSMContext, app: App) -> None:
+    data = await state.get_data()
+    if not data.get("message_id") or data.get("uid") != callback_data.id:
+        await call.answer(t.FORM_EXPIRED, show_alert=True)
+        return
+    await _show_um_builder(call, state, app, callback_data.id)
+
+
+@router.callback_query(UserMsgBtnCB.filter(F.action == "editcontent"))
+async def um_edit_content(
+    call: CallbackQuery, callback_data: UserMsgBtnCB, state: FSMContext, app: App, session: AsyncSession
+) -> None:
+    target = await _target(call, session, callback_data.id)
+    if target is None:
+        return
+    await state.set_state(AdminShell.UserMessage.content)
+    await render(call, app, t.USER_MSG_ASK.format(name=display_name(target), id=target.id), kb.cancel_kb(_cancel(target.id)))
+
+
+@router.callback_query(UserMsgBtnCB.filter(F.action == "add"))
+async def um_add(call: CallbackQuery, callback_data: UserMsgBtnCB, state: FSMContext, app: App) -> None:
+    data = await state.get_data()
+    if not data.get("message_id") or data.get("uid") != callback_data.id:
+        await call.answer(t.FORM_EXPIRED, show_alert=True)
+        return
+    if len(_um_buttons(data)) >= gb.MAX_BUTTONS:
+        await call.answer(t.BC_MAX_BUTTONS, show_alert=True)
+        return
+    await state.set_state(AdminShell.UserMessage.button_label)
+    await render(call, app, t.BC_ASK_LABEL, Kb().back(UserMsgBtnCB(action="builder", id=callback_data.id)).markup())
+
+
+@router.message(AdminShell.UserMessage.button_label, F.text, ~F.text.startswith("/"))
+async def um_label(message: Message, state: FSMContext, app: App) -> None:
+    label = (message.text or "").strip()
+    if not label or len(label) > 64:
+        await message.answer(t.BC_LABEL_BAD)
+        return
+    data = await state.get_data()
+    uid = int(data.get("uid") or 0)
+    await state.update_data(um_label=label)
+    await state.set_state(None)
+    picker = Kb().row(
+        blue(t.BC_COLOR_BLUE, UserMsgBtnCB(action="color", id=uid, arg="blue")),
+        green(t.BC_COLOR_GREEN, UserMsgBtnCB(action="color", id=uid, arg="green")),
+        red(t.BC_COLOR_RED, UserMsgBtnCB(action="color", id=uid, arg="red")),
     )
+    picker.back(UserMsgBtnCB(action="builder", id=uid))
+    await render(message, app, t.BC_ASK_COLOR.format(label=esc(label)), picker.markup())
 
 
-async def _deliver(bot: Bot, user_id: int, data: dict) -> bool:
+@router.callback_query(UserMsgBtnCB.filter(F.action == "color"))
+async def um_color(call: CallbackQuery, callback_data: UserMsgBtnCB, state: FSMContext, app: App) -> None:
+    color = callback_data.arg if callback_data.arg in gb.COLORS else gb.DEFAULT_COLOR
+    await state.update_data(um_color=color, um_icon=None)
+    data = await state.get_data()
+    uid = int(data.get("uid") or callback_data.id)
+    label = str(data.get("um_label") or "")
+    await state.set_state(AdminShell.UserMessage.button_icon)
+    markup = (
+        Kb()
+        .row(blue(t.UM_BTN_ICON_SKIP, UserMsgBtnCB(action="icon_skip", id=uid)))
+        .back(UserMsgBtnCB(action="builder", id=uid))
+        .markup()
+    )
+    await render(call, app, t.UM_ASK_ICON.format(label=esc(label)), markup)
+
+
+async def _show_um_target(event: Message | CallbackQuery, app: App, state: FSMContext, uid: int, label: str) -> None:
+    await state.set_state(AdminShell.UserMessage.button_target)
+    picker = Kb()
+    for key, lbl in deeplink.TARGETS.items():
+        picker.row(blue(lbl, UserMsgBtnCB(action="target", id=uid, arg=key)))
+    picker.row(green(t.BC_TARGET_CUSTOM, UserMsgBtnCB(action="target", id=uid, arg="_url")))
+    picker.back(UserMsgBtnCB(action="builder", id=uid))
+    await render(event, app, t.BC_ASK_TARGET.format(label=esc(label)), picker.markup())
+
+
+@router.message(AdminShell.UserMessage.button_icon, ~F.text.startswith("/"))
+async def um_icon_input(message: Message, state: FSMContext, app: App) -> None:
+    data = await state.get_data()
+    uid = int(data.get("uid") or 0)
+    found = premium_entity(message)
+    if found is None:
+        markup = (
+            Kb()
+            .row(blue(t.UM_BTN_ICON_SKIP, UserMsgBtnCB(action="icon_skip", id=uid)))
+            .back(UserMsgBtnCB(action="builder", id=uid))
+            .markup()
+        )
+        await render(message, app, t.UM_ICON_BAD, markup)
+        return
+    _, custom_emoji_id = found
+    await state.update_data(um_icon=custom_emoji_id)
+    await _show_um_target(message, app, state, uid, str(data.get("um_label") or ""))
+
+
+@router.callback_query(UserMsgBtnCB.filter(F.action == "icon_skip"))
+async def um_icon_skip(call: CallbackQuery, callback_data: UserMsgBtnCB, state: FSMContext, app: App) -> None:
+    await state.update_data(um_icon=None)
+    data = await state.get_data()
+    uid = int(data.get("uid") or callback_data.id)
+    await _show_um_target(call, app, state, uid, str(data.get("um_label") or ""))
+
+
+@router.callback_query(UserMsgBtnCB.filter(F.action == "target"))
+async def um_target(call: CallbackQuery, callback_data: UserMsgBtnCB, state: FSMContext, app: App) -> None:
+    data = await state.get_data()
+    uid = int(data.get("uid") or callback_data.id)
+    label = str(data.get("um_label") or "")
+    color = str(data.get("um_color") or gb.DEFAULT_COLOR)
+    icon = data.get("um_icon") or None
+    if callback_data.arg == "_url":
+        await state.set_state(AdminShell.UserMessage.button_url)
+        await render(call, app, t.BC_ASK_URL, Kb().back(UserMsgBtnCB(action="builder", id=uid)).markup())
+        return
+    if not deeplink.is_target(callback_data.arg):
+        await call.answer()
+        return
+    buttons = _um_buttons(data)
+    btn: dict[str, Any] = {"label": label, "target": callback_data.arg, "color": color}
+    if icon:
+        btn["icon"] = icon
+    buttons.append(btn)
+    await state.update_data(um_buttons=buttons, um_label=None, um_color=None, um_icon=None)
+    await call.answer(t.BC_BUTTON_ADDED.format(label=label))
+    await _show_um_builder(call, state, app, uid)
+
+
+@router.message(AdminShell.UserMessage.button_url, F.text, ~F.text.startswith("/"))
+async def um_url(message: Message, state: FSMContext, app: App) -> None:
+    url = (message.text or "").strip()
+    if not (url.startswith("http://") or url.startswith("https://")) or " " in url or len(url) > 256:
+        await message.answer(t.BC_BAD_URL)
+        return
+    data = await state.get_data()
+    uid = int(data.get("uid") or 0)
+    buttons = _um_buttons(data)
+    btn: dict[str, Any] = {
+        "label": str(data.get("um_label") or ""),
+        "url": url,
+        "color": str(data.get("um_color") or gb.DEFAULT_COLOR),
+    }
+    if data.get("um_icon"):
+        btn["icon"] = data["um_icon"]
+    buttons.append(btn)
+    await state.update_data(um_buttons=buttons, um_label=None, um_color=None, um_icon=None)
+    await _show_um_builder(message, state, app, uid)
+
+
+@router.callback_query(UserMsgBtnCB.filter(F.action == "clear"))
+async def um_clear(call: CallbackQuery, callback_data: UserMsgBtnCB, state: FSMContext, app: App) -> None:
+    await state.update_data(um_buttons=[])
+    await call.answer(t.BC_BUTTONS_CLEARED)
+    await _show_um_builder(call, state, app, callback_data.id)
+
+
+@router.callback_query(UserMsgBtnCB.filter(F.action == "preview"))
+async def um_preview(call: CallbackQuery, callback_data: UserMsgBtnCB, state: FSMContext, app: App, bot: Bot) -> None:
+    data = await state.get_data()
+    if not data.get("message_id"):
+        await call.answer(t.FORM_EXPIRED, show_alert=True)
+        return
+    markup = await gb.markup_for(app, bot, _um_buttons(data))
+    with contextlib.suppress(Exception):
+        await call.answer()
+    try:
+        await _deliver(bot, call.from_user.id, data, reply_markup=markup)
+        await bot.send_message(call.from_user.id, t.UM_PREVIEW_NOTE)
+    except TelegramAPIError as exc:
+        await call.answer(esc(str(exc))[:180], show_alert=True)
+    await _show_um_builder(call, state, app, callback_data.id)
+
+
+@router.callback_query(UserMsgBtnCB.filter(F.action == "review"))
+async def um_review(
+    call: CallbackQuery, callback_data: UserMsgBtnCB, state: FSMContext, app: App, session: AsyncSession
+) -> None:
+    data = await state.get_data()
+    if not data.get("message_id") or data.get("uid") != callback_data.id:
+        await call.answer(t.FORM_EXPIRED, show_alert=True)
+        return
+    target = await session.get(User, callback_data.id)
+    if target is None:
+        await state.clear()
+        await render(call, app, t.FORM_EXPIRED, kb.back_only(UserCB(action="home")))
+        return
+    await _show_msg_confirm(call, state, app, target)
+
+
+async def _deliver(bot: Bot, user_id: int, data: dict, *, reply_markup: Any = None) -> bool:
     header = t.USER_MSG_HEADER
     try:
         if data["kind"] == "text":
-            await bot.send_message(user_id, f"{header}\n\n{data['html']}")
+            await bot.send_message(user_id, f"{header}\n\n{data['html']}", reply_markup=reply_markup)
         elif data["kind"] == "caption" and data.get("plain_len", 0) + 40 <= CAPTION_LIMIT:
             caption = f"{header}\n\n{data['html']}" if data.get("html") else header
-            await bot.copy_message(user_id, data["chat_id"], data["message_id"], caption=caption)
+            await bot.copy_message(user_id, data["chat_id"], data["message_id"], caption=caption, reply_markup=reply_markup)
         else:
             await bot.send_message(user_id, header)
-            await bot.copy_message(user_id, data["chat_id"], data["message_id"])
+            await bot.copy_message(user_id, data["chat_id"], data["message_id"], reply_markup=reply_markup)
         return True
     except (TelegramForbiddenError, TelegramBadRequest) as exc:
         logger.info("Admin message to %s failed: %s", user_id, exc)
@@ -599,9 +838,10 @@ async def message_send(
     if not await claim_once(app, data.get("token")):
         await call.answer(t.ALREADY_DONE, show_alert=True)
         return
+    markup = await gb.markup_for(app, bot, _um_buttons(data))
     await state.clear()
     target = await session.get(User, callback_data.id)
-    ok = await _deliver(bot, callback_data.id, data)
+    ok = await _deliver(bot, callback_data.id, data, reply_markup=markup)
     text = (
         t.USER_MSG_SENT.format(name=display_name(target, callback_data.id), id=callback_data.id)
         if ok
