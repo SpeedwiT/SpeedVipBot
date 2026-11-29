@@ -13,12 +13,15 @@ BTN_BUY_SERVER = "خرید سرور 🛒"
 BTN_BUY_HOST_PLAN = "خرید هاست 🛒"
 BTN_PAY_ORDER = "پرداخت و ثبت سفارش ✅"
 BTN_OPEN_PANEL = "مشاهده سرور 🖥"
+BTN_OPEN_HOST = "مشاهده هاست 🌐"
 BTN_MANAGE = "مدیریت سرور / درخواست‌ها ⚙️"
 BTN_HEALTH = "بررسی سلامت (Check Host) 🩺"
 BTN_HEALTH_AGAIN = "بررسی مجدد 🩺"
 BTN_REFRESH = "بروزرسانی 🔄"
 BTN_COPY_PASSWORD = "کپی پسورد 🔑"
 BTN_COPY_SSH = "کپی دستور SSH 🔗"
+BTN_COPY_HOST_URL = "کپی آدرس پنل 🔗"
+BTN_COPY_HOST_USER = "کپی یوزرنیم 👤"
 BTN_REQ_REBUILD = "ری‌بیلد / نصب مجدد 💿"
 BTN_REQ_RESTART = "ریبوت 🔁"
 BTN_REQ_SHUTDOWN = "خاموش ⏻"
@@ -56,6 +59,7 @@ BTN_DELETE = "حذف 🗑"
 BTN_DELETE_CONFIRM = "بله، حذف شود 🗑"
 BTN_DUPLICATE = "کپی پلن 📑"
 BTN_DELIVER = "تحویل سرور 🖥"
+BTN_HOST_DELIVER = "تحویل هاست 🌐"
 BTN_SERVER_DETAILS = "جزئیات سرور 🔍"
 BTN_GEN_PASSWORD = "تولید پسورد 🎲"
 BTN_PORT_22 = "پورت 22 🔌"
@@ -139,6 +143,13 @@ BTN_HF_DATABASES = "دیتابیس 🗄"
 BTN_HF_EMAIL = "ایمیل ✉️"
 BTN_HF_SSL = "SSL رایگان 🔒"
 BTN_HF_BACKUP = "بکاپ خودکار 🧯"
+
+# host account fields (admin host card)
+BTN_HS_PANEL_URL = "آدرس پنل 🧰"
+BTN_HS_USER = "یوزرنیم 👤"
+BTN_HS_PASS = "پسورد 🔑"
+BTN_HS_DOMAIN = "دامنه 🌐"
+BTN_HS_NOTE = "یادداشت 📝"
 
 # server fields (admin server card)
 BTN_SF_IP = "آی‌پی 🌐"
@@ -371,6 +382,7 @@ DISCOUNT_PROMPT_ERROR = "{error}\n\n{prompt}"
 MY_SERVERS = "🖥 <b>سرورهای من</b>\n\nبرای مدیریت هر سرور روی آن بزنید:"
 MY_SERVERS_EMPTY = "🖥 <b>سرورهای من</b>\n\n📂 شما هنوز سرور مجازی ندارید.\nهمین حالا اولین سرور خود را تهیه کنید 👇"
 SERVER_BUTTON = "{icon} #{id} · {name} 🖥"
+HOST_BUTTON = "{icon} #{id} · {name} 🌐"
 
 # =====================================================================================  server panel
 PANEL_HEADER = "🖥 <b>سرور #{id}</b> · {flag} {location}"
@@ -447,6 +459,13 @@ LOGIN_UPDATED = (
     "🔑 پسورد: <code>{password}</code>\n"
     "🔗 <code>{ssh}</code>"
 )
+HOST_LOGIN_UPDATED = (
+    "🔐 <b>اطلاعات دسترسی هاست #{id} بروزرسانی شد</b>\n\n"
+    "🔗 آدرس کنترل‌پنل: <code>{url}</code>\n"
+    "👤 یوزر: <code>{user}</code>\n"
+    "🔑 پسورد: <code>{password}</code>\n"
+    "🌐 دامنه اصلی: <code>{domain}</code>"
+)
 
 # =====================================================================================  renewal
 RENEW = (
@@ -460,13 +479,31 @@ RENEW = (
     "{price_lines}\n"
     "👛 موجودی کیف پول: {balance}"
 )
+HOST_RENEW = (
+    "⏳ <b>تمدید هاست #{id}</b>\n\n"
+    "🌐 پلن: {plan} · {flag} {location}\n"
+    "🔗 دامنه: <code>{domain}</code>\n"
+    "📅 انقضای فعلی: {current}\n"
+    "➕ مدت تمدید: {days} روز ({period})\n"
+    "📅 انقضای جدید: <b>{new}</b>\n"
+    f"{SEP}\n"
+    "{price_lines}\n"
+    "👛 موجودی کیف پول: {balance}"
+)
 RENEW_DONE = (
     "✅ <b>سرور #{id} با موفقیت تمدید شد</b>\n\n"
     "📅 انقضای جدید: <b>{date}</b> ({days} روز مانده)\n"
     "💳 مبلغ پرداختی: {price}\n"
     "🧾 کد پیگیری: <code>{code}</code>"
 )
+HOST_RENEW_DONE = (
+    "✅ <b>هاست #{id} با موفقیت تمدید شد</b>\n\n"
+    "📅 انقضای جدید: <b>{date}</b> ({days} روز مانده)\n"
+    "💳 مبلغ پرداختی: {price}\n"
+    "🧾 کد پیگیری: <code>{code}</code>"
+)
 RENEW_DONE_REACTIVATE = "\n\n⏳ سرور شما منقضی شده بود؛ تیم فنی به‌زودی آن را دوباره فعال می‌کند."
+HOST_RENEW_DONE_REACTIVATE = "\n\n⏳ هاست شما منقضی شده بود؛ تیم فنی به‌زودی آن را دوباره فعال می‌کند."
 RENEW_NOT_ALLOWED = {
     "pending": "⏳ سرور هنوز تحویل داده نشده و قابل تمدید نیست.",
     "suspended": "⛔️ این سرور مسدود است؛ برای تمدید با پشتیبانی در تماس باشید.",
@@ -481,7 +518,17 @@ ADMIN_RENEWED = (
     "📅 انقضای جدید: {date}"
     "\n🕘 زمان: {time}"
 )
+ADMIN_HOST_RENEWED = (
+    "🔄 <b>تمدید هاست</b>\n\n"
+    "🌐 هاست #{id} · {flag} {location}\n"
+    "🔗 دامنه: <code>{domain}</code>\n"
+    "👤 کاربر: {user} · <code>{user_id}</code>\n"
+    "💰 مبلغ: {price}\n"
+    "📅 انقضای جدید: {date}"
+    "\n🕘 زمان: {time}"
+)
 ADMIN_RENEWED_REACTIVATE = "\n\n⚠️ <b>این سرور منقضی شده بود؛ لطفاً آن را دوباره روشن/فعال کنید.</b>"
+ADMIN_HOST_RENEWED_REACTIVATE = "\n\n⚠️ <b>این هاست منقضی شده بود؛ لطفاً آن را دوباره فعال کنید.</b>"
 
 # =====================================================================================  requests (user)
 MANAGE = (
@@ -496,6 +543,17 @@ MANAGE = (
     "🆘 <b>گزارش مشکل:</b> هر مشکل دیگر، همراه با تصویر"
     "{open}"
 )
+HOST_MANAGE = (
+    "⚙️ <b>مدیریت هاست #{id}</b>\n"
+    "🌐 <code>{domain}</code> · 🔗 <code>{url}</code>\n\n"
+    "درخواست خود را انتخاب کنید تا مستقیماً برای تیم فنی ثبت شود؛ "
+    "نتیجه‌ی هر مرحله برایتان ارسال می‌شود و از «درخواست‌های من» قابل پیگیری است.\n\n"
+    "🛠 <b>تغییر تنظیمات:</b> مثل اتصال دامنه، تغییر نسخه PHP یا تنظیمات پنل\n"
+    "🆘 <b>گزارش مشکل:</b> هر مشکل دیگر، همراه با تصویر"
+    "{open}"
+)
+HOST_HEALTH_UNSUPPORTED = "ℹ️ بررسی سلامت پورت SSH فقط برای سرورهای مجازی است."
+HOST_REBUILD_UNSUPPORTED = "ℹ️ این عملیات فقط برای سرورهای مجازی در دسترس است."
 MANAGE_OPEN = "\n\n📌 <b>درخواست باز:</b> #{rid} · {action} · {status}\nتا تکمیل این درخواست، امکان ثبت درخواست جدید وجود ندارد."
 OPEN_EXISTS = (
     "📌 <b>یک درخواست باز دارید</b>\n\n"
@@ -600,6 +658,16 @@ ADMIN_NEW_REQUEST = (
     "{os}"
     "🖥 سرور: #{id} · {flag} {location}\n"
     "🌐 آی‌پی: <code>{ip}</code> · پورت {port}\n"
+    "👤 کاربر: {user} · <code>{user_id}</code>\n"
+    "{details}"
+)
+ADMIN_NEW_REQUEST_HOST = (
+    "🛠 <b>درخواست جدید هاست</b>\n\n"
+    "🆔 درخواست: <b>#{rid}</b>\n"
+    "📌 نوع: {icon} <b>{action}</b>\n"
+    "🌐 هاست: #{id} · {flag} {location}\n"
+    "🔗 دامنه: <code>{domain}</code>\n"
+    "🧰 کنترل‌پنل: <code>{url}</code>\n"
     "👤 کاربر: {user} · <code>{user_id}</code>\n"
     "{details}"
 )
@@ -830,6 +898,7 @@ PLAN_DELETED = "✅ پلن حذف شد."
 ADMIN_PENDING = "📥 <b>سفارش‌های در انتظار تحویل</b> ({count})\n\n{lines}\n\nبرای تحویل، سفارش را انتخاب کنید:"
 ADMIN_PENDING_EMPTY = "📥 <b>سفارش‌های در انتظار تحویل</b>\n\n✨ همه‌ی سفارش‌ها تحویل داده شده‌اند."
 ADMIN_PENDING_LINE = "⏳ <b>#{id}</b> · {plan} · {flag} {location} · {os} · {date}"
+ADMIN_PENDING_HOST_LINE = "⏳ <b>#{id}</b> · 🌐 {plan} · {flag} {location} · {panel} · {date}"
 ADMIN_PENDING_BUTTON = "#{id} · {plan} · {flag}"
 
 # servers
@@ -862,6 +931,22 @@ ADMIN_SERVER = (
     "📝 یادداشت (نمایش به کاربر): {note}"
     "{open}"
 )
+ADMIN_HOST_SERVER = (
+    "🌐 <b>هاست #{id}</b> · {flag} {location}\n"
+    "👤 کاربر: {user} · <code>{user_id}</code>\n"
+    "📦 پلن: {plan}\n"
+    "⚙️ {specs}\n"
+    "📌 وضعیت: {status}\n"
+    "📅 ثبت سفارش: {created}\n"
+    "⏳ انقضا: {expires}\n"
+    "💰 مبلغ پرداختی: {price} · تمدید: {renew}\n"
+    f"{SEP}\n"
+    "🧰 کنترل‌پنل: {url}\n"
+    "👤 یوزر: {username} · 🔑 پسورد: {password}\n"
+    "🌐 دامنه اصلی: {domain}\n"
+    "📝 یادداشت (نمایش به کاربر): {note}"
+    "{open}"
+)
 ADMIN_SERVER_OPEN = "\n🛠 درخواست باز: #{rid} · {action} · {status}"
 ADMIN_REMAINING = "{date} ({days} روز مانده)"
 SERVER_ADMIN_NOT_FOUND = "❗️ این سرور پیدا نشد."
@@ -869,6 +954,7 @@ ALREADY_DELIVERED = "❗️ این سرور قبلاً تحویل داده شد�
 ORDER_CANCELLED_ALERT = "❗️ این سفارش لغو شده است."
 NOT_DELIVERED_YET = "❗️ این سرور هنوز تحویل داده نشده است."
 DELIVERED_ADMIN = "✅ سرور #{id} تحویل شد و اطلاعات ورود برای کاربر ارسال گردید."
+HOST_DELIVERED_ADMIN = "✅ هاست #{id} تحویل شد و اطلاعات دسترسی برای کاربر ارسال گردید."
 STATUS_CHANGED = "✅ وضعیت سرور تغییر کرد."
 STATUS_SAME = "ℹ️ وضعیت سرور همین حالا هم همین است."
 STATUS_NEEDS_EXTEND = "❗️ تاریخ انقضای این سرور گذشته است؛ ابتدا با «تمدید دستی» آن را تمدید کنید."
@@ -950,7 +1036,9 @@ FORM_TITLES = {
     "plan_add": "➕ <b>افزودن پلن سرور مجازی</b>",
     "plan_edit": "✏️ <b>ویرایش پلن</b>",
     "deliver": "🖥 <b>تحویل سرور #{id}</b>",
+    "deliver_host": "🌐 <b>تحویل هاست #{id}</b>",
     "srv_edit": "✏️ <b>ویرایش سرور #{id}</b>",
+    "host_edit": "✏️ <b>ویرایش هاست #{id}</b>",
     "extend": "➕ <b>تمدید دستی سرور #{id}</b>",
     "req_done": "✅ <b>انجام درخواست #{id}</b>",
     "req_reject": "❌ <b>رد درخواست #{id}</b>",

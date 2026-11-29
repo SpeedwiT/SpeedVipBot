@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.context import App
 from app.db.enums import InvoiceKind, InvoiceStatus, ProductKind, RequestStatus, ServiceStatus, VpsAction
-from app.db.models import Category, Invoice, Product, Service, User, VpsRequest, VpsServer
+from app.db.models import Category, HostAccount, Invoice, Product, Service, User, VpsRequest, VpsServer
 from app.services.expiry import reset_reminders
 from app.services.purchase import CheckoutResult, Quote, checkout, create_service, quote_price, refund
 from app.services.settings import DEFAULTS, K
@@ -498,8 +498,16 @@ def user_display(user: User | None, user_id: int) -> str:
     return f'<a href="tg://user?id={user.id}">{name}</a>{mention}'
 
 
+def is_host_service(service: Service) -> bool:
+    return service.host is not None and service.vps is None
+
+
 def server_specs(service: Service) -> dict[str, Any]:
-    return dict(service.vps.specs or {}) if service.vps is not None else {}
+    if service.vps is not None:
+        return dict(service.vps.specs or {})
+    if service.host is not None:
+        return dict(service.host.specs or {})
+    return {}
 
 
 def location_name(specs: dict[str, Any]) -> str:
@@ -730,6 +738,16 @@ async def deliver_host(
 
 
 def login_updated_text(app: App, service: Service) -> str:
+    if is_host_service(service):
+        host = service.host
+        assert host is not None
+        return T.HOST_LOGIN_UPDATED.format(
+            id=service.id,
+            url=esc(host.panel_url or T.EMPTY_VALUE),
+            user=esc(host.username or T.EMPTY_VALUE),
+            password=esc(host_password(app, host) or T.EMPTY_VALUE),
+            domain=esc(host.domain or T.EMPTY_VALUE),
+        )
     server = service.vps
     assert server is not None
     return T.LOGIN_UPDATED.format(
@@ -887,6 +905,8 @@ async def lock_server(session: AsyncSession, service_id: int) -> Service | None:
     ).scalar_one_or_none()
     if service is not None and service.vps is not None:
         await session.refresh(service.vps)
+    if service is not None and service.host is not None:
+        await session.refresh(service.host)
     return service
 
 
@@ -1360,16 +1380,27 @@ async def pending_orders(session: AsyncSession, limit: int = 30) -> list[Service
 
 
 async def search_servers(session: AsyncSession, query: str, limit: int = 20) -> list[Service]:
-    """'#173' -> server id; digits -> server id or user id; anything else -> IP (partial match)."""
+    """'#173' -> server id; digits -> server id or user id; anything else -> IP, domain, or username."""
     text = query.strip()
-    stmt = _vps_services().join(VpsServer, VpsServer.service_id == Service.id, isouter=True)
+    stmt = (
+        _vps_services()
+        .join(VpsServer, VpsServer.service_id == Service.id, isouter=True)
+        .join(HostAccount, HostAccount.service_id == Service.id, isouter=True)
+    )
     if text.startswith("#") and text[1:].isdigit():
         stmt = stmt.where(Service.id == int(text[1:]))
     elif text.isdigit():
         number = int(text)
         stmt = stmt.where(or_(Service.id == number, Service.user_id == number, VpsServer.ip_address.contains(text)))
     else:
-        stmt = stmt.where(VpsServer.ip_address.ilike(f"%{text.strip('[]')}%"))
+        pattern = f"%{text.strip('[]')}%"
+        stmt = stmt.where(
+            or_(
+                VpsServer.ip_address.ilike(pattern),
+                HostAccount.domain.ilike(pattern),
+                HostAccount.username.ilike(pattern),
+            )
+        )
     return list((await session.execute(stmt.order_by(Service.id.desc()).limit(limit))).scalars().unique())
 
 
@@ -1405,7 +1436,24 @@ async def extend_server(session: AsyncSession, *, service_id: int, days: int) ->
 
 async def update_server_field(session: AsyncSession, app: App, *, service_id: int, key: str, value: Any) -> Service:
     service = await lock_server(session, service_id)
-    if service is None or service.vps is None:
+    if service is None:
+        raise VpsError("not_found")
+    if is_host_service(service):
+        host = service.host
+        assert host is not None
+        if key == "password":
+            host.password_enc = app.cipher.encrypt(str(value))
+        elif key == "note":
+            host.admin_note = value or None
+        elif key == "domain":
+            host.domain = value or None
+        elif key in ("panel_url", "username"):
+            setattr(host, key, value)
+        else:
+            raise ValueError(key)
+        await session.flush()
+        return service
+    if service.vps is None:
         raise VpsError("not_found")
     server = service.vps
     if key == "password":

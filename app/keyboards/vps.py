@@ -220,10 +220,11 @@ def confirm_host_order(product_id: int, token: str) -> InlineKeyboardMarkup:
     )
 
 
-def order_done(service_id: int) -> InlineKeyboardMarkup:
+def order_done(service_id: int, *, is_host: bool = False) -> InlineKeyboardMarkup:
+    btn = T.BTN_OPEN_HOST if is_host else T.BTN_OPEN_PANEL
     return (
         Kb()
-        .row(blue(T.BTN_OPEN_PANEL, panel_cb(service_id)))
+        .row(blue(btn, panel_cb(service_id)))
         .row(blue(T.BTN_MY_SERVERS, VpsCB(action="mine")))
         .row(red(common.BTN_HOME, MenuCB(action="home")))
         .markup()
@@ -238,9 +239,15 @@ def my_servers(services: list[Service]) -> InlineKeyboardMarkup:
     kb = Kb()
     for service in services:
         icon = T.STATUS.get(service.status, "•").split(" ")[0]
-        ip = service.vps.ip_address if service.vps is not None and service.vps.ip_address else None
-        name = ip or service.title
-        kb.row(blue(fit(T.SERVER_BUTTON.format(icon=icon, id=service.id, name=name), 32), panel_cb(service.id)))
+        if svc.is_host_service(service):
+            host = service.host
+            name = (host.domain if host and host.domain else None) or (host.username if host and host.username else None) or service.title
+            template = T.HOST_BUTTON
+        else:
+            ip = service.vps.ip_address if service.vps is not None and service.vps.ip_address else None
+            name = ip or service.title
+            template = T.SERVER_BUTTON
+        kb.row(blue(fit(template.format(icon=icon, id=service.id, name=name), 32), panel_cb(service.id)))
     if not services:
         kb.row(green(T.BTN_BUY_SERVER, MenuCB(action="vps")))
     return kb.back(MenuCB(action="vps")).markup()
@@ -250,18 +257,29 @@ def server_panel(service: Service, password: str) -> InlineKeyboardMarkup:
     kb = Kb()
     status = service.status
     delivered = svc.is_delivered(service)
+    is_host = svc.is_host_service(service)
     if status in (ServiceStatus.ACTIVE.value, ServiceStatus.EXPIRED.value) and delivered:
         kb.row(green(common.BTN_RENEW_SERVICE, ServiceCB(kind="vps", id=service.id, action="renew")))
     if status == ServiceStatus.ACTIVE.value and delivered:
         kb.row(blue(T.BTN_MANAGE, XsCB(action="manage", id=service.id)))
     if status in (ServiceStatus.ACTIVE.value, ServiceStatus.EXPIRED.value) and delivered:
-        kb.row(blue(T.BTN_HEALTH, XsCB(action="health", id=service.id)))
-        server = service.vps
-        assert server is not None
-        kb.row(
-            blue(T.BTN_COPY_PASSWORD, copy_text=password) if password else None,
-            blue(T.BTN_COPY_SSH, copy_text=svc.ssh_command(server.username, server.ip_address or "", server.ssh_port)),
-        )
+        if is_host:
+            host = service.host
+            assert host is not None
+            kb.row(
+                blue(T.BTN_COPY_PASSWORD, copy_text=password) if password else None,
+                blue(T.BTN_COPY_HOST_USER, copy_text=host.username) if host.username else None,
+            )
+            if host.panel_url:
+                kb.row(blue(T.BTN_COPY_HOST_URL, copy_text=host.panel_url))
+        else:
+            kb.row(blue(T.BTN_HEALTH, XsCB(action="health", id=service.id)))
+            server = service.vps
+            assert server is not None
+            kb.row(
+                blue(T.BTN_COPY_PASSWORD, copy_text=password) if password else None,
+                blue(T.BTN_COPY_SSH, copy_text=svc.ssh_command(server.username, server.ip_address or "", server.ssh_port)),
+            )
     if status in (ServiceStatus.PENDING.value, ServiceStatus.SUSPENDED.value):
         kb.row(blue(common.BTN_SUPPORT, MenuCB(action="support")))
     if status != ServiceStatus.CANCELLED.value:
@@ -269,10 +287,18 @@ def server_panel(service: Service, password: str) -> InlineKeyboardMarkup:
     return kb.back(MenuCB(action="services")).markup()
 
 
-def manage(service_id: int) -> InlineKeyboardMarkup:
+def manage(service_id: int, *, is_host: bool = False) -> InlineKeyboardMarkup:
     def new(action: VpsAction) -> XrCB:
         return XrCB(action="new", sid=service_id, arg=action.value)
 
+    if is_host:
+        return (
+            Kb()
+            .row(blue(T.BTN_REQ_SETTINGS, new(VpsAction.SETTINGS)), blue(T.BTN_REQ_PROBLEM, new(VpsAction.PROBLEM)))
+            .row(blue(T.BTN_MY_REQUESTS, XrCB(action="list", sid=service_id)))
+            .back(panel_cb(service_id))
+            .markup()
+        )
     return (
         Kb()
         .row(green(T.BTN_REQ_REBUILD, new(VpsAction.REBUILD)), blue(T.BTN_REQ_RESTART, new(VpsAction.RESTART)))
@@ -378,17 +404,19 @@ def renew(service_id: int, token: str) -> InlineKeyboardMarkup:
     )
 
 
-def renew_done(service_id: int) -> InlineKeyboardMarkup:
-    return Kb().row(blue(T.BTN_OPEN_PANEL, panel_cb(service_id))).row(red(common.BTN_HOME, MenuCB(action="home"))).markup()
+def renew_done(service_id: int, *, is_host: bool = False) -> InlineKeyboardMarkup:
+    btn = T.BTN_OPEN_HOST if is_host else T.BTN_OPEN_PANEL
+    return Kb().row(blue(btn, panel_cb(service_id))).row(red(common.BTN_HOME, MenuCB(action="home"))).markup()
 
 
 def back_to_panel(service_id: int) -> InlineKeyboardMarkup:
     return Kb().back(panel_cb(service_id)).markup()
 
 
-def notify_server(service_id: int) -> InlineKeyboardMarkup:
+def notify_server(service_id: int, *, is_host: bool = False) -> InlineKeyboardMarkup:
     """Attached to messages sent to the user (delivery, status changes, renewals)."""
-    return Kb().row(blue(T.BTN_OPEN_PANEL, panel_cb(service_id))).markup()
+    btn = T.BTN_OPEN_HOST if is_host else T.BTN_OPEN_PANEL
+    return Kb().row(blue(btn, panel_cb(service_id))).markup()
 
 
 def notify_request(service_id: int, request_id: int) -> InlineKeyboardMarkup:
@@ -591,7 +619,11 @@ def admin_server_list(services: list[Service], page: int, more: bool) -> InlineK
 
 def admin_server_label(service: Service) -> str:
     icon = T.STATUS.get(service.status, "•").split(" ")[0]
-    name = service.vps.ip_address if service.vps is not None and service.vps.ip_address else svc.server_specs(service).get("plan_title") or service.title
+    if svc.is_host_service(service):
+        host = service.host
+        name = (host.domain if host and host.domain else None) or (host.username if host and host.username else None) or svc.server_specs(service).get("plan_title") or service.title
+    else:
+        name = service.vps.ip_address if service.vps is not None and service.vps.ip_address else svc.server_specs(service).get("plan_title") or service.title
     return fit(T.ADMIN_SERVER_BUTTON.format(icon=icon, id=service.id, name=name, user_id=service.user_id), 32)
 
 
@@ -606,17 +638,23 @@ def admin_server(service: Service, back: CallbackData | None = None) -> InlineKe
     sid = service.id
     kb = Kb()
     status = service.status
+    is_host = svc.is_host_service(service)
     if status == ServiceStatus.PENDING.value:
-        kb.row(green(T.BTN_DELIVER, AxsCB(action="deliver", id=sid)))
+        kb.row(green(T.BTN_HOST_DELIVER if is_host else T.BTN_DELIVER, AxsCB(action="deliver", id=sid)))
         kb.row(red(T.BTN_REFUND_ORDER, AxsCB(action="refund", id=sid)))
     elif svc.is_delivered(service):
 
         def edit(key: str) -> AxsCB:
             return AxsCB(action="edit", id=sid, arg=key)
 
-        kb.row(blue(T.BTN_SF_IP, edit("ip_address")), blue(T.BTN_SF_PORT, edit("ssh_port")))
-        kb.row(blue(T.BTN_SF_USER, edit("username")), blue(T.BTN_SF_PASS, edit("password")))
-        kb.row(blue(T.BTN_SF_NOTE, edit("note")), blue(T.BTN_SF_OS, edit("os_version")))
+        if is_host:
+            kb.row(blue(T.BTN_HS_PANEL_URL, edit("panel_url")), blue(T.BTN_HS_DOMAIN, edit("domain")))
+            kb.row(blue(T.BTN_HS_USER, edit("username")), blue(T.BTN_HS_PASS, edit("password")))
+            kb.row(blue(T.BTN_HS_NOTE, edit("note")))
+        else:
+            kb.row(blue(T.BTN_SF_IP, edit("ip_address")), blue(T.BTN_SF_PORT, edit("ssh_port")))
+            kb.row(blue(T.BTN_SF_USER, edit("username")), blue(T.BTN_SF_PASS, edit("password")))
+            kb.row(blue(T.BTN_SF_NOTE, edit("note")), blue(T.BTN_SF_OS, edit("os_version")))
         statuses = [
             (ServiceStatus.ACTIVE.value, T.BTN_ST_ACTIVE, green),
             (ServiceStatus.SUSPENDED.value, T.BTN_ST_SUSPEND, red),
@@ -629,10 +667,10 @@ def admin_server(service: Service, back: CallbackData | None = None) -> InlineKe
     return kb.back(back or AxCB(action="servers")).markup()
 
 
-def admin_new_order(service_id: int) -> InlineKeyboardMarkup:
+def admin_new_order(service_id: int, *, is_host: bool = False) -> InlineKeyboardMarkup:
     return (
         Kb()
-        .row(green(T.BTN_DELIVER, AxsCB(action="deliver", id=service_id)))
+        .row(green(T.BTN_HOST_DELIVER if is_host else T.BTN_DELIVER, AxsCB(action="deliver", id=service_id)))
         .row(blue(T.BTN_SERVER_DETAILS, AxsCB(action="view", id=service_id)))
         .markup()
     )

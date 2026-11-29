@@ -441,11 +441,13 @@ DELIVER_KEYS = ["ip_address", "ssh_port", "username", "password", "note"]
 
 # Host delivery form: asks for cPanel/DirectAdmin info instead of IP/SSH
 HOST_FIELDS: dict[str, Field] = {
-    "panel_url": Field("panel_url", T.F_HOST_PANEL_URL, T.P_HOST_PANEL_URL, p_text(5, 256)),
-    "username": Field("username", T.F_HOST_USERNAME, T.P_HOST_USERNAME, p_text(1, 128)),
-    "password": Field("password", T.F_HOST_PASSWORD, T.P_HOST_PASSWORD, p_password, secret=True, generate=True),
-    "domain": Field("domain", T.F_HOST_DOMAIN, T.P_HOST_DOMAIN, p_text(1, 253), optional=True),
-    "note": Field("note", T.F_HOST_NOTE, T.P_HOST_NOTE, p_text(1, 1000), optional=True),
+    "panel_url": Field("panel_url", T.F_HOST_PANEL_URL, T.P_HOST_PANEL_URL, p_text(5, 256), button=T.BTN_HS_PANEL_URL),
+    "username": Field("username", T.F_HOST_USERNAME, T.P_HOST_USERNAME, p_text(1, 128), button=T.BTN_HS_USER),
+    "password": Field(
+        "password", T.F_HOST_PASSWORD, T.P_HOST_PASSWORD, p_password, secret=True, generate=True, button=T.BTN_HS_PASS
+    ),
+    "domain": Field("domain", T.F_HOST_DOMAIN, T.P_HOST_DOMAIN, p_text(1, 253), optional=True, button=T.BTN_HS_DOMAIN),
+    "note": Field("note", T.F_HOST_NOTE, T.P_HOST_NOTE, p_text(1, 1000), optional=True, button=T.BTN_HS_NOTE),
 }
 HOST_DELIVER_KEYS = ["panel_url", "username", "password", "domain", "note"]
 
@@ -457,7 +459,13 @@ EXTRA_FIELDS: dict[str, Field] = {
     "reply": Field("reply", T.F_REQ_REPLY, T.P_REQ_REPLY, p_text(1, svc.REPLY_MAX)),
 }
 
-GROUPS: dict[str, dict[str, Field]] = {"loc": LOC_FIELDS, "plan": PLAN_FIELDS, "srv": SRV_FIELDS, "x": EXTRA_FIELDS}
+GROUPS: dict[str, dict[str, Field]] = {
+    "loc": LOC_FIELDS,
+    "plan": PLAN_FIELDS,
+    "srv": SRV_FIELDS,
+    "host": HOST_FIELDS,
+    "x": EXTRA_FIELDS,
+}
 # form name -> (field group, needs a final confirmation screen)
 FORMS: dict[str, tuple[str, bool]] = {
     "loc_add": ("loc", True),
@@ -465,7 +473,9 @@ FORMS: dict[str, tuple[str, bool]] = {
     "plan_add": ("plan", True),
     "plan_edit": ("plan", False),
     "deliver": ("srv", True),
+    "deliver_host": ("host", True),
     "srv_edit": ("srv", False),
+    "host_edit": ("host", False),
     "extend": ("x", True),
     "req_done": ("x", True),
     "req_reject": ("x", True),
@@ -1046,7 +1056,7 @@ async def host_add(call: CallbackQuery, app: App, session: AsyncSession, state: 
     # Same plan form, pre-seeded as a hosting product (its spec fields are injected by HOST_PLAN_KEYS).
     await _start_form(
         call, app, session, state, "plan_add", list(HOST_PLAN_KEYS), ctx=0,
-        back=kb.AxCB(action="host"), values={"ptype": svc.PTYPE_HOST},
+        back=AdminCB(section="host"), values={"ptype": svc.PTYPE_HOST},
     )
 
 
@@ -1106,11 +1116,15 @@ async def plan_delete_ok(call: CallbackQuery, callback_data: kb.AxpCB, app: App,
     if product is None:
         await _show_plans(call, app, session, notice=T.PLAN_NOT_FOUND)
         return
+    is_host = svc.plan_type(product) == svc.PTYPE_HOST
     category_id = product.category_id or 0
     await session.execute(delete(Product).where(Product.id == product.id).execution_options(synchronize_session=False))
     session.expunge(product)
     await session.commit()
-    await _show_plans(call, app, session, category_id, notice=T.PLAN_DELETED)
+    if is_host:
+        await _show_host_home(call, app, session, notice=T.PLAN_DELETED)
+    else:
+        await _show_plans(call, app, session, category_id, notice=T.PLAN_DELETED)
 
 
 async def _submit_plan_add(c: Ctx) -> None:
@@ -1151,16 +1165,28 @@ async def pending(call: CallbackQuery, app: App, session: AsyncSession, state: F
     lines = []
     for service in services:
         specs = svc.server_specs(service)
-        lines.append(
-            T.ADMIN_PENDING_LINE.format(
-                id=service.id,
-                plan=esc(specs.get("plan_title") or service.title),
-                flag=svc.flag_of(specs),
-                location=svc.location_name(specs),
-                os=esc(svc.os_display(None, service.vps.os_version) if service.vps else T.EMPTY_VALUE),
-                date=jdatetime_str(service.created_at, app.config.tz),
+        if svc.is_host_service(service):
+            lines.append(
+                T.ADMIN_PENDING_HOST_LINE.format(
+                    id=service.id,
+                    plan=esc(specs.get("plan_title") or service.title),
+                    flag=svc.flag_of(specs),
+                    location=svc.location_name(specs),
+                    panel=esc(specs.get("host_panel") or "هاست"),
+                    date=jdatetime_str(service.created_at, app.config.tz),
+                )
             )
-        )
+        else:
+            lines.append(
+                T.ADMIN_PENDING_LINE.format(
+                    id=service.id,
+                    plan=esc(specs.get("plan_title") or service.title),
+                    flag=svc.flag_of(specs),
+                    location=svc.location_name(specs),
+                    os=esc(svc.os_display(None, service.vps.os_version) if service.vps else T.EMPTY_VALUE),
+                    date=jdatetime_str(service.created_at, app.config.tz),
+                )
+            )
     text = T.ADMIN_PENDING.format(count=len(services), lines="\n".join(lines))
     await render(call, app, text, kb.admin_pending(services))
 
@@ -1211,18 +1237,41 @@ async def _server_text(app: App, session: AsyncSession, service: Service) -> str
     tz = app.config.tz
     user = await session.get(User, service.user_id)
     specs = svc.server_specs(service)
-    server = service.vps
     product = await svc.server_product(session, service)
     open_req = await svc.open_request(session, service.id)
     if service.expires_at is not None:
         expires = T.ADMIN_REMAINING.format(date=jdate(service.expires_at, tz), days=remaining_days(service.expires_at) or 0)
     else:
         expires = T.EMPTY_VALUE
-    password = svc.server_password(app, server)
     open_text = ""
     if open_req is not None:
         icon, action = svc.request_label(open_req)
         open_text = T.ADMIN_SERVER_OPEN.format(rid=open_req.id, action=f"{icon} {action}", status=T.REQ_STATUS[open_req.status])
+    if svc.is_host_service(service):
+        host = service.host
+        password = svc.host_password(app, host)
+        return T.ADMIN_HOST_SERVER.format(
+            id=service.id,
+            flag=svc.flag_of(specs),
+            location=svc.location_name(specs),
+            user=svc.user_display(user, service.user_id),
+            user_id=service.user_id,
+            plan=esc(specs.get("plan_title") or service.title),
+            specs=esc(svc.spec_summary(specs)),
+            status=T.STATUS.get(service.status, service.status),
+            created=jdatetime_str(service.created_at, tz),
+            expires=expires,
+            price=money(service.price),
+            renew=money(svc.renewal_price(product, service)),
+            url=f"<code>{esc(host.panel_url)}</code>" if host and host.panel_url else T.EMPTY_VALUE,
+            username=f"<code>{esc(host.username)}</code>" if host and host.username else T.EMPTY_VALUE,
+            password=f"<code>{esc(password)}</code>" if password else T.EMPTY_VALUE,
+            domain=f"<code>{esc(host.domain)}</code>" if host and host.domain else T.EMPTY_VALUE,
+            note=_dash(host.admin_note if host else None),
+            open=open_text,
+        )
+    server = service.vps
+    password = svc.server_password(app, server)
     return T.ADMIN_SERVER.format(
         id=service.id,
         flag=svc.flag_of(specs),
@@ -1237,7 +1286,11 @@ async def _server_text(app: App, session: AsyncSession, service: Service) -> str
         expires=expires,
         price=money(service.price),
         renew=money(svc.renewal_price(product, service)),
-        ip=f"<code>{esc(server.ip_address)}</code>" if server and server.ip_address else T.EMPTY_VALUE,
+        ip=(
+            f"<code>{esc(server.ip_address)}</code>"
+            if server and server.ip_address
+            else (f"<code>{esc(service.host.domain)}</code>" if service and service.host and service.host.domain else T.EMPTY_VALUE)
+        ),
         port=f"<code>{server.ssh_port}</code>" if server else T.EMPTY_VALUE,
         username=f"<code>{esc(server.username)}</code>" if server else T.EMPTY_VALUE,
         password=f"<code>{esc(password)}</code>" if password else T.EMPTY_VALUE,
@@ -1254,6 +1307,8 @@ async def _show_server(event: Event, app: App, session: AsyncSession, service_id
         return
     if service.vps is not None:
         await session.refresh(service.vps)
+    if service.host is not None:
+        await session.refresh(service.host)
     back = kb.AxCB(action="pending") if service.status == ServiceStatus.PENDING.value else kb.AxCB(action="servers")
     text = await _server_text(app, session, service)
     await render(event, app, _with_notice(notice, text), kb.admin_server(service, back))
@@ -1330,23 +1385,37 @@ async def _submit_deliver_host(c: Ctx) -> None:
         return
     await c.session.commit()
     await safe_send(
-        c.bot, service.user_id, svc.host_delivered_text(c.app, service, c.values["password"]), kb.notify_server(service.id)
+        c.bot, service.user_id, svc.host_delivered_text(c.app, service, c.values["password"]), kb.notify_server(service.id, is_host=True)
     )
-    await _show_server(c.event, c.app, c.session, service.id, notice=T.DELIVERED_ADMIN.format(id=service.id))
+    await _show_server(c.event, c.app, c.session, service.id, notice=T.HOST_DELIVERED_ADMIN.format(id=service.id))
 
 
 @router.callback_query(kb.AxsCB.filter(F.action == "edit"))
 async def server_edit(call: CallbackQuery, callback_data: kb.AxsCB, app: App, session: AsyncSession, state: FSMContext) -> None:
     service = await svc.get_server(session, callback_data.id)
-    field = SRV_FIELDS.get(callback_data.arg)
-    if service is None or field is None:
+    if service is None:
         await _alert(call, T.SERVER_ADMIN_NOT_FOUND)
         return
     if not svc.is_delivered(service):
         await _alert(call, T.NOT_DELIVERED_YET)
         return
+    if svc.is_host_service(service):
+        field = HOST_FIELDS.get(callback_data.arg)
+        host = service.host
+        if field is None or host is None:
+            await _alert(call, T.SERVER_ADMIN_NOT_FOUND)
+            return
+        current_value = {"note": host.admin_note, "password": None}.get(field.key, getattr(host, field.key, None))
+        current = None if field.secret else await _display(app, session, field, current_value)
+        await _start_form(
+            call, app, session, state, "host_edit", [field.key], ctx=service.id, back=kb.AxsCB(action="view", id=service.id), current=current
+        )
+        return
+    field = SRV_FIELDS.get(callback_data.arg)
     server = service.vps
-    assert server is not None
+    if field is None or server is None:
+        await _alert(call, T.SERVER_ADMIN_NOT_FOUND)
+        return
     current_value = {"note": server.admin_note, "password": None}.get(field.key, getattr(server, field.key, None))
     current = None if field.secret else await _display(app, session, field, current_value)
     await _start_form(
@@ -1362,11 +1431,16 @@ async def _submit_srv_edit(c: Ctx) -> None:
         await _show_servers(c.event, c.app, c.session, notice=T.SERVER_ADMIN_NOT_FOUND)
         return
     await c.session.commit()
-    if c.key in ("ip_address", "ssh_port", "username", "password") and service.status in (
+    if c.key in ("ip_address", "ssh_port", "username", "password", "panel_url", "domain") and service.status in (
         ServiceStatus.ACTIVE.value,
         ServiceStatus.EXPIRED.value,
     ):
-        await safe_send(c.bot, service.user_id, svc.login_updated_text(c.app, service), kb.notify_server(service.id))
+        await safe_send(
+            c.bot,
+            service.user_id,
+            svc.login_updated_text(c.app, service),
+            kb.notify_server(service.id, is_host=svc.is_host_service(service)),
+        )
     await _show_server(c.event, c.app, c.session, service.id, notice=T.SAVED)
 
 
@@ -1582,7 +1656,11 @@ async def _show_request(event: Event, app: App, session: AsyncSession, request_i
         flag=svc.flag_of(specs),
         location=svc.location_name(specs),
         specs=esc(svc.spec_summary(specs)),
-        ip=f"<code>{esc(server.ip_address)}</code>" if server and server.ip_address else T.EMPTY_VALUE,
+        ip=(
+            f"<code>{esc(server.ip_address)}</code>"
+            if server and server.ip_address
+            else (f"<code>{esc(service.host.domain)}</code>" if service and service.host and service.host.domain else T.EMPTY_VALUE)
+        ),
         port=server.ssh_port if server else T.EMPTY_VALUE,
         current_os=esc(svc.os_display(None, server.os_version) if server else T.EMPTY_VALUE),
         server_status=T.STATUS.get(service.status, service.status) if service else T.EMPTY_VALUE,
@@ -1740,7 +1818,9 @@ SUBMITTERS: dict[str, Callable[[Ctx], Awaitable[None]]] = {
     "plan_add": _submit_plan_add,
     "plan_edit": _submit_plan_edit,
     "deliver": _submit_deliver,
+    "deliver_host": _submit_deliver_host,
     "srv_edit": _submit_srv_edit,
+    "host_edit": _submit_srv_edit,
     "extend": _submit_extend,
     "req_done": _submit_req_done,
     "req_reject": _submit_req_reject,
