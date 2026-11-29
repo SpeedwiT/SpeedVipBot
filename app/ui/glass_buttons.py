@@ -47,18 +47,22 @@ async def bot_username(app: App, bot: Bot) -> str:
     return name
 
 
-def button_url(username: str, button: dict) -> str:
-    """The URL a glass button carries: a custom URL, or a deep link into a bot section."""
+def button_url(username: str, button: dict) -> str | None:
+    """The URL a glass button carries: a custom URL, a deep link into a bot section, or None (display-only)."""
     if button.get("url"):
         return str(button["url"])
-    return f"https://t.me/{username}?start={deeplink.payload_for(button['target'])}"
+    if button.get("target"):
+        return f"https://t.me/{username}?start={deeplink.payload_for(button['target'])}"
+    return None
 
 
 def target_label(button: dict) -> str:
     """Human label for a button's destination (for the builder list)."""
     if button.get("url"):
         return str(button["url"])
-    return deeplink.TARGETS.get(button.get("target", ""), button.get("target") or "")
+    if button.get("target"):
+        return deeplink.TARGETS.get(button.get("target", ""), button.get("target") or "")
+    return "بدون مقصد (نمایشی)"
 
 
 def build_markup(username: str, buttons: list[dict]) -> InlineKeyboardMarkup | None:
@@ -69,7 +73,11 @@ def build_markup(username: str, buttons: list[dict]) -> InlineKeyboardMarkup | N
     for b in buttons:
         helper = COLORS[color_of(b)][1]
         icon = b.get("icon") or None
-        kb.row(helper(b["label"], url=button_url(username, b), icon_custom_emoji_id=icon))
+        url = button_url(username, b)
+        if url is not None:
+            kb.row(helper(b["label"], url=url, icon_custom_emoji_id=icon))
+        else:
+            kb.row(helper(b["label"], "gb:noop", icon_custom_emoji_id=icon))
     return kb.markup()
 
 

@@ -691,6 +691,7 @@ async def _show_um_target(event: Message | CallbackQuery, app: App, state: FSMCo
     for key, lbl in deeplink.TARGETS.items():
         picker.row(blue(lbl, UserMsgBtnCB(action="target", id=uid, arg=key)))
     picker.row(green(t.BC_TARGET_CUSTOM, UserMsgBtnCB(action="target", id=uid, arg="_url")))
+    picker.row(blue(t.UM_BTN_TARGET_SKIP, UserMsgBtnCB(action="target", id=uid, arg="_none")))
     picker.back(UserMsgBtnCB(action="builder", id=uid))
     await render(event, app, t.BC_ASK_TARGET.format(label=esc(label)), picker.markup())
 
@@ -732,6 +733,16 @@ async def um_target(call: CallbackQuery, callback_data: UserMsgBtnCB, state: FSM
     if callback_data.arg == "_url":
         await state.set_state(AdminShell.UserMessage.button_url)
         await render(call, app, t.BC_ASK_URL, Kb().back(UserMsgBtnCB(action="builder", id=uid)).markup())
+        return
+    if callback_data.arg == "_none":
+        buttons = _um_buttons(data)
+        btn: dict[str, Any] = {"label": label, "color": color}
+        if icon:
+            btn["icon"] = icon
+        buttons.append(btn)
+        await state.update_data(um_buttons=buttons, um_label=None, um_color=None, um_icon=None)
+        await call.answer(t.BC_BUTTON_ADDED.format(label=label))
+        await _show_um_builder(call, state, app, uid)
         return
     if not deeplink.is_target(callback_data.arg):
         await call.answer()

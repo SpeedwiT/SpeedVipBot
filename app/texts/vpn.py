@@ -199,8 +199,9 @@ DELIVERY_NOVA_OVPN = (
     "🔌 پورت: <code>{port}</code>\n"
     "📡 پروتکل: <code>{proto}</code>\n"
     "👤 نام کاربری: <code>{username}</code>\n"
-    "🔑 رمز عبور: <code>{password}</code>\n\n"
-    "📥 فایل .ovpn را در برنامهٔ <b>OpenVPN Connect</b> وارد کنید."
+    "🔑 رمز عبور: <code>{password}</code>\n"
+    "{link_block}"
+    "\n📥 فایل .ovpn را در برنامهٔ <b>OpenVPN Connect</b> وارد کنید."
 )
 
 # ---- Nova WireGuard rich delivery -----------------------------------------------

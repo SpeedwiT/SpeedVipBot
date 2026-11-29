@@ -443,6 +443,7 @@ class NovaClient(XuiClient):
         limit_bytes: int | None = None
         expire_at: datetime | None = fallback_expire
         enabled = True
+        sub_url: str | None = None
         if row is not None:
             used = int(row.get("total_used") or 0)
             total_gb = int(row.get("total_gb") or 0)
@@ -453,6 +454,7 @@ class NovaClient(XuiClient):
             enabled = bool(row.get("enable", True))
             exceeded = bool(row.get("is_traffic_exceeded"))
             expired = bool(row.get("is_expired"))
+            sub_url = str(row.get("sub_url") or "").strip() or None
             if not enabled:
                 status = "disabled"
             elif exceeded:
@@ -470,7 +472,7 @@ class NovaClient(XuiClient):
             used_bytes=used,
             data_limit_bytes=limit_bytes,
             expire_at=expire_at,
-            sub_url=None,
+            sub_url=sub_url,
             links=[],
             panel_ref=f"{OVPN_PANEL_REF_PREFIX}{username}",
         )

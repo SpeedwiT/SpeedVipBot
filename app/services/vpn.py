@@ -1155,6 +1155,7 @@ async def build_delivery(
                 port=esc(fields["port"]),
                 proto=esc(fields["proto"]),
                 password=esc(fields["password"] or "—"),
+                link_block=f"\n{texts.DELIVERY_LINK.format(link=esc(link))}" if link else "",
             )
         else:
             text = texts.DELIVERY_NOVA_WG.format(
