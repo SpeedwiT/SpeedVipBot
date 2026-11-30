@@ -540,7 +540,7 @@ async def _issue_nova_test(
     except PanelError as exc:
         logger.warning("Nova test panel create_admin failed on panel #%s: %s", panel.id, exc)
         await state.set_state(None)
-        await render(event, app, texts.NOVA_TEST_UNAVAILABLE, kb.back_home_kb())
+        await render(event, app, f"{texts.NOVA_TEST_UNAVAILABLE}\n\n<code>{esc(str(exc)[:180])}</code>", kb.back_home_kb())
         return
 
     service = await create_service(
@@ -593,8 +593,8 @@ async def _issue_nova_test(
 async def nova_test_username_input(
     message: Message, app: App, session: AsyncSession, state: FSMContext, user: User, bot: Bot
 ) -> None:
-    raw = (message.text or "").strip()
-    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{2,23}", raw):
+    raw = to_en_digits((message.text or "").strip())
+    if not re.fullmatch(r"[A-Za-z0-9_]{3,24}", raw):
         await render(message, app, texts.NOVA_TEST_ERR_USERNAME, kb.test_username_kb())
         return
     await _issue_nova_test(message, app, session, state, user, bot, raw)
