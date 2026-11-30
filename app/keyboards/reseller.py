@@ -208,15 +208,15 @@ def view_service_kb(service_id: int) -> InlineKeyboardMarkup:
 # ======================================================================= admin
 
 
-def admin_home_kb() -> InlineKeyboardMarkup:
-    return (
+def admin_home_kb(*, has_nova: bool = False) -> InlineKeyboardMarkup:
+    kb = (
         Kb()
         .row(blue(texts.BTN_ADMIN_PRODUCTS, A(action="prods")), blue(texts.BTN_ADMIN_PENDING, A(action="pending")))
         .row(blue(texts.BTN_ADMIN_ACCOUNTS, A(action="accounts")), blue(texts.BTN_ADMIN_INFO, A(action="info")))
-        .row(blue(texts.BTN_ADMIN_NOVA_TEST, A(action="novatest")))
-        .back(AdminCB(section="home"))
-        .markup()
     )
+    if has_nova:
+        kb.row(blue(texts.BTN_ADMIN_NOVA_TEST, A(action="novatest")))
+    return kb.back(AdminCB(section="home")).markup()
 
 
 def nova_test_admin_kb(enabled: bool) -> InlineKeyboardMarkup:
