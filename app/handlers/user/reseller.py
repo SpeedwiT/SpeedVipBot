@@ -537,6 +537,7 @@ async def _issue_nova_test(
         await render(event, app, texts.NOVA_TEST_USERNAME_TAKEN, kb.test_username_kb())
         return
     except PanelError as exc:
+        logger.warning("Nova test panel create_admin failed on panel #%s: %s", panel.id, exc)
         await state.set_state(None)
         await render(event, app, texts.NOVA_TEST_UNAVAILABLE, kb.back_home_kb())
         return
@@ -605,7 +606,16 @@ async def nova_test_random_username(
     if await state.get_state() != ResellerTest.username.state:
         await call.answer(common.EXPIRED_BUTTON, show_alert=True)
         return
+    panel = await _pick_nova_test_panel(app, session)
+    if panel is None:
+        await state.set_state(None)
+        await render(call, app, texts.NOVA_TEST_UNAVAILABLE, kb.back_home_kb())
+        return
     username = f"nt_{secrets.token_hex(4)}"
+    for _ in range(5):
+        if not await username_taken(session, panel.id, username):
+            break
+        username = f"nt_{secrets.token_hex(4)}"
     await _issue_nova_test(call, app, session, state, user, bot, username)
 
 
