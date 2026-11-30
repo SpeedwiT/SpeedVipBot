@@ -567,7 +567,7 @@ async def _issue_nova_test(
         auto=True,
         panel_url=acc.login_url,
         username=acc.username,
-        password_enc=encrypt_password(app, acc.password),
+        password_enc=app.cipher.encrypt(acc.password),
         delivered_at=now,
     )
     session.add(account)
