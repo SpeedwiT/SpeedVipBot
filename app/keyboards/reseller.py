@@ -52,12 +52,18 @@ def _pager(kb: Kb, make: type[CallbackData], action: str, page: int, has_next: b
 # ======================================================================= user
 
 
-def home_kb() -> InlineKeyboardMarkup:
+def home_kb(*, nova_test: bool = False) -> InlineKeyboardMarkup:
+    kb = Kb().row(green(texts.BTN_SHOP, R(action="shop")), blue(texts.BTN_MY_ACCOUNTS, R(action="accts")))
+    if nova_test:
+        kb.row(green(texts.BTN_NOVA_TEST, R(action="test")))
+    return kb.row(blue(texts.BTN_INFO, R(action="info"))).back(MenuCB(action="home")).markup()
+
+
+def test_username_kb() -> InlineKeyboardMarkup:
     return (
         Kb()
-        .row(green(texts.BTN_SHOP, R(action="shop")), blue(texts.BTN_MY_ACCOUNTS, R(action="accts")))
-        .row(blue(texts.BTN_INFO, R(action="info")))
-        .back(MenuCB(action="home"))
+        .row(green(texts.BTN_RANDOM_NAME, R(action="trand")))
+        .cancel(R(action="home"))
         .markup()
     )
 
@@ -207,9 +213,37 @@ def admin_home_kb() -> InlineKeyboardMarkup:
         Kb()
         .row(blue(texts.BTN_ADMIN_PRODUCTS, A(action="prods")), blue(texts.BTN_ADMIN_PENDING, A(action="pending")))
         .row(blue(texts.BTN_ADMIN_ACCOUNTS, A(action="accounts")), blue(texts.BTN_ADMIN_INFO, A(action="info")))
+        .row(blue(texts.BTN_ADMIN_NOVA_TEST, A(action="novatest")))
         .back(AdminCB(section="home"))
         .markup()
     )
+
+
+def nova_test_admin_kb(enabled: bool) -> InlineKeyboardMarkup:
+    toggle = (
+        red(texts.BTN_NT_TOGGLE_OFF, A(action="nttog"))
+        if enabled
+        else green(texts.BTN_NT_TOGGLE_ON, A(action="nttog"))
+    )
+    return (
+        Kb()
+        .row(toggle)
+        .row(blue(texts.BTN_NT_EDIT_GB, A(action="ntgb")), blue(texts.BTN_NT_EDIT_DAYS, A(action="ntdays")))
+        .row(blue(texts.BTN_NT_PICK_PANEL, A(action="ntpanel")))
+        .back(A(action="home"))
+        .markup()
+    )
+
+
+def nova_test_panels_kb(panels: Sequence[tuple[int, str]], selected_id: int) -> InlineKeyboardMarkup:
+    kb = Kb().row(
+        (green if selected_id == 0 else blue)(texts.BTN_NT_PANEL_AUTO, A(action="ntsetpanel", id=0))
+    )
+    for pid, name in panels:
+        mark = "✅ " if pid == selected_id else ""
+        style = green if pid == selected_id else blue
+        kb.row(style(f"{mark}{name}", A(action="ntsetpanel", id=pid)))
+    return kb.back(A(action="novatest")).markup()
 
 
 def admin_back_kb(callback: CallbackData | None = None) -> InlineKeyboardMarkup:

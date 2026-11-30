@@ -192,7 +192,7 @@ def product_card(item: Product) -> InlineKeyboardMarkup:
         Kb()
         .row(edit(t.BTN_AVS_EDIT_TITLE, "title"), edit(t.BTN_AVS_EDIT_PRICE, "price"))
         .row(edit(t.BTN_AVS_EDIT_DAYS, "days"), edit(t.BTN_AVS_EDIT_STOCK, "stock"))
-        .row(edit(t.BTN_AVS_EDIT_PROMPT, "prompt"))
+        .row(edit(t.BTN_AVS_EDIT_PROMPT, "prompt"), edit(t.BTN_AVS_EDIT_PHOTO, "photo"))
         .row(edit(t.BTN_AVS_EDIT_DESC, "desc"))
         .row(blue(t.BTN_AVS_NUMBER_ON if (item.specs or {}).get("number_app") else t.BTN_AVS_NUMBER_OFF,
                   AgsCB(action="prod_number", id=item.id)))

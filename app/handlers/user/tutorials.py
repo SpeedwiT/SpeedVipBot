@@ -22,7 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.context import App
-from app.db.models import Tutorial
+from app.db.models import Category, Tutorial
 from app.filters import IsPrivate
 from app.keyboards import support as kb
 from app.keyboards.common import MenuCB
@@ -82,21 +82,50 @@ def plain(text: str) -> str:
     return esc(html.unescape(_TAG_RE.sub("", text or "")))
 
 
-async def tutorials_screen(app: App, session: AsyncSession) -> tuple[str, InlineKeyboardMarkup]:
-    items = (
+async def tutorials_screen(
+    app: App, session: AsyncSession, *, category_id: int | None = None
+) -> tuple[str, InlineKeyboardMarkup]:
+    display, url = channel_link(await app.settings.get(K.TUTORIAL_CHANNEL))
+    if category_id is not None:
+        cat = await session.get(Category, category_id)
+        if cat is None or cat.kind != "tutorial" or not cat.is_active:
+            category_id = None
+        else:
+            items = (
+                await session.execute(
+                    select(Tutorial)
+                    .where(Tutorial.is_active.is_(True), Tutorial.category_id == category_id)
+                    .order_by(Tutorial.sort_order, Tutorial.id)
+                )
+            ).scalars().all()
+            text = texts.TUTORIALS_CAT_HEADER.format(title=esc(cat.title))
+            return text, kb.tutorials(items, url, in_category=True)
+
+    all_items = (
         await session.execute(
             select(Tutorial).where(Tutorial.is_active.is_(True)).order_by(Tutorial.sort_order, Tutorial.id)
         )
     ).scalars().all()
-    display, url = channel_link(await app.settings.get(K.TUTORIAL_CHANNEL))
-    if not items and not url:
+    active_cats = (
+        await session.execute(
+            select(Category)
+            .where(Category.kind == "tutorial", Category.is_active.is_(True))
+            .order_by(Category.sort_order, Category.id)
+        )
+    ).scalars().all()
+    active_cat_ids = {t.category_id for t in all_items if t.category_id is not None}
+    cats_with_items = [c for c in active_cats if c.id in active_cat_ids]
+    shown_cat_ids = {c.id for c in cats_with_items}
+    root_items = [t for t in all_items if t.category_id not in shown_cat_ids]
+
+    if not all_items and not url:
         return texts.TUTORIALS_EMPTY, kb.tutorials([], None)
-    text = texts.TUTORIALS if items else texts.TUTORIALS_CHANNEL_ONLY
+    text = texts.TUTORIALS if all_items else texts.TUTORIALS_CHANNEL_ONLY
     if url:
         text += (
             texts.TUTORIALS_CHANNEL_LINE.format(channel=esc(display)) if display else texts.TUTORIALS_CHANNEL_LINK_LINE
         )
-    return text, kb.tutorials(items, url)
+    return text, kb.tutorials(root_items, url, categories=cats_with_items)
 
 
 def tutorial_text(tutorial: Tutorial, limit: int) -> str:
@@ -166,6 +195,15 @@ async def tutorials_list(call: CallbackQuery, app: App, session: AsyncSession, s
     await show_list(call, app, session)
 
 
+@router.callback_query(kb.UCB.filter(F.action == "cat"))
+async def tutorials_category(
+    call: CallbackQuery, callback_data: kb.UCB, app: App, session: AsyncSession, state: FSMContext
+) -> None:
+    await state.clear()
+    text, markup = await tutorials_screen(app, session, category_id=callback_data.id)
+    await render(call, app, text, markup)
+
+
 @router.callback_query(kb.UCB.filter(F.action == "view"))
 async def tutorial_view(
     call: CallbackQuery, callback_data: kb.UCB, bot: Bot, app: App, session: AsyncSession, state: FSMContext
@@ -188,13 +226,18 @@ async def _tutorial_markup(app: App, bot: Bot, tutorial: Tutorial) -> InlineKeyb
 
     buttons = list(tutorial.buttons or [])
     if not buttons:
-        return kb.tutorial_back()
+        return kb.tutorial_back(tutorial.category_id)
     username = await gb.bot_username(app, bot)
     builder = Kb()
     for b in buttons:
         helper = gb.COLORS[gb.color_of(b)][1]
-        builder.row(helper(b["label"], url=gb.button_url(username, b)))
-    builder.back(kb.UCB(action="list"), texts.BTN_BACK_TO_TUTORIALS)
+        url = gb.button_url(username, b)
+        if url is not None:
+            builder.row(helper(b["label"], url=url, icon_custom_emoji_id=b.get("icon") or None))
+        else:
+            builder.row(helper(b["label"], "gb:noop", icon_custom_emoji_id=b.get("icon") or None))
+    back = kb.UCB(action="cat", id=tutorial.category_id) if tutorial.category_id else kb.UCB(action="list")
+    builder.back(back, texts.BTN_BACK_TO_TUTORIALS)
     return builder.markup()
 
 

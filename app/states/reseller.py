@@ -58,3 +58,15 @@ class ResellerInfo(StatesGroup):
     """Admin: edit the "توضیحات" text (K.RESELLER_INFO)."""
 
     text = State()
+
+
+class ResellerTest(StatesGroup):
+    """User: desired username for Nova test panel."""
+
+    username = State()
+
+
+class NovaTestConfig(StatesGroup):
+    """Admin: edit Nova test panel GB or days."""
+
+    value = State()

@@ -195,7 +195,7 @@ async def _show_product(
     )
     if note:
         text = f"{note}\n\n{text}"
-    await render(event, app, text, kb.product(product, vs.in_stock(product)))
+    await render(event, app, text, kb.product(product, vs.in_stock(product)), photo=vs.product_photo(product))
 
 
 async def _product_or_home(call: CallbackQuery, app: App, session: AsyncSession, product_id: int) -> Product | None:

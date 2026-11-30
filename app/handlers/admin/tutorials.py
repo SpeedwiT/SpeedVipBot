@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.context import App
-from app.db.models import Tutorial
+from app.db.models import Category, Tutorial
 from app.filters import IsAdmin
 from app.handlers.user.tutorials import channel_link, normalize_channel, plain, show_tutorial
 from app.keyboards import support as kb
@@ -78,6 +78,8 @@ async def show_detail(call: CallbackQuery, app: App, session: AsyncSession, tuto
     items = await ordered(session)
     ids = [t.id for t in items]
     position = ids.index(tutorial.id) + 1 if tutorial.id in ids else 1
+    cat = await session.get(Category, tutorial.category_id) if tutorial.category_id else None
+    cat_line = texts.ADMIN_TUT_CAT_LINE.format(category=esc(f"{cat.icon or '📁'} {cat.title}")) if cat else ""
     text = texts.ADMIN_TUTORIAL_VIEW.format(
         title=esc(tutorial.title),
         status=texts.ADMIN_TUTORIAL_ACTIVE if tutorial.is_active else texts.ADMIN_TUTORIAL_INACTIVE,
@@ -86,7 +88,7 @@ async def show_detail(call: CallbackQuery, app: App, session: AsyncSession, tuto
         total=len(items),
         created=jdate(tutorial.created_at, app.config.tz),
         preview=_preview(tutorial),
-    )
+    ) + cat_line
     await render(call, app, text, kb.admin_tutorial_view(tutorial, position == 1, position == len(items)))
 
 
@@ -502,6 +504,133 @@ async def channel_clear(call: CallbackQuery, app: App, session: AsyncSession, st
     await app.settings.set(K.TUTORIAL_CHANNEL, None)
     await knowledge.invalidate(app)
     await show_list(call, app, session, texts.ADMIN_CHANNEL_CLEARED)
+
+
+# --------------------------------------------------------------------------------------------- categories
+
+
+async def _tut_categories(session: AsyncSession) -> list[Category]:
+    return list(
+        (
+            await session.execute(
+                select(Category).where(Category.kind == "tutorial").order_by(Category.sort_order, Category.id)
+            )
+        ).scalars().all()
+    )
+
+
+async def _show_cats(event: Message | CallbackQuery, app: App, session: AsyncSession, notice: str = "") -> None:
+    cats = await _tut_categories(session)
+    text = texts.ADMIN_TUT_CATS.format(count=len(cats)) if cats else texts.ADMIN_TUT_CATS_EMPTY
+    await render(event, app, notice + text, kb.admin_tut_cats(cats))
+
+
+@router.callback_query(kb.AtuCB.filter(F.action == "cats"))
+async def tut_cats(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
+    await state.clear()
+    await _show_cats(call, app, session)
+
+
+@router.callback_query(kb.AtuCB.filter(F.action == "cat_add"))
+async def tut_cat_add(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.clear()
+    await state.set_state(AdminTutorialForm.cat_title)
+    await render(call, app, texts.ADMIN_TUT_CAT_ASK_TITLE, kb.form_cancel(kb.AtuCB(action="cats")))
+
+
+@router.message(AdminTutorialForm.cat_title, NOT_COMMAND)
+async def tut_cat_title(message: Message, app: App, state: FSMContext) -> None:
+    title = " ".join((message.text or "").split())
+    if not title or len(title) > 64:
+        await render(message, app, texts.ADMIN_TUTORIAL_TITLE_EMPTY + "\n\n" + texts.ADMIN_TUT_CAT_ASK_TITLE, kb.form_cancel(kb.AtuCB(action="cats")))
+        return
+    await state.update_data(cat_title=title)
+    await state.set_state(AdminTutorialForm.cat_icon)
+    await render(message, app, texts.ADMIN_TUT_CAT_ASK_ICON, kb.form_cancel(kb.AtuCB(action="cats")))
+
+
+@router.message(AdminTutorialForm.cat_icon, NOT_COMMAND)
+async def tut_cat_icon(message: Message, app: App, session: AsyncSession, state: FSMContext) -> None:
+    raw = (message.text or "").strip()
+    icon = None if raw in ("-", "ـ", "") else raw[:16]
+    data = await state.get_data()
+    title = str(data.get("cat_title") or "")
+    await state.clear()
+    if not title:
+        await _show_cats(message, app, session)
+        return
+    max_order = (await session.execute(select(func.max(Category.sort_order)).where(Category.kind == "tutorial"))).scalar_one_or_none()
+    cat = Category(kind="tutorial", title=title, icon=icon, sort_order=(max_order if max_order is not None else -1) + 1, is_active=True)
+    session.add(cat)
+    await session.flush()
+    await _show_cats(message, app, session, texts.ADMIN_TUT_CAT_SAVED.format(title=esc(title)))
+
+
+@router.callback_query(kb.AtuCB.filter(F.action == "cat_view"))
+async def tut_cat_view(call: CallbackQuery, callback_data: kb.AtuCB, app: App, session: AsyncSession) -> None:
+    cat = await session.get(Category, callback_data.id)
+    if cat is None or cat.kind != "tutorial":
+        await call.answer(common.NOT_FOUND, show_alert=True)
+        await _show_cats(call, app, session)
+        return
+    text = texts.ADMIN_TUT_CAT_VIEW.format(
+        icon=cat.icon or "📁",
+        title=esc(cat.title),
+        status=texts.ADMIN_TUTORIAL_ACTIVE if cat.is_active else texts.ADMIN_TUTORIAL_INACTIVE,
+    )
+    await render(call, app, text, kb.admin_tut_cat_view(cat))
+
+
+@router.callback_query(kb.AtuCB.filter(F.action == "cat_tog"))
+async def tut_cat_toggle(call: CallbackQuery, callback_data: kb.AtuCB, app: App, session: AsyncSession) -> None:
+    cat = await session.get(Category, callback_data.id)
+    if cat is None or cat.kind != "tutorial":
+        await call.answer(common.NOT_FOUND, show_alert=True)
+        return
+    cat.is_active = not cat.is_active
+    await session.flush()
+    await tut_cat_view(call, callback_data, app, session)
+
+
+@router.callback_query(kb.AtuCB.filter(F.action == "cat_del"))
+async def tut_cat_delete(call: CallbackQuery, callback_data: kb.AtuCB, app: App, session: AsyncSession) -> None:
+    cat = await session.get(Category, callback_data.id)
+    if cat is None or cat.kind != "tutorial":
+        await call.answer(common.NOT_FOUND, show_alert=True)
+        return
+    title = cat.title
+    await session.delete(cat)
+    await session.flush()
+    await _show_cats(call, app, session, texts.ADMIN_TUT_CAT_DELETED.format(title=esc(title)))
+
+
+@router.callback_query(kb.AtuCB.filter(F.action == "setcat"))
+async def tut_set_cat(call: CallbackQuery, callback_data: kb.AtuCB, app: App, session: AsyncSession) -> None:
+    tutorial = await _get(call, session, callback_data.id)
+    if tutorial is None:
+        return
+    cats = await _tut_categories(session)
+    await render(
+        call,
+        app,
+        texts.ADMIN_TUT_PICK_CAT.format(title=esc(tutorial.title)),
+        kb.admin_tut_pick_cat(cats, action="setcatok", target_id=tutorial.id, back_cb=kb.AtuCB(action="view", id=tutorial.id)),
+    )
+
+
+@router.callback_query(kb.AtuCB.filter(F.action == "setcatok"))
+async def tut_set_cat_ok(call: CallbackQuery, callback_data: kb.AtuCB, app: App, session: AsyncSession) -> None:
+    tutorial = await _get(call, session, callback_data.id)
+    if tutorial is None:
+        return
+    cat_id = int(callback_data.arg or 0) or None
+    if cat_id is not None:
+        cat = await session.get(Category, cat_id)
+        if cat is None or cat.kind != "tutorial":
+            cat_id = None
+    tutorial.category_id = cat_id
+    await session.flush()
+    await show_detail(call, app, session, tutorial)
 
 
 __all__ = ["router"]

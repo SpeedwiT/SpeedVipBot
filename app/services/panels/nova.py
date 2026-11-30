@@ -38,6 +38,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.services.panels.base import (
+    AdminAccount,
+    AdminUsage,
     PanelError,
     UserExists,
     UserNotFound,
@@ -620,6 +622,81 @@ class NovaClient(XuiClient):
         finally:
             if self._panel_openvpn_mirror():
                 await self._openvpn_del(username)
+
+    # ----- RBAC admin / reseller accounts (/panel/api/admins/*) -----------------
+
+    async def _reseller_role_id(self) -> int:
+        """Pick a non-owner role (prefer 'operator', then 'administrator', then first non-owner)."""
+        roles = await self._obj("GET", "/panel/api/admin-roles/list", "list admin roles", missing_ok=True)
+        items = roles if isinstance(roles, list) else []
+        for preferred in ("operator", "administrator"):
+            for r in items:
+                if isinstance(r, dict) and not r.get("ownerRole") and str(r.get("slug") or "").lower() == preferred:
+                    return int(r["id"])
+        for r in items:
+            if isinstance(r, dict) and not r.get("ownerRole") and r.get("id"):
+                return int(r["id"])
+        raise PanelError("No non-owner admin role found on Nova panel")
+
+    async def _find_admin_row(self, username: str) -> dict[str, Any] | None:
+        admins = await self._obj("GET", "/panel/api/admins/list", "list admins", missing_ok=True)
+        if not isinstance(admins, list):
+            return None
+        for row in admins:
+            if isinstance(row, dict) and str(row.get("username") or "") == username:
+                return row
+        return None
+
+    async def create_admin(
+        self,
+        username: str,
+        password: str,
+        *,
+        data_limit_bytes: int | None = None,
+        users_limit: int | None = None,
+        expire_at: datetime | None = None,
+    ) -> AdminAccount:
+        role_id = await self._reseller_role_id()
+        payload = {
+            "username": username,
+            "password": password,
+            "roleId": role_id,
+            "status": "active",
+            "dataLimit": int(data_limit_bytes or 0),
+        }
+        try:
+            await self._obj("POST", "/panel/api/admins/add", "create admin", json_body=payload)
+        except PanelError as exc:
+            msg = str(exc).lower()
+            if "already" in msg or "exists" in msg or "duplicate" in msg or "unique" in msg:
+                raise UserExists(username) from exc
+            raise
+        return AdminAccount(
+            username=username,
+            password=password,
+            login_url=self.panel.base_url,
+            data_limit_bytes=data_limit_bytes,
+            users_limit=users_limit,
+        )
+
+    async def delete_admin(self, username: str) -> None:
+        row = await self._find_admin_row(username)
+        if row is None or not row.get("id"):
+            return
+        with contextlib.suppress(PanelError, UserNotFound):
+            await self._obj("POST", f"/panel/api/admins/del/{int(row['id'])}", "delete admin", missing_ok=True)
+
+    async def admin_usage(self, username: str) -> AdminUsage:
+        row = await self._find_admin_row(username)
+        if row is None:
+            raise UserNotFound(username)
+        limit = int(row.get("dataLimit") or 0)
+        return AdminUsage(
+            used_bytes=int(row.get("usedBytes") or 0),
+            data_limit_bytes=limit or None,
+            users_total=int(row.get("totalUsers") or 0),
+            disabled=str(row.get("status") or "active") != "active",
+        )
 
 
 __all__ = [
