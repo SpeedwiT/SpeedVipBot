@@ -668,7 +668,8 @@ class NovaClient(XuiClient):
             await self._obj("POST", "/panel/api/admins/add", "create admin", json_body=payload)
         except PanelError as exc:
             msg = str(exc).lower()
-            if "already" in msg or "exists" in msg or "duplicate" in msg or "unique" in msg:
+            logger.warning("Nova create_admin error for %s: %s", username, exc)
+            if "already exists" in msg or "duplicate" in msg or "unique" in msg:
                 raise UserExists(username) from exc
             raise
         return AdminAccount(
