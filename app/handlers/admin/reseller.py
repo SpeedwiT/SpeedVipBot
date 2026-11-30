@@ -109,7 +109,8 @@ async def _render_home(event: CallbackQuery | Message, app: App, session: AsyncS
         )
     ).one()
     text = texts.ADMIN_HOME.format(active=active, total=total, pending=pending, accounts=accounts)
-    await render(event, app, _with_notice(notice, text), kb.admin_home_kb())
+    has_nova = bool(await _nova_panels(session))
+    await render(event, app, _with_notice(notice, text), kb.admin_home_kb(has_nova=has_nova))
 
 
 @router.callback_query(AdminCB.filter(F.section == "reseller"))
@@ -1279,7 +1280,7 @@ async def _render_nova_test(
         panel = None
     panel_name = esc(panel.name) if panel is not None else texts.BTN_NT_PANEL_AUTO
     text = texts.NOVA_TEST_ADMIN_SCREEN.format(
-        status=texts.STATE_ACTIVE if enabled else texts.STATE_INACTIVE,
+        status=texts.PRODUCT_ACTIVE if enabled else texts.PRODUCT_INACTIVE,
         panel=panel_name,
         gb=f"{gb} گیگابایت" if gb > 0 else "نامحدود",
         days=days,
@@ -1290,6 +1291,10 @@ async def _render_nova_test(
 @router.callback_query(A.filter(F.action == "novatest"))
 async def nova_test_home(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
     await state.clear()
+    if not await _nova_panels(session):
+        await call.answer(texts.NOVA_TEST_NO_PANEL, show_alert=True)
+        await _render_home(call, app, session)
+        return
     await _render_nova_test(call, app, session)
 
 

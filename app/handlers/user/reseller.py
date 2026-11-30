@@ -593,7 +593,7 @@ async def nova_test_username_input(
 ) -> None:
     raw = (message.text or "").strip()
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{2,23}", raw):
-        await render(message, app, texts.ERR_USERNAME, kb.test_username_kb())
+        await render(message, app, texts.NOVA_TEST_ERR_USERNAME, kb.test_username_kb())
         return
     await _issue_nova_test(message, app, session, state, user, bot, raw)
 
