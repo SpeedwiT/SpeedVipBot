@@ -628,13 +628,15 @@ class NovaClient(XuiClient):
     async def _reseller_role_id(self) -> int:
         """Pick a non-owner role (prefer 'operator', then 'administrator', then first non-owner)."""
         roles = await self._obj("GET", "/panel/api/admin-roles/list", "list admin roles", missing_ok=True)
+        if isinstance(roles, dict):
+            roles = roles.get("roles") or roles.get("items") or roles.get("list") or []
         items = roles if isinstance(roles, list) else []
         for preferred in ("operator", "administrator"):
             for r in items:
-                if isinstance(r, dict) and not r.get("ownerRole") and str(r.get("slug") or "").lower() == preferred:
+                if isinstance(r, dict) and not (r.get("ownerRole") or r.get("owner_role")) and str(r.get("slug") or "").lower() == preferred:
                     return int(r["id"])
         for r in items:
-            if isinstance(r, dict) and not r.get("ownerRole") and r.get("id"):
+            if isinstance(r, dict) and not (r.get("ownerRole") or r.get("owner_role")) and r.get("id"):
                 return int(r["id"])
         raise PanelError("No non-owner admin role found on Nova panel")
 

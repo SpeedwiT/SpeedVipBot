@@ -507,6 +507,8 @@ async def _issue_nova_test(
     user: User,
     bot: Bot,
     username: str,
+    *,
+    is_random: bool = False,
 ) -> None:
     if not await app.settings.get(K.NOVA_TEST_PANEL_ENABLED):
         await state.set_state(None)
@@ -521,10 +523,6 @@ async def _issue_nova_test(
         await state.set_state(None)
         await render(event, app, texts.NOVA_TEST_UNAVAILABLE, kb.back_home_kb())
         return
-    if await username_taken(session, panel.id, username):
-        logger.warning("Nova test username_taken in DB for panel #%s: %s", panel.id, username)
-        await render(event, app, texts.NOVA_TEST_USERNAME_TAKEN, kb.test_username_kb())
-        return
     gb = int(await app.settings.get(K.NOVA_TEST_PANEL_GB) or 0)
     days = int(await app.settings.get(K.NOVA_TEST_PANEL_DAYS) or 1)
     password = random_password()
@@ -532,22 +530,33 @@ async def _issue_nova_test(
     expires_at = now + timedelta(days=days)
     data_limit_bytes = gb * (1024 ** 3) if gb > 0 else None
     client = panel_base.get_client(panel, app)
-    try:
-        acc = await client.create_admin(username, password, data_limit_bytes=data_limit_bytes, expire_at=expires_at)
-    except UserExists:
+
+    acc: AdminAccount | None = None
+    candidates = [username] + ([f"nt_{secrets.token_hex(4)}" for _ in range(4)] if is_random else [])
+    for candidate in candidates:
+        if await username_taken(session, panel.id, candidate):
+            continue
+        try:
+            acc = await client.create_admin(candidate, password, data_limit_bytes=data_limit_bytes, expire_at=expires_at)
+            break
+        except UserExists:
+            continue
+        except PanelError as exc:
+            logger.warning("Nova test panel create_admin failed on panel #%s: %s", panel.id, exc)
+            await state.set_state(None)
+            await render(event, app, f"{texts.NOVA_TEST_UNAVAILABLE}\n\n<code>{esc(str(exc)[:180])}</code>", kb.back_home_kb())
+            return
+
+    if acc is None:
+        logger.warning("Nova test username_taken for panel #%s: %s", panel.id, username)
         await render(event, app, texts.NOVA_TEST_USERNAME_TAKEN, kb.test_username_kb())
-        return
-    except PanelError as exc:
-        logger.warning("Nova test panel create_admin failed on panel #%s: %s", panel.id, exc)
-        await state.set_state(None)
-        await render(event, app, f"{texts.NOVA_TEST_UNAVAILABLE}\n\n<code>{esc(str(exc)[:180])}</code>", kb.back_home_kb())
         return
 
     service = await create_service(
         session,
         user_id=user.id,
         kind=KIND,
-        title=f"تست پنل نوا ({panel.name})",
+        title=fit(f"تست پنل نوا ({panel.name})", 128),
         price=0,
         status=ServiceStatus.ACTIVE,
         expires_at=expires_at,
@@ -617,7 +626,7 @@ async def nova_test_random_username(
         if not await username_taken(session, panel.id, username):
             break
         username = f"nt_{secrets.token_hex(4)}"
-    await _issue_nova_test(call, app, session, state, user, bot, username)
+    await _issue_nova_test(call, app, session, state, user, bot, username, is_random=True)
 
 
 @router.callback_query(R.filter(F.action == "info"))
@@ -1235,7 +1244,7 @@ async def _usage_panel(session: AsyncSession, service: Service, account: Reselle
     if service.status not in (ServiceStatus.ACTIVE, ServiceStatus.SUSPENDED, ServiceStatus.EXPIRED):
         return None
     panel = await session.get(Panel, account.panel_id)
-    return panel if panel is not None and panel.type in AUTO_PANEL_TYPES else None
+    return panel if panel is not None and panel.type in (*AUTO_PANEL_TYPES, PanelType.NOVA.value) else None
 
 
 def usage_bar(percent: int, width: int = 10) -> str:

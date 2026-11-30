@@ -279,12 +279,14 @@ class XuiClient(HttpPanelClient):
         resp = await self._raw(method, path, headers=self._headers(auth), json_body=json_body,
                                allow_redirects=False, isolated=True, timeout_s=timeout_s)
         retry = self._auth_failed(resp) and not fresh
-        if auth.via_api_token and resp.status == 401:
+        if auth.via_api_token and resp.status in (401, 403):
             if not (self.panel.username and self.password):
-                raise PanelError("the panel rejected the API token (HTTP 401)")
-            logger.warning("Panel #%s rejected its API token; falling back to password login", self.panel.id)
-            panel_facts(self.key)["api_token_rejected"] = True
-            retry = True
+                if resp.status == 401:
+                    raise PanelError("the panel rejected the API token (HTTP 401)")
+            else:
+                logger.warning("Panel #%s rejected its API token (HTTP %s); falling back to password login", self.panel.id, resp.status)
+                panel_facts(self.key)["api_token_rejected"] = True
+                retry = True
         if retry:
             drop_auth(self.key, auth)
             auth, _ = await self._auth(refresh=True, stale=auth)
