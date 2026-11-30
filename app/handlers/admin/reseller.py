@@ -52,7 +52,14 @@ from app.services import rates
 from app.services import purchase
 from app.services.notify import safe_send
 from app.services.settings import K
-from app.states.reseller import ResellerDeliver, ResellerInfo, ResellerProductEdit, ResellerProductForm, ResellerReject
+from app.states.reseller import (
+    NovaTestConfig,
+    ResellerDeliver,
+    ResellerInfo,
+    ResellerProductEdit,
+    ResellerProductForm,
+    ResellerReject,
+)
 from app.texts import common
 from app.texts import reseller as texts
 from app.ui.screen import render
@@ -1245,6 +1252,112 @@ async def reseller_info_input(message: Message, app: App, session: AsyncSession,
     await app.settings.set(K.RESELLER_INFO, html)
     await state.clear()
     await _render_home(message, app, session, notice=texts.INFO_SAVED)
+
+
+# ======================================================================= Nova test panel config
+
+
+async def _nova_panels(session: AsyncSession) -> list[Panel]:
+    return list(
+        (
+            await session.execute(
+                select(Panel).where(Panel.type == "nova", Panel.is_active.is_(True)).order_by(Panel.id)
+            )
+        ).scalars().all()
+    )
+
+
+async def _render_nova_test(
+    event: CallbackQuery | Message, app: App, session: AsyncSession, notice: str | None = None
+) -> None:
+    enabled = bool(await app.settings.get(K.NOVA_TEST_PANEL_ENABLED))
+    panel_id = int(await app.settings.get(K.NOVA_TEST_PANEL_ID) or 0)
+    gb = int(await app.settings.get(K.NOVA_TEST_PANEL_GB) or 0)
+    days = int(await app.settings.get(K.NOVA_TEST_PANEL_DAYS) or 1)
+    panel = await session.get(Panel, panel_id) if panel_id else None
+    if panel is not None and (panel.type != "nova" or not panel.is_active):
+        panel = None
+    panel_name = esc(panel.name) if panel is not None else texts.BTN_NT_PANEL_AUTO
+    text = texts.NOVA_TEST_ADMIN_SCREEN.format(
+        status=texts.STATE_ACTIVE if enabled else texts.STATE_INACTIVE,
+        panel=panel_name,
+        gb=f"{gb} گیگابایت" if gb > 0 else "نامحدود",
+        days=days,
+    )
+    await render(event, app, _with_notice(notice, text), kb.nova_test_admin_kb(enabled))
+
+
+@router.callback_query(A.filter(F.action == "novatest"))
+async def nova_test_home(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
+    await state.clear()
+    await _render_nova_test(call, app, session)
+
+
+@router.callback_query(A.filter(F.action == "nttog"))
+async def nova_test_toggle(call: CallbackQuery, app: App, session: AsyncSession) -> None:
+    enabled = bool(await app.settings.get(K.NOVA_TEST_PANEL_ENABLED))
+    if not enabled and not await _nova_panels(session):
+        await call.answer(texts.NOVA_TEST_NO_PANEL, show_alert=True)
+        return
+    await app.settings.set(K.NOVA_TEST_PANEL_ENABLED, not enabled)
+    await _render_nova_test(call, app, session, notice=texts.NOVA_TEST_SAVED)
+
+
+@router.callback_query(A.filter(F.action == "ntgb"))
+async def nova_test_gb(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.set_state(NovaTestConfig.value)
+    await state.update_data(nt_field="gb")
+    await render(call, app, texts.NOVA_TEST_ASK_GB, kb.admin_back_kb(A(action="novatest")))
+
+
+@router.callback_query(A.filter(F.action == "ntdays"))
+async def nova_test_days(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.set_state(NovaTestConfig.value)
+    await state.update_data(nt_field="days")
+    await render(call, app, texts.NOVA_TEST_ASK_DAYS, kb.admin_back_kb(A(action="novatest")))
+
+
+@router.message(NovaTestConfig.value)
+async def nova_test_value_input(
+    message: Message, app: App, session: AsyncSession, state: FSMContext
+) -> None:
+    field = (await state.get_data()).get("nt_field")
+    val = parse_int(message.text or "") if message.text else None
+    if field == "gb":
+        if val is None or val < 0 or val > 10000:
+            await render(message, app, f"{texts.NOVA_TEST_BAD_NUMBER}\n\n{texts.NOVA_TEST_ASK_GB}", kb.admin_back_kb(A(action="novatest")))
+            return
+        await app.settings.set(K.NOVA_TEST_PANEL_GB, val)
+    elif field == "days":
+        if val is None or val < 1 or val > 365:
+            await render(message, app, f"{texts.NOVA_TEST_BAD_NUMBER}\n\n{texts.NOVA_TEST_ASK_DAYS}", kb.admin_back_kb(A(action="novatest")))
+            return
+        await app.settings.set(K.NOVA_TEST_PANEL_DAYS, val)
+    await state.clear()
+    await _render_nova_test(message, app, session, notice=texts.NOVA_TEST_SAVED)
+
+
+@router.callback_query(A.filter(F.action == "ntpanel"))
+async def nova_test_panel_pick(call: CallbackQuery, app: App, session: AsyncSession) -> None:
+    panels = await _nova_panels(session)
+    if not panels:
+        await call.answer(texts.NOVA_TEST_NO_PANEL, show_alert=True)
+        return
+    selected_id = int(await app.settings.get(K.NOVA_TEST_PANEL_ID) or 0)
+    await render(
+        call,
+        app,
+        texts.NOVA_TEST_PICK_PANEL,
+        kb.nova_test_panels_kb([(p.id, p.name) for p in panels], selected_id),
+    )
+
+
+@router.callback_query(A.filter(F.action == "ntsetpanel"))
+async def nova_test_panel_set(
+    call: CallbackQuery, callback_data: A, app: App, session: AsyncSession
+) -> None:
+    await app.settings.set(K.NOVA_TEST_PANEL_ID, callback_data.id)
+    await _render_nova_test(call, app, session, notice=texts.NOVA_TEST_SAVED)
 
 
 __all__ = ["router"]

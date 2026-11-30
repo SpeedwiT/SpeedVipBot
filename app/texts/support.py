@@ -37,6 +37,10 @@ BTN_AI_CONTINUE = "ادامه این چت ▶️"
 # =====================================================================================
 BTN_TUTORIAL_CHANNEL = "کانال آموزش‌ها 📢"
 BTN_BACK_TO_TUTORIALS = "بازگشت به آموزش‌ها ⏮"
+BTN_TUT_CATS = "دسته‌بندی‌ها 📁"
+BTN_TUT_CAT_ADD = "افزودن دسته‌بندی ➕"
+BTN_TUT_SETCAT = "تغییر دسته‌بندی 📁"
+BTN_TUT_NO_CAT = "بدون دسته‌بندی (عمومی) 📄"
 
 # =====================================================================================
 # Buttons: admin tickets
@@ -494,7 +498,9 @@ ADMIN_AI_KB_CAPTION = "📖 دانش‌نامه‌ی کامل پشتیبان ه�
 # =====================================================================================
 # Tutorials (user)
 # =====================================================================================
-TUTORIALS = "📚 <b>آموزش‌ها</b>\n\nیک آموزش انتخاب کنید:"
+TUTORIALS = "📚 <b>آموزش‌ها</b>\n\nیک آموزش یا دسته‌بندی انتخاب کنید:"
+TUTORIALS_CAT_HEADER = "📁 <b>{title}</b>\n\nیک آموزش انتخاب کنید:"
+TUTORIAL_CAT_BTN = "{icon} {title} 📁"
 TUTORIALS_CHANNEL_ONLY = "📚 <b>آموزش‌ها</b>"
 TUTORIALS_CHANNEL_LINE = "\n\n📢 وارد کانال {channel} بشید و طبق آموزش‌ها پیش برید."
 TUTORIALS_CHANNEL_LINK_LINE = "\n\n📢 وارد کانال آموزش‌ها بشید و طبق آموزش‌ها پیش برید."
@@ -563,6 +569,15 @@ ADMIN_TUTORIAL_DELETED = "🗑 آموزش «{title}» حذف شد.\n\n"
 ADMIN_TUTORIAL_MOVED = "جایگاه آموزش تغییر کرد."
 ADMIN_TUTORIAL_EDGE = "این آموزش همین حالا در این جایگاه است."
 ADMIN_TUTORIAL_FORM_EXPIRED = "⏳ این فرم منقضی شده است؛ لطفاً دوباره شروع کنید."
+ADMIN_TUT_CATS = "📁 <b>دسته‌بندی‌های آموزش</b> ({count})\n\nمی‌توانید دسته‌بندی‌هایی مثل V2Ray، OpenVPN و ... بسازید:"
+ADMIN_TUT_CATS_EMPTY = "📁 <b>دسته‌بندی‌های آموزش</b>\n\nهنوز دسته‌بندی‌ای ساخته نشده است."
+ADMIN_TUT_CAT_VIEW = "📁 <b>{icon} {title}</b>\n\nوضعیت: {status}"
+ADMIN_TUT_CAT_ASK_TITLE = "📁 نام دسته‌بندی را ارسال کنید (مثلاً <code>V2Ray</code>):"
+ADMIN_TUT_CAT_ASK_ICON = "✨ ایموجی دسته‌بندی را ارسال کنید (مثلاً <code>🚀</code> یا برای پیش‌فرض <code>-</code> بفرستید):"
+ADMIN_TUT_CAT_SAVED = "✅ دسته‌بندی «{title}» اضافه شد.\n\n"
+ADMIN_TUT_CAT_DELETED = "🗑 دسته‌بندی «{title}» حذف شد.\n\n"
+ADMIN_TUT_PICK_CAT = "📁 دسته‌بندی آموزش «<b>{title}</b>» را انتخاب کنید:"
+ADMIN_TUT_CAT_LINE = "\n📁 دسته‌بندی: {category}"
 ADMIN_CHANNEL_ASK = (
     "📢 <b>کانال آموزش‌ها</b>\n\n"
     "مقدار فعلی: {current}\n\n"

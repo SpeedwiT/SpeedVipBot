@@ -265,7 +265,7 @@ async def show_product(event: Event, app: App, session: AsyncSession, product: P
         number_type=t.NUMBER_TYPE.format(app=vs.NUMBER_APPS[app_key]) if (app_key := vs.number_app(product)) else "",
         description=esc(fit(product.description, 600)) if product.description else t.NONE, sold=sold or 0,
     )
-    await render(event, app, _with_note(note, text), kb.product_card(product))
+    await render(event, app, _with_note(note, text), kb.product_card(product), photo=vs.product_photo(product))
 
 
 @router.callback_query(kb.AgsCB.filter(F.action == "prods"))
@@ -420,14 +420,21 @@ async def msg_product_prompt(message: Message, app: App, state: FSMContext) -> N
     await _ask_prod_desc(message, app, state, prompt)
 
 
-async def _prod_summary(event: Event, app: App, state: FSMContext, description: str) -> None:
-    data = await state.update_data(prod_desc=description)
+async def _ask_prod_photo(event: Event, app: App, state: FSMContext, description: str) -> None:
+    await state.update_data(prod_desc=description)
+    await state.set_state(VirtualAdmin.prod_photo)
+    await render(event, app, t.ASK_PROD_PHOTO, kb.form_step(await _prod_back(state), skip=True))
+
+
+async def _prod_summary(event: Event, app: App, state: FSMContext, photo_file_id: str | None) -> None:
+    data = await state.update_data(prod_photo=photo_file_id)
     await state.set_state(VirtualAdmin.prod_confirm)
+    description = str(data.get("prod_desc") or "")
     text = t.PROD_SUMMARY.format(
         title=esc(data["prod_title"]), price=_price_text(data["prod_price"], data.get("prod_usd")), days=_days(data["prod_days"]),
         prompt=esc(data.get("prod_prompt") or "") or t.NONE, description=esc(fit(description, 600)) or t.NONE,
     )
-    await render(event, app, text, kb.form_confirm(await _prod_back(state)))
+    await render(event, app, text, kb.form_confirm(await _prod_back(state)), photo=photo_file_id)
 
 
 @router.message(VirtualAdmin.prod_desc, F.text, NOT_COMMAND)
@@ -437,7 +444,17 @@ async def msg_product_desc(message: Message, app: App, state: FSMContext) -> Non
         error = t.ERR_LONG.format(max=PROD_DESC_MAX)
         await render(message, app, _with_note(error, t.ASK_PROD_DESC), kb.form_step(await _prod_back(state), skip=True))
         return
-    await _prod_summary(message, app, state, description)
+    await _ask_prod_photo(message, app, state, description)
+
+
+@router.message(VirtualAdmin.prod_photo, F.photo)
+async def msg_product_photo(message: Message, app: App, state: FSMContext) -> None:
+    await _prod_summary(message, app, state, message.photo[-1].file_id)
+
+
+@router.message(VirtualAdmin.prod_photo, NOT_COMMAND)
+async def msg_product_photo_invalid(message: Message, app: App, state: FSMContext) -> None:
+    await render(message, app, _with_note(t.ERR_PHOTO, t.ASK_PROD_PHOTO), kb.form_step(await _prod_back(state), skip=True))
 
 
 @router.callback_query(kb.AgsCB.filter(F.action == "skip"))
@@ -450,7 +467,9 @@ async def cb_skip(call: CallbackQuery, app: App, session: AsyncSession, state: F
     elif current == VirtualAdmin.prod_prompt.state:
         await _ask_prod_desc(call, app, state, "")
     elif current == VirtualAdmin.prod_desc.state:
-        await _prod_summary(call, app, state, "")
+        await _ask_prod_photo(call, app, state, "")
+    elif current == VirtualAdmin.prod_photo.state:
+        await _prod_summary(call, app, state, None)
     else:
         await state.clear()
         await show_section(call, app, session)
@@ -482,6 +501,8 @@ async def cb_ok(call: CallbackQuery, app: App, session: AsyncSession, state: FSM
             select(func.coalesce(func.max(Product.sort_order), 0)).where(Product.category_id == cat.id)
         )
         specs: dict[str, Any] = {"input_prompt": data["prod_prompt"]} if data.get("prod_prompt") else {}
+        if data.get("prod_photo"):
+            specs["photo_file_id"] = data["prod_photo"]
         product = Product(
             kind=vs.KIND.value, category_id=cat.id, title=data["prod_title"], price=data["prod_price"],
             days=data["prod_days"], description=data.get("prod_desc") or "", specs=specs,
@@ -497,8 +518,8 @@ async def cb_ok(call: CallbackQuery, app: App, session: AsyncSession, state: FSM
 # ---------------------------------------------------------------------------- edit one field
 
 CAT_FIELDS = {"ctitle", "cicon", "cdesc"}
-PROD_FIELDS = {"title", "price", "days", "prompt", "desc", "stock"}
-CLEARABLE = {"prompt", "desc", "stock", "cicon", "cdesc"}
+PROD_FIELDS = {"title", "price", "days", "prompt", "photo", "desc", "stock"}
+CLEARABLE = {"prompt", "photo", "desc", "stock", "cicon", "cdesc"}
 
 
 def _edit_back(field: str, item_id: int) -> kb.AgsCB:
@@ -585,8 +606,26 @@ async def _apply_edit(event: Event, app: App, session: AsyncSession, state: FSMC
         else:
             specs.pop("input_prompt", None)
         product.specs = specs  # new dict: JSON column change is detected
+    elif field == "photo":
+        specs = dict(product.specs or {})
+        if value:
+            specs["photo_file_id"] = value
+        else:
+            specs.pop("photo_file_id", None)
+        product.specs = specs
     await session.flush()
     await show_product(event, app, session, product, t.SAVED)
+
+
+@router.message(VirtualAdmin.edit, F.photo)
+async def msg_edit_photo(message: Message, app: App, session: AsyncSession, state: FSMContext) -> None:
+    data = await state.get_data()
+    field, item_id = str(data.get("edit_field") or ""), int(data.get("edit_id") or 0)
+    if field != "photo":
+        back = _edit_back(field, item_id)
+        await render(message, app, _with_note(common.SEND_TEXT, t.ASK_EDIT.get(field, "")), kb.form_step(back, clear=field in CLEARABLE))
+        return
+    await _apply_edit(message, app, session, state, message.photo[-1].file_id)
 
 
 @router.message(VirtualAdmin.edit, F.text, NOT_COMMAND)
@@ -596,6 +635,10 @@ async def msg_edit(message: Message, app: App, session: AsyncSession, state: FSM
     if field not in CAT_FIELDS | PROD_FIELDS:
         await state.clear()
         await show_section(message, app, session)
+        return
+    if field == "photo":
+        back = _edit_back(field, item_id)
+        await render(message, app, _with_note(t.ERR_PHOTO, t.ASK_EDIT[field]), kb.form_step(back, clear=True))
         return
     value, error = _parse_field(field, message.text or "")
     if error:

@@ -39,7 +39,7 @@ from app.services.panels import base as panel_base
 from app.services.panels.base import AdminAccount, AdminUsage, NotSupported, PanelClient, PanelError, UserExists
 from app.services.purchase import DiscountError, InsufficientBalance, Quote, checkout, create_service, quote_price
 from app.services.settings import K
-from app.states.reseller import ResellerBuy, ResellerRenew
+from app.states.reseller import ResellerBuy, ResellerRenew, ResellerTest
 from app.texts import common
 from app.texts import reseller as texts
 from app.ui.screen import render
@@ -435,11 +435,178 @@ async def notify_manual_order(bot: Bot, app: App, session: AsyncSession, service
 # ======================================================================= menu, info, shop
 
 
+async def _pick_nova_test_panel(app: App, session: AsyncSession) -> Panel | None:
+    panel_id = int(await app.settings.get(K.NOVA_TEST_PANEL_ID) or 0)
+    if panel_id:
+        p = await session.get(Panel, panel_id)
+        if p is not None and p.type == PanelType.NOVA.value and p.is_active:
+            return p
+    return (
+        await session.execute(
+            select(Panel)
+            .where(Panel.type == PanelType.NOVA.value, Panel.is_active.is_(True))
+            .order_by(Panel.id)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+async def _has_nova_test(session: AsyncSession, user_id: int) -> bool:
+    return bool(
+        await session.scalar(
+            select(
+                exists().where(
+                    Service.user_id == user_id,
+                    Service.kind == KIND.value,
+                    Service.price == 0,
+                    Service.status != ServiceStatus.CANCELLED.value,
+                )
+            )
+        )
+    )
+
+
 @router.callback_query(MenuCB.filter(F.action == "reseller"))
 @router.callback_query(R.filter(F.action == "home"))
-async def reseller_home(call: CallbackQuery, app: App, state: FSMContext) -> None:
+async def reseller_home(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
     await state.set_state(None)
-    await render(call, app, texts.HOME, kb.home_kb())
+    enabled = bool(await app.settings.get(K.NOVA_TEST_PANEL_ENABLED))
+    nova_test = enabled and (await _pick_nova_test_panel(app, session)) is not None
+    await render(call, app, texts.HOME, kb.home_kb(nova_test=nova_test))
+
+
+@router.callback_query(R.filter(F.action == "test"))
+async def nova_test_start(
+    call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext, user: User
+) -> None:
+    if not await app.settings.get(K.NOVA_TEST_PANEL_ENABLED):
+        await call.answer(texts.NOVA_TEST_DISABLED, show_alert=True)
+        return
+    if await _has_nova_test(session, user.id):
+        await call.answer(texts.NOVA_TEST_ALREADY_USED, show_alert=True)
+        return
+    if await _pick_nova_test_panel(app, session) is None:
+        await call.answer(texts.NOVA_TEST_UNAVAILABLE, show_alert=True)
+        return
+    gb = int(await app.settings.get(K.NOVA_TEST_PANEL_GB) or 0)
+    days = int(await app.settings.get(K.NOVA_TEST_PANEL_DAYS) or 1)
+    await state.set_state(ResellerTest.username)
+    await render(
+        call,
+        app,
+        texts.NOVA_TEST_ASK_USERNAME.format(gb=f"{gb} گیگابایت" if gb else "نامحدود", days=days),
+        kb.test_username_kb(),
+    )
+
+
+async def _issue_nova_test(
+    event: CallbackQuery | Message,
+    app: App,
+    session: AsyncSession,
+    state: FSMContext,
+    user: User,
+    bot: Bot,
+    username: str,
+) -> None:
+    if not await app.settings.get(K.NOVA_TEST_PANEL_ENABLED):
+        await state.set_state(None)
+        await render(event, app, texts.NOVA_TEST_DISABLED, kb.back_home_kb())
+        return
+    if await _has_nova_test(session, user.id):
+        await state.set_state(None)
+        await render(event, app, texts.NOVA_TEST_ALREADY_USED, kb.back_home_kb())
+        return
+    panel = await _pick_nova_test_panel(app, session)
+    if panel is None:
+        await state.set_state(None)
+        await render(event, app, texts.NOVA_TEST_UNAVAILABLE, kb.back_home_kb())
+        return
+    if await username_taken(session, panel.id, username):
+        await render(event, app, texts.NOVA_TEST_USERNAME_TAKEN, kb.test_username_kb())
+        return
+    gb = int(await app.settings.get(K.NOVA_TEST_PANEL_GB) or 0)
+    days = int(await app.settings.get(K.NOVA_TEST_PANEL_DAYS) or 1)
+    password = random_password()
+    now = utcnow()
+    expires_at = now + timedelta(days=days)
+    data_limit_bytes = gb * (1024 ** 3) if gb > 0 else None
+    client = panel_base.get_client(panel, app)
+    try:
+        acc = await client.create_admin(username, password, data_limit_bytes=data_limit_bytes, expire_at=expires_at)
+    except UserExists:
+        await render(event, app, texts.NOVA_TEST_USERNAME_TAKEN, kb.test_username_kb())
+        return
+    except PanelError as exc:
+        await state.set_state(None)
+        await render(event, app, texts.NOVA_TEST_UNAVAILABLE, kb.back_home_kb())
+        return
+
+    service = await create_service(
+        session,
+        user_id=user.id,
+        kind=KIND,
+        title=f"تست پنل نوا ({panel.name})",
+        price=0,
+        status=ServiceStatus.ACTIVE,
+        expires_at=expires_at,
+    )
+    account = ResellerAccount(
+        service_id=service.id,
+        panel_id=panel.id,
+        auto=True,
+        panel_url=acc.login_url,
+        username=acc.username,
+        password_enc=encrypt_password(app, acc.password),
+        delivered_at=now,
+    )
+    session.add(account)
+    await session.commit()
+    await state.set_state(None)
+
+    gb_text = f"{gb} گیگابایت" if gb else "نامحدود"
+    msg_text = texts.NOVA_TEST_DELIVERED.format(
+        url=esc(acc.login_url),
+        username=esc(acc.username),
+        password=esc(acc.password),
+        gb=gb_text,
+        days=days,
+        expiry=jdate(expires_at, app.config.tz),
+    )
+    await render(event, app, msg_text, kb.view_service_kb(service.id))
+    await notify_admins(
+        bot,
+        app,
+        texts.NOVA_TEST_ADMIN_NOTIFY.format(
+            user=await describe_user(session, user.id),
+            user_id=user.id,
+            panel=esc(panel.name),
+            username=esc(acc.username),
+            gb=gb_text,
+            days=days,
+        ),
+    )
+
+
+@router.message(ResellerTest.username, ~F.text.startswith("/"))
+async def nova_test_username_input(
+    message: Message, app: App, session: AsyncSession, state: FSMContext, user: User, bot: Bot
+) -> None:
+    raw = (message.text or "").strip()
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{2,23}", raw):
+        await render(message, app, texts.ERR_USERNAME, kb.test_username_kb())
+        return
+    await _issue_nova_test(message, app, session, state, user, bot, raw)
+
+
+@router.callback_query(R.filter(F.action == "trand"))
+async def nova_test_random_username(
+    call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext, user: User, bot: Bot
+) -> None:
+    if await state.get_state() != ResellerTest.username.state:
+        await call.answer(common.EXPIRED_BUTTON, show_alert=True)
+        return
+    username = f"nt_{secrets.token_hex(4)}"
+    await _issue_nova_test(call, app, session, state, user, bot, username)
 
 
 @router.callback_query(R.filter(F.action == "info"))

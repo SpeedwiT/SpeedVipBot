@@ -12,7 +12,7 @@ from aiogram.filters.callback_data import CallbackData
 from aiogram.types import InlineKeyboardMarkup
 
 from app.db.enums import TicketPriority, TicketStatus
-from app.db.models import AiChat, Ticket, Tutorial
+from app.db.models import AiChat, Category, Ticket, Tutorial
 from app.keyboards.common import AdminCB, MenuCB
 from app.texts import common
 from app.texts import support as texts
@@ -330,17 +330,28 @@ def tutorial_label(tutorial: Tutorial) -> str:
     return fit(f"{tutorial.title}", LABEL_MAX - 2) + " 📖"
 
 
-def tutorials(items: Sequence[Tutorial], channel_url: str | None) -> InlineKeyboardMarkup:
+def tutorials(
+    items: Sequence[Tutorial],
+    channel_url: str | None,
+    *,
+    categories: Sequence[Category] = (),
+    in_category: bool = False,
+) -> InlineKeyboardMarkup:
     kb = Kb()
+    for cat in categories:
+        label = fit(texts.TUTORIAL_CAT_BTN.format(icon=cat.icon or "📁", title=cat.title), LABEL_MAX)
+        kb.row(blue(label, UCB(action="cat", id=cat.id)))
     for tutorial in items:
         kb.row(blue(tutorial_label(tutorial), UCB(action="view", id=tutorial.id)))
     if channel_url:
         kb.row(blue(texts.BTN_TUTORIAL_CHANNEL, url=channel_url))
-    return kb.back(MenuCB(action="home")).markup()
+    back = UCB(action="list") if in_category else MenuCB(action="home")
+    return kb.back(back).markup()
 
 
-def tutorial_back() -> InlineKeyboardMarkup:
-    return Kb().back(UCB(action="list"), texts.BTN_BACK_TO_TUTORIALS).markup()
+def tutorial_back(category_id: int | None = None) -> InlineKeyboardMarkup:
+    cb = UCB(action="cat", id=category_id) if category_id else UCB(action="list")
+    return Kb().back(cb, texts.BTN_BACK_TO_TUTORIALS).markup()
 
 
 # ------------------------------------------------------------------------------------------- admin AI
@@ -394,6 +405,7 @@ def admin_tutorial_label(tutorial: Tutorial) -> str:
 def admin_tutorials(items: Sequence[Tutorial]) -> InlineKeyboardMarkup:
     kb = Kb()
     kb.row(green(texts.BTN_TUT_ADD, AtuCB(action="add")), blue(texts.BTN_TUT_CHANNEL, AtuCB(action="channel")))
+    kb.row(blue(texts.BTN_TUT_CATS, AtuCB(action="cats")))
     for tutorial in items:
         kb.row(blue(admin_tutorial_label(tutorial), AtuCB(action="view", id=tutorial.id)))
     return kb.back(AdminCB(section="home")).markup()
@@ -402,7 +414,7 @@ def admin_tutorials(items: Sequence[Tutorial]) -> InlineKeyboardMarkup:
 def admin_tutorial_view(tutorial: Tutorial, first: bool, last: bool) -> InlineKeyboardMarkup:
     kb = Kb()
     kb.row(blue(texts.BTN_TUT_PREVIEW, AtuCB(action="preview", id=tutorial.id)))
-    kb.row(blue(texts.BTN_TUT_BUTTONS, AtuCB(action="btnedit", id=tutorial.id)))
+    kb.row(blue(texts.BTN_TUT_BUTTONS, AtuCB(action="btnedit", id=tutorial.id)), blue(texts.BTN_TUT_SETCAT, AtuCB(action="setcat", id=tutorial.id)))
     kb.row(
         blue(texts.BTN_TUT_UP, AtuCB(action="up", id=tutorial.id)) if not first else None,
         blue(texts.BTN_TUT_DOWN, AtuCB(action="down", id=tutorial.id)) if not last else None,
@@ -413,6 +425,39 @@ def admin_tutorial_view(tutorial: Tutorial, first: bool, last: bool) -> InlineKe
         kb.row(green(texts.BTN_TUT_ENABLE, AtuCB(action="toggle", id=tutorial.id)))
     kb.row(red(texts.BTN_TUT_DELETE, AtuCB(action="del", id=tutorial.id)))
     return kb.back(AtuCB(action="home")).markup()
+
+
+def admin_tut_cats(categories: Sequence[Category]) -> InlineKeyboardMarkup:
+    kb = Kb().row(green(texts.BTN_TUT_CAT_ADD, AtuCB(action="cat_add")))
+    for cat in categories:
+        mark = "✅" if cat.is_active else "⛔️"
+        kb.row(blue(fit(f"{mark} {cat.icon or '📁'} {cat.title}", LABEL_MAX), AtuCB(action="cat_view", id=cat.id)))
+    return kb.back(AtuCB(action="home")).markup()
+
+
+def admin_tut_cat_view(cat: Category) -> InlineKeyboardMarkup:
+    toggle = (
+        red(texts.BTN_TUT_DISABLE, AtuCB(action="cat_tog", id=cat.id))
+        if cat.is_active
+        else green(texts.BTN_TUT_ENABLE, AtuCB(action="cat_tog", id=cat.id))
+    )
+    return (
+        Kb()
+        .row(toggle)
+        .row(red(texts.BTN_TUT_DELETE, AtuCB(action="cat_del", id=cat.id)))
+        .back(AtuCB(action="cats"))
+        .markup()
+    )
+
+
+def admin_tut_pick_cat(
+    categories: Sequence[Category], *, action: str, target_id: int = 0, back_cb: AtuCB | None = None
+) -> InlineKeyboardMarkup:
+    kb = Kb()
+    for cat in categories:
+        kb.row(blue(fit(f"{cat.icon or '📁'} {cat.title}", LABEL_MAX), AtuCB(action=action, id=target_id, arg=str(cat.id))))
+    kb.row(blue(texts.BTN_TUT_NO_CAT, AtuCB(action=action, id=target_id, arg="0")))
+    return kb.back(back_cb or AtuCB(action="home")).markup()
 
 
 def admin_tutorial_delete(tutorial_id: int) -> InlineKeyboardMarkup:

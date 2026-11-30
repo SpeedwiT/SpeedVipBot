@@ -95,6 +95,10 @@ class K:
     UPDATE_NOTES = "update_notes"  # seller: what's new in the latest release (shown to customers on update)
     MENU_DISABLED = "menu_disabled"  # main-menu button keys the owner turned off (app.services.menu_items)
     RESELLER_INFO = "reseller_info"  # "توضیحات" text on the reseller-panel screen
+    NOVA_TEST_PANEL_ENABLED = "nova_test_panel_enabled"
+    NOVA_TEST_PANEL_ID = "nova_test_panel_id"
+    NOVA_TEST_PANEL_GB = "nova_test_panel_gb"
+    NOVA_TEST_PANEL_DAYS = "nova_test_panel_days"
 
 
     # ---- bot (installation) license, see app.services.botlicense ----
@@ -224,6 +228,10 @@ DEFAULTS: dict[str, Any] = {
     K.TEST_ENABLED: True,
     K.TEST_DATA_GB: 1,
     K.TEST_DAYS: 1,
+    K.NOVA_TEST_PANEL_ENABLED: False,
+    K.NOVA_TEST_PANEL_ID: 0,
+    K.NOVA_TEST_PANEL_GB: 10,
+    K.NOVA_TEST_PANEL_DAYS: 1,
     K.VPS_OS_VERSIONS: ["22.04", "24.04", "26.04"],
     K.VPS_OS_OPTIONS: [
         {

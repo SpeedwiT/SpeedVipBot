@@ -78,6 +78,10 @@ def input_prompt(product: Product) -> str:
     return str((product.specs or {}).get("input_prompt") or "").strip()
 
 
+def product_photo(product: Product) -> str | None:
+    return str((product.specs or {}).get("photo_file_id") or "").strip() or None
+
+
 def _sellable_clause():  # noqa: ANN202 - SQLAlchemy expression
     return (
         Product.kind == KIND.value,

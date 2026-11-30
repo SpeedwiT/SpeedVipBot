@@ -39,3 +39,5 @@ class AdminTutorialForm(StatesGroup):
     button_target = State()
     button_url = State()
     channel = State()
+    cat_title = State()
+    cat_icon = State()

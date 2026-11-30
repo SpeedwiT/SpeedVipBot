@@ -21,6 +21,7 @@ class VirtualAdmin(StatesGroup):
     prod_days = State()
     prod_prompt = State()
     prod_desc = State()
+    prod_photo = State()
     prod_confirm = State()
     edit = State()
     deliver = State()
