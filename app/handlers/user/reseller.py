@@ -522,6 +522,7 @@ async def _issue_nova_test(
         await render(event, app, texts.NOVA_TEST_UNAVAILABLE, kb.back_home_kb())
         return
     if await username_taken(session, panel.id, username):
+        logger.warning("Nova test username_taken in DB for panel #%s: %s", panel.id, username)
         await render(event, app, texts.NOVA_TEST_USERNAME_TAKEN, kb.test_username_kb())
         return
     gb = int(await app.settings.get(K.NOVA_TEST_PANEL_GB) or 0)

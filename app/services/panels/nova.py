@@ -669,7 +669,7 @@ class NovaClient(XuiClient):
         except PanelError as exc:
             msg = str(exc).lower()
             logger.warning("Nova create_admin error for %s: %s", username, exc)
-            if "already exists" in msg or "duplicate" in msg or "unique" in msg:
+            if "username already exists" in msg:
                 raise UserExists(username) from exc
             raise
         return AdminAccount(
