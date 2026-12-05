@@ -33,7 +33,7 @@
 یک‌بار در فایل `.env` سرور فروشنده بگذارید (برای اعلان‌های انقضای گواهی استفاده می‌شود):
 
 ```bash
-cd /opt/speedkara            # یا هر جا که نصب شده
+cd /opt/SpeedVipBot            # یا هر جا که نصب شده
 echo 'ACME_EMAIL=you@example.com' >> .env
 ```
 

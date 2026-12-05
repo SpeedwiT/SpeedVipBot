@@ -1,4 +1,4 @@
-name: speedkara
+name: speedvipbot
 
 x-app: &app
   build: .

@@ -251,7 +251,7 @@ async def provision(app: App, managed: ManagedBot, *, by: int = 0) -> str:
 
 
 async def update(app: App, managed: ManagedBot, *, by: int = 0) -> str:
-    """Rebuild the tenant with the current image/template (picks up a new speedkara build)."""
+    """Rebuild the tenant with the current image/template (picks up a new speedvipbot build)."""
     managed.status = M.STATUS_PROVISIONING
     managed.desired = M.DESIRED_RUNNING
     managed.last_error = None

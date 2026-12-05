@@ -688,7 +688,7 @@ ticket_new  ticket_reply  ad_new  ad_approved  ad_rejected  booking
 بررسی دستی پیامک‌های ارسال‌شده:
 
 ```bash
-docker compose exec postgres psql -U postgres -d speedkara \
+docker compose exec postgres psql -U postgres -d speedvipbot \
   -c "SELECT event, status, phone, sent_at FROM sms_messages ORDER BY id DESC LIMIT 20;"
 ```
 
