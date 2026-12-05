@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin, bool_column
@@ -24,4 +24,6 @@ class WebIdentity(TimestampMixin, Base):
     display_name: Mapped[str | None] = mapped_column(String(256))
     avatar_url: Mapped[str | None] = mapped_column(String(512))
     is_admin: Mapped[bool] = bool_column(False)
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

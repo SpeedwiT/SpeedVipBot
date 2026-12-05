@@ -706,6 +706,17 @@ async def online_check(app: App) -> dict | None:
     await app.settings.set(K.MANAGED_SITE_SERVER_IP, str(data.get("server_ip") or ""))
     await app.settings.set(K.BOT_LICENSE_CHECK, {"at": now().isoformat(), "ok": True, "error": ""})
     await remember_vendor_bot(app, data)
+    # the seller's contact details (for buying a new license), learned from the signed answer
+    seller = data.get("seller")
+    if isinstance(seller, dict) and seller:
+        await app.settings.set(K.LICENSE_SELLER_LEARNED, {
+            "telegram": str(seller.get("telegram") or "")[:64],
+            "phone": str(seller.get("phone") or "")[:64],
+            "email": str(seller.get("email") or "")[:128],
+            "site": str(seller.get("site") or "")[:256],
+            "price": int(seller.get("price") or 0),
+            "days": int(seller.get("days") or 0),
+        })
     servers = [str(s) for s in data.get("servers") or [] if isinstance(s, str)]
     if servers:
         await add_servers(app, servers, first=True)

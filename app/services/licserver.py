@@ -300,6 +300,27 @@ def _bot_id(value: Any) -> int | None:
     return bot_id if 0 < bot_id < 2**63 else None
 
 
+async def _seller_contact(app: App) -> dict[str, Any]:
+    """The seller's contact details, sent to customers so they can buy a new license.
+
+    These travel inside the *signed* `check` answer, so a fake server cannot redirect a customer
+    to somebody else's address."""
+    from app.services.settings import K
+
+    raw = await app.settings.get(K.LICENSE_SELLER_CONTACT)
+    raw = raw if isinstance(raw, dict) else {}
+    contact = {
+        "telegram": str(raw.get("telegram") or "").strip().lstrip("@"),
+        "phone": str(raw.get("phone") or "").strip(),
+        "email": str(raw.get("email") or "").strip(),
+        "site": str(raw.get("site") or "").strip(),
+        "note": str(raw.get("note") or "").strip(),
+        "price": int(await app.settings.get(K.LICENSE_PRICE) or 0),
+        "days": int(await app.settings.get(K.LICENSE_DAYS) or 0),
+    }
+    return contact
+
+
 @_guarded
 async def verify(request: web.Request, app: App, data: dict[str, Any]) -> web.Response:
     code, item = await _issued(app, data.get("code"))
@@ -365,7 +386,8 @@ async def activate(request: web.Request, app: App, data: dict[str, Any]) -> web.
     assert key is not None
     lease = bl.sign_message(key, {"kind": "lease", "nonce": code.nonce, "bot_id": bot_id, "bound_at": bound_at,
                                   "ts": int(time.time())})
-    return _json_response({"ok": True, "lease": lease, "vendor_bot": request.app[VENDOR_KEY]})
+    return _json_response({"ok": True, "lease": lease, "vendor_bot": request.app[VENDOR_KEY],
+                           "seller": await _seller_contact(app)})
 
 
 @_guarded
@@ -434,6 +456,7 @@ async def check(request: web.Request, app: App, data: dict[str, Any]) -> web.Res
                                    "site": site_enabled, "site_domain": site_domain, "site_state": site_state,
                                    "server_ip": server_ip,
                                    "vendor_bot": request.app[VENDOR_KEY], "servers": await public_urls(app),
+                                   "seller": await _seller_contact(app),
                                    "ts": int(time.time())})
     return _json_response({"ok": True, "result": result})
 

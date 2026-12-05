@@ -63,7 +63,16 @@ app.add_middleware(SessionMiddleware, secret_key=settings.effective_session_secr
 app.mount("/static", StaticFiles(directory="web/static"), name="static")
 
 # Paths that stay reachable even when the website add-on is not licensed.
+# `/api` is the KARA mobile app's JSON API: the app is a separate product from the website
+# add-on, so a customer whose bot has no website license must still be able to use the app.
 _LICENSE_EXEMPT = ("/static", "/healthz", "/license", "/lang/", "/theme/")
+
+
+def _license_exempt(path: str) -> bool:
+    """True when the path stays reachable without the website add-on."""
+    if path == "/api" or path.startswith("/api/"):
+        return True
+    return any(path == p or path.startswith(p) for p in _LICENSE_EXEMPT)
 
 
 @app.middleware("http")
@@ -85,7 +94,7 @@ async def no_cache_html(request: Request, call_next):
 async def license_gate(request: Request, call_next):
     """Block the storefront when the seller has not enabled the website add-on for this bot."""
     path = request.url.path
-    if any(path == p or path.startswith(p) for p in _LICENSE_EXEMPT):
+    if _license_exempt(path):
         return await call_next(request)
     from web.services import license as lic
     try:

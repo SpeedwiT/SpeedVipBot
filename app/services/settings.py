@@ -114,6 +114,12 @@ class K:
     BOT_LICENSE_SERVERS = "bot_license_servers"  # customer bots: license server addresses (learned / entered)
     LICENSE_PUBLIC_URL = "license_public_url"  # seller: public address of the license server (domain or detected IP)
     LICENSE_DETECTED_IP = "license_detected_ip"  # seller: last public IP found automatically
+    # Seller's contact details, shown to customers inside the KARA app when their license is not
+    # active (they need to buy a new one). Filled by the seller in the admin panel.
+    LICENSE_SELLER_CONTACT = "license_seller_contact"  # {"telegram": "", "phone": "", "email": "", "site": "", "note": ""}
+    LICENSE_SELLER_LEARNED = "license_seller_learned"  # the seller's contact, learned from the signed answers
+    LICENSE_PRICE = "license_price"  # price of a bot license (Toman; 0 = not set)
+    LICENSE_DAYS = "license_days"  # length of one bot license in days (0 = permanent)
     BOT_SHOP_INFO = "bot_shop_info"  # seller's bot: text of the «خرید ربات» screen
     UPDATE_PENDING = "update_pending"  # in-bot updater: {"id", "action", "by"} of the request being processed
 
@@ -372,6 +378,10 @@ DEFAULTS: dict[str, Any] = {
     K.BOT_LICENSE_SERVERS: [],
     K.LICENSE_PUBLIC_URL: "",
     K.LICENSE_DETECTED_IP: "",
+    K.LICENSE_SELLER_CONTACT: {},
+    K.LICENSE_SELLER_LEARNED: {},
+    K.LICENSE_PRICE: 0,
+    K.LICENSE_DAYS: 0,
     K.BOT_SHOP_INFO: (
         "🤖 <b>ربات فروشگاهی SpeedVipBot</b>\n\n"
         "فروش خودکار VPN، سرور مجازی، دامنه، پنل نمایندگی و خدمات مجازی با پنل مدیریت کامل داخل تلگرام.\n"

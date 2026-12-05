@@ -3835,6 +3835,25 @@ action_web() {
   esac
 }
 
+# ----------------------------------------------------------------------------- kara settings
+
+kara_setup() {
+  # Writes the KARA settings into the shared settings table, inside the container.
+  # The secrets are encrypted by the server and are never printed.
+  require_docker
+  section "KARA settings"
+  local -a args=("$@")
+  if ((${#args[@]} == 0)); then
+    die "Usage: vipbot kara-setup --api-base URL [--sms-provider ...] [--sms-api-key ...] ..."
+  fi
+  info "Writing the settings ..."
+  if compose run --rm -T --entrypoint python bot -m app.tools.kara_setup "${args[@]}" </dev/null; then
+    ok "The settings were saved."
+  else
+    die "The settings could not be written."
+  fi
+}
+
 usage() {
   cat <<EOF
 SpeedVipBot control panel (v$(bot_version))
@@ -3865,6 +3884,16 @@ Commands:
                             add <domain> <host:port> [http|https]  front a service and give it auto HTTPS
                             rm <domain>                            remove a route
                             list                                   show the extra routes
+  kara-setup <options>    Write the KARA settings (the API address, the SMS panel, the brand):
+                            --api-base URL            the public address of the KARA API
+                            --sms-provider NAME       kavenegar | niazpak | melipayamak | console
+                            --sms-api-key KEY         the API key of the SMS panel
+                            --sms-sender TEXT         the sender number or id
+                            --sms-enabled yes|no      turn the SMS service on
+                            --admin-password PASS     the admin panel password (hashed before it is stored)
+                            --admin-users a,b         comma-separated admin usernames
+                            --license-price N         the price of a bot license (Toman)
+                            --license-days N          the length of one bot license (days)
   version                 Show the installed version
   help                    Show this help
 
@@ -3964,6 +3993,10 @@ main() {
     web)
       preflight
       action_web "$@"
+      ;;
+    kara-setup | kara)
+      preflight
+      kara_setup "$@"
       ;;
     proxy)
       preflight

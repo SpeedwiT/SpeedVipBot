@@ -12,10 +12,14 @@ import hmac
 import secrets
 import time
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+if TYPE_CHECKING:  # pragma: no cover
+    from app.core.context import App
 
 from app.db.models import MobileIdentity, OtpCode, User
 
@@ -261,3 +265,150 @@ def normalize_phone(raw: str) -> str:
     elif digits.startswith("0") and len(digits) == 11:
         pass
     return digits
+
+# =====================================================================================
+# email + password
+# =====================================================================================
+
+EMAIL_MIN_PASSWORD = 8
+EMAIL_MAX_ATTEMPTS = 5
+EMAIL_LOCK_MINUTES = 15
+
+
+def normalize_email(raw: str) -> str:
+    """Lower-cased, trimmed email address."""
+    return (raw or "").strip().lower()
+
+
+def validate_email(raw: str) -> str:
+    """Return an empty string when the address is usable, otherwise a Persian error message."""
+    email = normalize_email(raw)
+    if not email:
+        return "ایمیل را وارد کنید."
+    if len(email) > 254 or "@" not in email or email.startswith("@") or email.endswith("@"):
+        return "ایمیل معتبر نیست."
+    local, _, domain = email.partition("@")
+    if not local or "." not in domain or domain.startswith(".") or domain.endswith("."):
+        return "ایمیل معتبر نیست."
+    return ""
+
+
+def validate_password(raw: str) -> str:
+    """Return an empty string when the password is strong enough, otherwise a Persian error message."""
+    password = raw or ""
+    if len(password) < EMAIL_MIN_PASSWORD:
+        return f"رمز عبور باید حداقل {EMAIL_MIN_PASSWORD} کاراکتر باشد."
+    if len(password) > 72:
+        return "رمز عبور خیلی بلند است."
+    if password.isdigit() or password.isalpha():
+        return "رمز عبور باید هم حرف و هم عدد داشته باشد."
+    return ""
+
+
+async def find_email_identity(session: AsyncSession, email: str):
+    """The email identity behind an address, if it exists."""
+    from app.db.models import WebIdentity
+
+    return (
+        await session.execute(
+            select(WebIdentity).where(
+                WebIdentity.provider == "email",
+                WebIdentity.subject == normalize_email(email),
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def create_email_user(session: AsyncSession, email: str, password: str,
+                            display_name: str = "") -> User:
+    """Register a brand-new account with an email address and a password."""
+    from app.db.models import WebIdentity
+
+    email = normalize_email(email)
+    user = User(id=await next_user_id(session), full_name=display_name or email.split("@")[0],
+                username=None)
+    session.add(user)
+    await session.flush()
+    session.add(WebIdentity(user_id=user.id, provider="email", subject=email, email=email,
+                             password_hash=hash_password(password), display_name=display_name or None,
+                             is_admin=False, last_login_at=datetime.now(timezone.utc)))
+    await session.flush()
+    return user
+
+
+async def set_email_password(session: AsyncSession, email: str, password: str) -> None:
+    """Replace the password of an existing email account."""
+    identity = await find_email_identity(session, email)
+    if identity is None:
+        raise AuthError("not_found", "حسابی با این ایمیل وجود ندارد.")
+    identity.password_hash = hash_password(password)
+
+
+async def email_login(session: AsyncSession, email: str, password: str,
+                      app: "App | None" = None) -> User:
+    """Check an email + password pair and return the user behind it."""
+    if app is not None:
+        count, ttl = await _rate_state(app, f"email:{normalize_email(email)}", EMAIL_LOCK_MINUTES * 60)
+        if count >= EMAIL_MAX_ATTEMPTS and ttl > 0:
+            raise AuthError("rate_limit",
+                            f"تلاش‌های ناموفق زیاد بود. {ttl // 60 + 1} دقیقه دیگر دوباره تلاش کنید.",
+                            status=429)
+    identity = await find_email_identity(session, email)
+    if identity is None:
+        # Spend the same time as a real check, so the answer does not reveal whether
+        # the address exists.
+        verify_password(password, hash_password("dummy-password"))
+        raise AuthError("bad_credentials", "ایمیل یا رمز عبور اشتباه است.")
+    if identity.is_blocked:
+        raise AuthError("blocked", "این حساب موقتاً مسدود شده است.", status=403)
+    if identity.locked_until and identity.locked_until > datetime.now(timezone.utc):
+        left = int((identity.locked_until - datetime.now(timezone.utc)).total_seconds()) // 60 + 1
+        raise AuthError("locked", f"حساب موقتاً قفل است. {left} دقیقه دیگر تلاش کنید.", status=429)
+    if not verify_password(password, identity.password_hash):
+        identity.failed_attempts = (identity.failed_attempts or 0) + 1
+        await session.flush()
+        if app is not None:
+            await _bump_rate(app, f"email:{normalize_email(email)}", EMAIL_MAX_ATTEMPTS,
+                             EMAIL_LOCK_MINUTES * 60)
+        raise AuthError("bad_credentials", "ایمیل یا رمز عبور اشتباه است.")
+    identity.failed_attempts = 0
+    identity.locked_until = None
+    identity.last_login_at = datetime.now(timezone.utc)
+    await session.flush()
+    user = await session.get(User, identity.user_id)
+    if user is None:
+        raise AuthError("not_found", "حساب یافت نشد.")
+    return user
+
+# =====================================================================================
+# rate limiting (Redis)
+# =====================================================================================
+
+_RATE_PREFIX = "kara:auth:fail:"
+
+
+async def _bump_rate(app: App, bucket: str, limit: int, window: int) -> int:
+    """Count the failures in the window and return the new count (0 when Redis is absent)."""
+    if app is None or app.redis is None:
+        return 0
+    try:
+        key = f"{_RATE_PREFIX}{bucket}"
+        count = await app.redis.incr(key)
+        if count == 1:
+            await app.redis.expire(key, window)
+        return int(count)
+    except Exception:
+        return 0
+
+
+async def _rate_state(app: App, bucket: str, window: int) -> tuple[int, int]:
+    """Return (count, seconds left) for the bucket."""
+    if app is None or app.redis is None:
+        return 0, 0
+    try:
+        key = f"{_RATE_PREFIX}{bucket}"
+        count = int(await app.redis.get(key) or 0)
+        ttl = int(await app.redis.ttl(key) or 0)
+        return count, max(ttl, 0)
+    except Exception:
+        return 0, 0

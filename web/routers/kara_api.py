@@ -385,6 +385,82 @@ async def _google_subject(id_token: str) -> str | None:
         return None
 
 
+# =====================================================================================
+# auth — email + password
+# =====================================================================================
+
+@router.post("/auth/email/register")
+async def auth_email_register(payload: dict[str, Any],
+                               session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """Create an account with an email address and a password."""
+    app = get_app()
+    email = kara_auth.normalize_email(str(payload.get("email") or ""))
+    password = str(payload.get("password") or "")
+    name = str(payload.get("name") or "").strip()
+
+    problem = kara_auth.validate_email(email)
+    if problem:
+        raise _err(400, "bad_email", problem)
+    problem = kara_auth.validate_password(password)
+    if problem:
+        raise _err(400, "bad_password", problem)
+
+    existing = await kara_auth.find_email_identity(session, email)
+    if existing is not None:
+        raise _err(409, "email_taken", "این ایمیل قبلاً ثبت شده است. وارد شوید.")
+
+    user = await kara_auth.create_email_user(session, email, password, name)
+    await session.commit()
+    issued = _codec().issue(user.id, "user")
+    return {
+        "token": issued.token,
+        "expires_at": issued.expires_at.isoformat(),
+        "user": _user_json(user),
+    }
+
+
+@router.post("/auth/email/login")
+async def auth_email_login(payload: dict[str, Any],
+                            session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """Sign in with an email address and a password."""
+    app = get_app()
+    email = kara_auth.normalize_email(str(payload.get("email") or ""))
+    password = str(payload.get("password") or "")
+    if not email or not password:
+        raise _err(400, "empty", "ایمیل و رمز عبور را وارد کنید.")
+
+    try:
+        user = await kara_auth.email_login(session, email, password, app=app)
+    except kara_auth.AuthError as exc:
+        raise _err(exc.status, exc.code, exc.message) from exc
+    await session.commit()
+    issued = _codec().issue(user.id, "user")
+    return {
+        "token": issued.token,
+        "expires_at": issued.expires_at.isoformat(),
+        "user": _user_json(user),
+    }
+
+
+@router.post("/auth/email/password")
+async def auth_email_password(payload: dict[str, Any],
+                               session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """Change the password of an email account (the old password is required)."""
+    email = kara_auth.normalize_email(str(payload.get("email") or ""))
+    old = str(payload.get("current_password") or "")
+    new = str(payload.get("password") or "")
+    problem = kara_auth.validate_password(new)
+    if problem:
+        raise _err(400, "bad_password", problem)
+    try:
+        user = await kara_auth.email_login(session, email, old)
+    except kara_auth.AuthError as exc:
+        raise _err(exc.status, exc.code, exc.message) from exc
+    await kara_auth.set_email_password(session, email, new)
+    await session.commit()
+    return {"ok": True, "user": _user_json(user)}
+
+
 @router.post("/auth/logout")
 async def auth_logout(user: User = Depends(current_user)) -> dict[str, Any]:
     return {"ok": True}
@@ -668,6 +744,7 @@ async def vpn_buy(payload: dict[str, Any], user: User = Depends(current_user),
     The money path is the website's own checkout (`web.services.checkout.buy_vpn`), so the app, the
     website and the Telegram bot all write the same invoice / transaction / service rows.
     """
+    await _require_license()
     try:
         plan_id = int(payload.get("plan_id"))
     except (TypeError, ValueError) as exc:
@@ -720,6 +797,7 @@ async def vpn_buy(payload: dict[str, Any], user: User = Depends(current_user),
 async def vpn_renew(payload: dict[str, Any], user: User = Depends(current_user),
                      session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
     """Renew a VPN service. With a `service_id` that exact service is renewed; otherwise the newest one."""
+    await _require_license()
     app = get_app()
     try:
         plan_id = int(payload.get("plan_id"))
@@ -2210,6 +2288,7 @@ async def admin_settings_get(session: AsyncSession = Depends(get_session),
         K.KARA_MAINTENANCE, K.KARA_APP_VERSION, K.KARA_SERVER_VERSION,
         K.ZARINPAL_ENABLED, K.ZARINPAL_SANDBOX, K.CUBEPAY_ENABLED, K.NOWPAYMENTS_ENABLED,
         K.NOWPAYMENTS_CURRENCIES, K.CARD_ENABLED, K.AI_ENABLED, K.AI_MODEL, K.AI_BASE_URL, K.USD_RATE,
+        K.LICENSE_SELLER_CONTACT, K.LICENSE_PRICE, K.LICENSE_DAYS,
     ]
     data: dict[str, Any] = {}
     for key in keys:
@@ -2419,3 +2498,385 @@ async def admin_audit(session: AsyncSession = Depends(get_session),
             for r in rows
         ]
     }
+
+
+# =====================================================================================
+# bot license — the customer sees and renews the bot's license from inside the app
+# =====================================================================================
+
+LICENSE_NEEDED = "برای استفاده از بخش‌های فروش باید لایسنس ربات را تهیه کنید."
+
+
+async def _license_state() -> dict[str, Any]:
+    """The whole license state, as the app shows it."""
+    from app.services.kara import license as license_svc
+
+    return await license_svc.payload(get_app())
+
+
+async def _require_license() -> None:
+    """The bot's selling sections need an active license.
+
+    The customer's own shop (their own products) stays open without one — that is the point of
+    the independent selling path.
+    """
+    from app.services import botlicense as bl
+    from app.services.kara import license as license_svc
+
+    status = await bl.status(get_app())
+    if status.active:
+        return
+    raise _err(402, "license_needed", license_svc.REASONS.get(status.reason) or LICENSE_NEEDED)
+
+
+@router.get("/license/status")
+async def license_status() -> dict[str, Any]:
+    """The license of this bot: active / expired, expiry date, remaining days, seller's contact.
+
+    Open on purpose: the customer must see that the license has ended even before signing in.
+    """
+    return {"license": await _license_state()}
+
+
+@router.post("/license/activate")
+async def license_activate(payload: dict[str, Any],
+                           session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """Enter a license code and activate it from inside the app (same code path as the bot)."""
+    from app.services import botlicense as bl
+    from app.services.kara import license as license_svc
+
+    code = str(payload.get("code") or "").strip()
+    if not code:
+        raise _err(400, "invalid", "کد لایسنس را وارد کنید.")
+    try:
+        state = await license_svc.activate(get_app(), session, code)
+    except bl.BotLicenseError as exc:
+        message = license_svc.ERRORS.get(exc.reason, "کد لایسنس معتبر نیست.")
+        raise _err(400, exc.reason or "invalid", message) from exc
+    return {"ok": True, "license": state, "message": "لایسنس با موفقیت فعال شد."}
+
+
+@router.post("/license/check")
+async def license_check() -> dict[str, Any]:
+    """Ask the seller's license server whether the license is still valid (and refresh the state)."""
+    from app.services import botlicense as bl
+
+    app = get_app()
+    try:
+        await bl.online_check(app)
+    except bl.BotLicenseError:
+        pass
+    return {"license": await _license_state()}
+
+
+# =====================================================================================
+# shop — the customer sells their own products (e.g. a VPN config) from inside the app,
+# with or without a bot license. Everything lives in the shared database.
+# =====================================================================================
+
+@router.get("/shop/categories")
+async def shop_categories(session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """The categories of the app's own shop (the products the customer added)."""
+    from app.services import virtual as vs
+
+    rows = await vs.shop_categories(session)
+    return {
+        "items": [
+            {"id": row.id, "title": row.title, "description": row.description or "", "icon": row.icon or ""}
+            for row in rows
+        ]
+    }
+
+
+@router.get("/shop/products")
+async def shop_products(category_id: int = 0, session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """The products of one category."""
+    from app.services import virtual as vs
+
+    try:
+        cid = int(category_id)
+    except (TypeError, ValueError):
+        cid = 0
+    if cid <= 0:
+        raise _err(400, "bad_category", "دسته‌بندی انتخاب نشده است.")
+    rows = await vs.shop_products(session, cid)
+    return {"items": [_virtual_product_json(p) for p in rows]}
+
+
+@router.get("/shop/products/{product_id:int}")
+async def shop_product_detail(product_id: int, session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    from app.services import virtual as vs
+
+    product = await vs.sellable(session, product_id)
+    if product is None:
+        raise _err(404, "not_found", "این محصول در دسترس نیست.")
+    data = _virtual_product_json(product)
+    data["input_prompt"] = vs.input_prompt(product)
+    return data
+
+
+@router.post("/shop/buy")
+async def shop_buy(payload: dict[str, Any], user: User = Depends(current_user),
+                   session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """Buy one of the customer's own products with the wallet (the order waits for delivery)."""
+    from app.services import virtual as vs
+    from app.services.purchase import DiscountError, InsufficientBalance, quote_price
+
+    app = get_app()
+    try:
+        product_id = int(payload.get("product_id"))
+    except (TypeError, ValueError) as exc:
+        raise _err(400, "bad_product", "محصول انتخاب نشده است.") from exc
+    product = await vs.sellable(session, product_id)
+    if product is None:
+        raise _err(404, "not_found", "این محصول در دسترس نیست.")
+    if not vs.in_stock(product):
+        raise _err(409, "sold_out", "موجودی این محصول تمام شده است.")
+    customer_input = str(payload.get("customer_input") or "").strip()[: vs.INPUT_MAX] or None
+    prompt = vs.input_prompt(product)
+    if prompt and not customer_input:
+        raise _err(400, "input_required", prompt)
+    code = str(payload.get("code") or "").strip() or None
+    try:
+        quote = await quote_price(session, user_id=user.id, kind=vs.KIND, base_price=product.price, code=code)
+    except DiscountError as exc:
+        raise _err(400, exc.reason, "کد تخفیف معتبر نیست.") from exc
+    try:
+        service, result = await vs.place_order(
+            session, app, user_id=user.id, product_id=product.id, quote=quote, customer_input=customer_input
+        )
+    except vs.VirtualError as exc:
+        raise _err(409, exc.reason, "این محصول در دسترس نیست.") from exc
+    except InsufficientBalance as exc:
+        raise _err(402, "insufficient", "موجودی کیف‌پول کافی نیست.") from exc
+    await session.commit()
+    return {
+        "ok": True,
+        "service_id": service.id,
+        "invoice_code": result.invoice.code,
+        "amount": quote.final_price,
+        "status": service.status,
+        "message": "سفارش شما ثبت شد و پس از آماده‌سازی تحویل داده می‌شود.",
+    }
+
+
+@router.get("/shop/my-orders")
+async def shop_my_orders(user: User = Depends(current_user),
+                         session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """The virtual orders of the signed-in user (status + what was delivered)."""
+    from app.db.models import VirtualOrder
+
+    rows = (
+        await session.execute(
+            select(Service).where(Service.user_id == user.id, Service.kind == ProductKind.VIRTUAL.value)
+            .order_by(Service.id.desc()).limit(50)
+        )
+    ).scalars().all()
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        order = await session.get(VirtualOrder, row.id)
+        items.append({
+            "id": row.id,
+            "title": row.title,
+            "status": row.status,
+            "price": row.price,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "input": order.customer_input if order else None,
+            "delivery": order.delivery_text if order else None,
+            "delivered_at": order.delivered_at.isoformat() if order and order.delivered_at else None,
+            "reject_reason": order.reject_reason if order else None,
+        })
+    return {"items": items}
+
+
+# ---- the customer's own products (admin side): they sell without the Telegram bot ----
+
+def _virtual_product_json(product: Product) -> dict[str, Any]:
+    specs = product.specs or {}
+    return {
+        "id": product.id,
+        "title": product.title,
+        "description": product.description or "",
+        "price": product.price,
+        "category_id": product.category_id,
+        "days": product.days,
+        "stock": product.stock,
+        "is_active": product.is_active,
+        "input_prompt": str(specs.get("input_prompt") or ""),
+        "specs": specs,
+    }
+
+
+@router.get("/admin/shop/products")
+async def admin_shop_products(session: AsyncSession = Depends(get_session),
+                               _auth=Depends(current_admin)) -> dict[str, Any]:
+    """Every virtual product of this installation (the customer's own products)."""
+    rows = (
+        await session.execute(
+            select(Product).where(Product.kind == ProductKind.VIRTUAL.value).order_by(Product.id.desc())
+        )
+    ).scalars().all()
+    cats = (
+        await session.execute(
+            select(Category).where(Category.kind == ProductKind.VIRTUAL.value).order_by(Category.id)
+        )
+    ).scalars().all()
+    return {
+        "items": [_virtual_product_json(p) for p in rows],
+        "categories": [{"id": c.id, "title": c.title, "is_active": c.is_active} for c in cats],
+    }
+
+
+@router.post("/admin/shop/products")
+async def admin_shop_save_product(payload: dict[str, Any], session: AsyncSession = Depends(get_session),
+                                  auth=Depends(current_admin)) -> dict[str, Any]:
+    """Create or update one of the customer's own products (e.g. a VPN config)."""
+    admin, _row = auth
+    data = payload.get("product") if isinstance(payload.get("product"), dict) else payload
+    title = str(data.get("title") or "").strip()[:64]
+    if not title:
+        raise _err(400, "bad_title", "عنوان محصول را وارد کنید.")
+    price = _money(data.get("price"))
+    if price < 0:
+        raise _err(400, "bad_price", "قیمت نامعتبر است.")
+    product_id = _money(data.get("id"))
+    product = await session.get(Product, product_id) if product_id else None
+    if product is not None and product.kind != ProductKind.VIRTUAL.value:
+        raise _err(400, "bad_kind", "این محصول یک محصول مجازی نیست.")
+    category_id = _money(data.get("category_id")) or None
+    if category_id:
+        category = await session.get(Category, category_id)
+        if category is None or category.kind != ProductKind.VIRTUAL.value:
+            raise _err(400, "bad_category", "دسته‌بندی نامعتبر است.")
+    else:
+        category = None
+    specs = data.get("specs") if isinstance(data.get("specs"), dict) else {}
+    prompt = str(data.get("input_prompt") or specs.get("input_prompt") or "").strip()[:300]
+    specs = {**specs, "input_prompt": prompt}
+    stock_raw = data.get("stock")
+    stock = None if stock_raw in (None, "", -1, "-1") else max(0, _money(stock_raw))
+    days = max(0, _money(data.get("days")))
+    if product is None:
+        product = Product(
+            kind=ProductKind.VIRTUAL.value, category_id=category_id, title=title,
+            description=str(data.get("description") or "")[:2000], price=price,
+            data_gb=0, days=days, user_limit=0, panel_id=None, specs=specs, stock=stock,
+            sort_order=_money(data.get("sort_order")), is_active=bool(data.get("is_active", True)),
+        )
+        session.add(product)
+    else:
+        product.category_id = category_id
+        product.title = title
+        product.description = str(data.get("description") or "")[:2000]
+        product.price = price
+        product.days = days
+        product.specs = specs
+        product.stock = stock
+        product.is_active = bool(data.get("is_active", True))
+    await session.flush()
+    await audit(session, admin.user_id, "shop.product.save", target_type="product",
+                target_id=str(product.id), detail=title[:200])
+    await session.commit()
+    return {"ok": True, "product": _virtual_product_json(product)}
+
+
+@router.post("/admin/shop/categories")
+async def admin_shop_save_category(payload: dict[str, Any], session: AsyncSession = Depends(get_session),
+                                    auth=Depends(current_admin)) -> dict[str, Any]:
+    """Create or update a category of the customer's own products."""
+    admin, _row = auth
+    data = payload.get("category") if isinstance(payload.get("category"), dict) else payload
+    title = str(data.get("title") or "").strip()[:64]
+    if not title:
+        raise _err(400, "bad_title", "عنوان دسته‌بندی را وارد کنید.")
+    category_id = _money(data.get("id"))
+    category = await session.get(Category, category_id) if category_id else None
+    if category is not None and category.kind != ProductKind.VIRTUAL.value:
+        raise _err(400, "bad_kind", "این دسته‌بندی متعلق به محصولات دیگری است.")
+    if category is None:
+        category = Category(kind=ProductKind.VIRTUAL.value, title=title, description="",
+                            icon=str(data.get("icon") or "")[:16] or None, panel_id=None,
+                            test_enabled=False, test_modes=[], is_featured=False,
+                            sort_order=_money(data.get("sort_order")), is_active=bool(data.get("is_active", True)))
+        session.add(category)
+    else:
+        category.title = title
+        category.description = str(data.get("description") or "")[:1000]
+        category.is_active = bool(data.get("is_active", True))
+    await session.flush()
+    await audit(session, admin.user_id, "shop.category.save", target_type="category",
+                target_id=str(category.id), detail=title[:200])
+    await session.commit()
+    return {"ok": True, "category": {"id": category.id, "title": category.title, "is_active": category.is_active}}
+
+
+@router.get("/admin/shop/orders")
+async def admin_shop_orders(session: AsyncSession = Depends(get_session),
+                            _auth=Depends(current_admin)) -> dict[str, Any]:
+    """The virtual orders waiting for delivery (the customer's own shop)."""
+    from app.db.models import VirtualOrder
+
+    rows = (
+        await session.execute(
+            select(Service).where(Service.kind == ProductKind.VIRTUAL.value)
+            .order_by(Service.id.desc()).limit(100)
+        )
+    ).scalars().all()
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        order = await session.get(VirtualOrder, row.id)
+        buyer = await session.get(User, row.user_id)
+        items.append({
+            "id": row.id,
+            "user_id": row.user_id,
+            "buyer": (buyer.full_name or buyer.username or "") if buyer else "",
+            "buyer_username": buyer.username if buyer else None,
+            "title": row.title,
+            "status": row.status,
+            "price": row.price,
+            "input": order.customer_input if order else None,
+            "delivery": order.delivery_text if order else None,
+            "reject_reason": order.reject_reason if order else None,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        })
+    return {"items": items}
+
+
+@router.post("/admin/shop/orders/{service_id:int}/deliver")
+async def admin_shop_deliver(service_id: int, payload: dict[str, Any],
+                              session: AsyncSession = Depends(get_session),
+                              auth=Depends(current_admin)) -> dict[str, Any]:
+    """Deliver a waiting order (the config, the account, the note…)."""
+    from app.services import virtual as vs
+
+    admin, _row = auth
+    text = str(payload.get("text") or "").strip()
+    if not text:
+        raise _err(400, "empty", "متن تحویلی را وارد کنید.")
+    try:
+        service, first = await vs.deliver(session, service_id, text, admin.user_id)
+    except vs.VirtualError as exc:
+        raise _err(409, exc.reason, "این سفارش قابل تحویل نیست.") from exc
+    await audit(session, admin.user_id, "shop.order.deliver", target_type="service",
+                target_id=str(service_id), detail=text[:200])
+    await session.commit()
+    return {"ok": True, "service_id": service.id, "status": service.status, "first": first}
+
+
+@router.post("/admin/shop/orders/{service_id:int}/reject")
+async def admin_shop_reject(service_id: int, payload: dict[str, Any],
+                             session: AsyncSession = Depends(get_session),
+                             auth=Depends(current_admin)) -> dict[str, Any]:
+    """Reject a waiting order: the buyer is refunded and the stock is released."""
+    from app.services import virtual as vs
+
+    admin, _row = auth
+    reason = str(payload.get("reason") or "").strip()[:300] or "رد سفارش توسط مدیر"
+    try:
+        service, refunded = await vs.reject(session, service_id, reason, admin.user_id)
+    except vs.VirtualError as exc:
+        raise _err(409, exc.reason, "این سفارش قابل رد کردن نیست.") from exc
+    await audit(session, admin.user_id, "shop.order.reject", target_type="service",
+                target_id=str(service_id), detail=reason[:200])
+    await session.commit()
+    return {"ok": True, "service_id": service.id, "refunded": refunded, "status": service.status}
