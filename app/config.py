@@ -37,8 +37,8 @@ class Settings(BaseSettings):
     # ---- PostgreSQL ----
     postgres_host: str = "postgres"
     postgres_port: int = 5432
-    postgres_db: str = "vipbot"
-    postgres_user: str = "vipbot"
+    postgres_db: str = "kara"
+    postgres_user: str = "kara"
     postgres_password: SecretStr
 
     # ---- Redis ----
@@ -65,7 +65,7 @@ class Settings(BaseSettings):
     license_vendor_bot: str | None = None  # the seller's bot username (written by the installer)
     # Project source as seen in the container (read-only bind mount; packages and update checks use it)
     source_dir: str = "/app/source"
-    control_dir: str = "/app/control"  # requests to the host updater (vipbot agent) and its status
+    control_dir: str = "/app/control"  # requests to the host updater (kara agent) and its status
     # True for a bot hosted on the seller's server (a managed tenant): it has no host agent of its own,
     # so host-level actions (restart, update) are routed to the provider instead of a local agent.
     managed: bool = False

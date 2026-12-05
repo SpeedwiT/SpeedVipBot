@@ -1,4 +1,4 @@
-"""Server CLI `scripts/vipbot`: driven through its numeric menus with stub binaries (no real Docker).
+"""Server CLI `scripts/kara`: driven through its numeric menus with stub binaries (no real Docker).
 
 `docker`, `curl`, `apt-get` and `systemctl` are replaced by small stub programs on PATH that log
 their arguments and print canned output. The fake `docker` also emulates the app's backup tool
@@ -26,7 +26,7 @@ import pytest
 from cryptography.fernet import Fernet
 
 ROOT = Path(__file__).resolve().parents[1]
-VIPBOT = ROOT / "scripts" / "vipbot"
+VIPBOT = ROOT / "scripts" / "kara"
 INSTALL = ROOT / "install.sh"
 
 OLD_TOKEN = "123456789:AAEexampleTokenForTestsOnly0123456789"
@@ -385,7 +385,7 @@ class Cli:
         self.env_file = project / ".env"
 
     def run(self, *args: str, input: str = "", env: dict[str, str] | None = None, script: Path = VIPBOT):
-        # Never touch the real /usr/local/bin/vipbot from tests (update re-links the CLI).
+        # Never touch the real /usr/local/bin/kara from tests (update re-links the CLI).
         env = {"VIPBOT_BIN_DIR": str(self.base / "bin-default"), **(env or {})}
         full_env = base_env(self.base, self.stubs, self.state, VIPBOT_DIR=str(self.project), **env)
         return subprocess.run(
@@ -427,7 +427,7 @@ def write_project(project: Path) -> None:
     (project / "migrations" / "versions").mkdir(parents=True)
     (project / "migrations" / "versions" / "0001_initial.py").write_text("revision = '0001'\n")
     (project / "scripts").mkdir()
-    shutil.copy(VIPBOT, project / "scripts" / "vipbot")
+    shutil.copy(VIPBOT, project / "scripts" / "kara")
     shutil.copy(ROOT / "docker-compose.yml", project / "docker-compose.yml")
     shutil.copy(ROOT / "app" / "__init__.py", project / "app" / "__init__.py")
     shutil.copy(ROOT / ".gitignore", project / ".gitignore")
@@ -442,7 +442,7 @@ def write_project(project: Path) -> None:
     for line in (ROOT / ".env.example").read_text().splitlines():
         key = line.partition("=")[0]
         lines.append(f"{key}={values[key]}" if "=" in line and key in values else line)
-    lines.append("# custom line kept by vipbot")
+    lines.append("# custom line kept by kara")
     lines.append("export CUSTOM_FLAG=\"keep me\"  ")
     env_file = project / ".env"
     env_file.write_text("\n".join(lines) + "\n")
@@ -561,9 +561,9 @@ def test_project_dir_is_found_through_the_symlink(cli: Cli) -> None:
     scripts = cli.project / "scripts"
     bindir = cli.base / "bin"
     bindir.mkdir()
-    (bindir / "vipbot").symlink_to(scripts / "vipbot")
+    (bindir / "kara").symlink_to(scripts / "kara")
     env = base_env(cli.base, cli.stubs, cli.state)
-    result = subprocess.run([str(bindir / "vipbot"), "help"], capture_output=True, text=True, env=env)
+    result = subprocess.run([str(bindir / "kara"), "help"], capture_output=True, text=True, env=env)
     assert result.returncode == 0, result.stderr
     assert f"Project directory: {cli.project}" in result.stdout
 
@@ -753,7 +753,7 @@ def test_status_reports_every_section(cli: Cli) -> None:
     redis_args = json.loads((cli.state / "redis_args.json").read_text())
     assert redis_args == ["redis-cli", "--no-auth-warning", "-a", "se$cret pass", "-n", "1", "GET",
                           "vipbot:worker:heartbeat"]
-    assert ["exec", "-T", "postgres", "psql", "-U", "vipbot", "-d", "vipbot", "-Atc",
+    assert ["exec", "-T", "postgres", "psql", "-U", "kara", "-d", "kara", "-Atc",
             "select pg_size_pretty(pg_database_size(current_database()))"] in cli.compose()
 
 
@@ -792,7 +792,7 @@ def test_backup_menu_and_create_with_the_app_tool(cli: Cli) -> None:
     assert f"Backup created: {backup}" in out
     assert "OK /app/backups" not in out  # the machine-readable line is not shown
     # the bot runs: the tool is executed in it as the app user
-    assert ["exec", "-T", "-u", "vipbot", "bot", *TOOL, "create", "--source", "cli"] in cli.compose()
+    assert ["exec", "-T", "-u", "kara", "bot", *TOOL, "create", "--source", "cli"] in cli.compose()
     assert stat.S_IMODE(cli.backups.stat().st_mode) == 0o750
 
 
@@ -827,7 +827,7 @@ def test_backup_send_and_failure(cli: Cli) -> None:
 def test_list_backups_shows_full_and_old_dumps(cli: Cli) -> None:
     result = cli.run(input="2\n3\n\n0\n0\n")
     assert "No backups found" in result.stdout
-    old = cli.backups / "vipbot-20250101-000000.sql.gz"
+    old = cli.backups / "kara-20250101-000000.sql.gz"
     cli.backups.mkdir()
     old.write_bytes(gzip.compress(b"-- PostgreSQL database dump\n"))
     os.utime(old, (time.time() - 3600, time.time() - 3600))
@@ -861,7 +861,7 @@ def test_restore_full_backup(cli: Cli) -> None:
     assert "REPLACES ALL current data" in out
     assert cli.restored() == [f"/app/backups/{newest.name}"]
     calls = cli.compose()
-    safety = ["exec", "-T", "-u", "vipbot", "bot", *TOOL, "create", "--source", "cli"]
+    safety = ["exec", "-T", "-u", "kara", "bot", *TOOL, "create", "--source", "cli"]
     stop = ["stop", "bot", "worker"]
     db_up = ["up", "-d", "--wait", "postgres", "redis"]
     restore = ["run", "--rm", "--no-deps", "-T", "bot", *TOOL, "restore", f"/app/backups/{newest.name}", "--yes"]
@@ -883,11 +883,11 @@ def test_restore_refuses_invalid_backup(cli: Cli) -> None:
 def test_restore_old_sql_dump(cli: Cli) -> None:
     dump = "--\n-- PostgreSQL database dump\n--\nSELECT 1;\n"
     (cli.backups).mkdir()
-    (cli.backups / "vipbot-20250101-000000.sql.gz").write_bytes(gzip.compress(dump.encode()))
-    result = cli.run("restore", "vipbot-20250101-000000.sql.gz", "--yes")
+    (cli.backups / "kara-20250101-000000.sql.gz").write_bytes(gzip.compress(dump.encode()))
+    result = cli.run("restore", "kara-20250101-000000.sql.gz", "--yes")
     assert result.returncode == 0, result.stdout
     assert (cli.state / "restored.sql").read_text() == dump
-    assert ["exec", "-T", "postgres", "psql", "-U", "vipbot", "-d", "vipbot", "-v", "ON_ERROR_STOP=1",
+    assert ["exec", "-T", "postgres", "psql", "-U", "kara", "-d", "kara", "-v", "ON_ERROR_STOP=1",
             "--single-transaction", "-q"] in cli.compose()
     assert ["up", "-d", "bot", "worker"] in cli.compose()
 
@@ -927,7 +927,7 @@ def test_import_from_path_then_not_now(cli: Cli) -> None:
     result = cli.run("import", str(std))
     assert result.returncode == 0
     assert len(backups_in(cli)) == 3
-    assert "Restore it with: vipbot restore speedvipbot-backup-" in result.stdout
+    assert "Restore it with: kara restore speedvipbot-backup-" in result.stdout
 
 
 def test_import_invalid_file_is_deleted(cli: Cli) -> None:
@@ -1062,7 +1062,7 @@ def test_uninstall_keeps_backups(cli: Cli) -> None:
     make_tool_backup(cli.backups / "speedvipbot-backup-20261001-100000.tar.gz")
     bindir = cli.base / "bin"
     bindir.mkdir()
-    (bindir / "vipbot").symlink_to(VIPBOT)
+    (bindir / "kara").symlink_to(VIPBOT)
     keep = cli.base / "kept-backups"
     env = {"VIPBOT_BIN_DIR": str(bindir), "VIPBOT_BACKUP_KEEP_DIR": str(keep)}
     result = cli.run(input="7\n1\n1\n", env=env)
@@ -1071,7 +1071,7 @@ def test_uninstall_keeps_backups(cli: Cli) -> None:
     assert ["down", "-v", "--rmi", "local", "--remove-orphans"] in cli.compose()
     assert ["image", "rm", "speedvipbot:latest"] in docker_calls(cli.state)
     assert not cli.project.exists()
-    assert not (bindir / "vipbot").is_symlink()
+    assert not (bindir / "kara").is_symlink()
     kept = sorted(p.name for p in keep.iterdir())
     assert len(kept) == 2  # the old backup + the final one
 
@@ -1107,14 +1107,14 @@ def test_update_installs_new_commits_and_restarts_the_cli(repo_cli: tuple[Cli, P
     assert git(cli.project, "rev-parse", "HEAD") == new_head
     assert "SpeedVipBot updated: v1.2.0" in out and "-> v1.0.1" in out
     calls = cli.compose()
-    backup = ["exec", "-T", "-u", "vipbot", "bot", *TOOL, "create", "--source", "cli"]
+    backup = ["exec", "-T", "-u", "kara", "bot", *TOOL, "create", "--source", "cli"]
     order = [backup, ["build"], ["up", "-d", "--remove-orphans"]]
     assert [c for c in calls if c in order] == order
     assert ["image", "prune", "-f"] in docker_calls(cli.state)
     assert "The bot and the worker are running." in out
     # the CLI symlink is re-installed and the updated CLI is started again
-    assert (bindir / "vipbot").resolve() == (cli.project / "scripts" / "vipbot").resolve()
-    assert "Restarting vipbot with the updated version" in out
+    assert (bindir / "kara").resolve() == (cli.project / "scripts" / "kara").resolve()
+    assert "Restarting kara with the updated version" in out
     assert out.count("SpeedVipBot control panel (v1.0.1)") == 1
     assert git(cli.project, "status", "--porcelain") == ""  # .env and backups/ are ignored
 
@@ -1166,7 +1166,7 @@ def test_update_with_local_changes_stash_or_discard(repo_cli: tuple[Cli, Path]) 
     result = cli.run(input="3\n1\n1\n0\n")
     assert result.returncode == 0, result.stdout
     assert "Local changes stashed" in result.stdout
-    assert "vipbot update" in git(cli.project, "stash", "list")
+    assert "kara update" in git(cli.project, "stash", "list")
     assert "1.0.1" in (cli.project / "app" / "__init__.py").read_text()
 
     push_update(pusher, "1.0.2")
@@ -1201,7 +1201,7 @@ def test_update_failure_rolls_back(repo_cli: tuple[Cli, Path]) -> None:
     assert "Rolling back to commit" in out
     assert git(cli.project, "rev-parse", "HEAD") == old_head
     assert "Rolled back to v1.2.0" in out
-    assert "Restarting vipbot" not in out
+    assert "Restarting kara" not in out
     assert cli.restored() == []  # no migrations ran: no database restore offered
 
 
@@ -1236,7 +1236,7 @@ def test_update_subcommand(repo_cli: tuple[Cli, Path]) -> None:
     assert result.returncode == 0, result.stdout
     assert git(cli.project, "rev-parse", "HEAD") == new_head
     assert ["up", "-d", "--remove-orphans"] in cli.compose()
-    assert "Restarting vipbot" not in result.stdout
+    assert "Restarting kara" not in result.stdout
 
     # --yes stashes local changes (never discards them) and rolls back automatically on failure
     push_update(pusher, "1.0.2")

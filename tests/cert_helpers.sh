@@ -1,13 +1,13 @@
 #!/bin/bash
-# Exercise the certificate helpers from scripts/vipbot against a real local TLS server.
+# Exercise the certificate helpers from scripts/kara against a real local TLS server.
 set -u
 pass=0; fail=0
 check() { if [[ $2 == "$3" ]]; then echo "ok   $1"; pass=$((pass+1)); else echo "FAIL $1: got [$2] want [$3]"; fail=$((fail+1)); fi; }
 
 # Pull in just the helpers (the script's top-level code needs a real install).
 tmp=$(mktemp -d)
-sed -n '/^# web_public_ip --/,/^# web_cert_report DOMAIN/p' scripts/vipbot > "$tmp/helpers.sh"
-sed -n '/^web_cert_report()/,/^}/p' scripts/vipbot >> "$tmp/helpers.sh"
+sed -n '/^# web_public_ip --/,/^# web_cert_report DOMAIN/p' scripts/kara > "$tmp/helpers.sh"
+sed -n '/^web_cert_report()/,/^}/p' scripts/kara >> "$tmp/helpers.sh"
 env_get() { printf '%s\n' "${2:-}"; }   # stubs for what the helpers read
 web_compose() { printf '%s\n' "$FAKE_CADDY_LOG"; }
 port_in_use() { return 1; }

@@ -1,4 +1,4 @@
-# Publishes port 80 for Caddy. Added by `vipbot web` ONLY when host port 80 is free, so a server whose
+# Publishes port 80 for Caddy. Added by `kara web` ONLY when host port 80 is free, so a server whose
 # :80 is already used by another service still gets HTTPS (Caddy then uses TLS-ALPN-01 on :443 alone).
 # When present, it also enables the ACME HTTP-01 challenge and the HTTP->HTTPS redirect.
 services:

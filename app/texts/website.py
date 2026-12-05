@@ -35,7 +35,7 @@ STATE_OFF = "⛔️ غیرفعال"
 STATE_VENDOR = "✅ فعال (سرور فروشنده)"
 NONE = "—"
 NOT_SET = "تنظیم نشده"
-INSTALL_DEFAULT = "vipbot web up"
+INSTALL_DEFAULT = "kara web up"
 
 # ---- buttons (kept short so they fit the inline keyboard) ----
 BTN_OPEN = "🌐 ورود به سایت"
@@ -193,10 +193,10 @@ MANAGED_ERRORS = {
 }
 BAD_TUNNEL = "توکن تونل نامعتبر است."
 NO_AGENT = ("برای مدیریت سایت از داخل ربات، ابتدا روی سرور این دستور را اجرا کنید:\n"
-            "<code>sudo vipbot agent setup</code>\n\n"
+            "<code>sudo kara agent setup</code>\n\n"
             "یا همهٔ کارها را مستقیم روی ترمینال انجام دهید:\n"
-            "<code>vipbot web up</code> ، <code>vipbot web domain &lt;دامنه&gt;</code> ، "
-            "<code>vipbot web port &lt;پورت&gt;</code> ، <code>vipbot web tunnel &lt;توکن&gt;</code>")
+            "<code>kara web up</code> ، <code>kara web domain &lt;دامنه&gt;</code> ، "
+            "<code>kara web port &lt;پورت&gt;</code> ، <code>kara web tunnel &lt;توکن&gt;</code>")
 DEPLOY_SENT = (
     "✅ درخواست به سرور ارسال شد.\n"
     "⏳ گرفتن گواهی SSL تا حدود ۲ دقیقه طول می‌کشد. نتیجه همین‌جا نمایش داده می‌شود؛ "
@@ -256,4 +256,4 @@ BUY_NEW_ADMIN = (
     "کاربر: {user} (<code>{uid}</code>)\n"
     "زمان: {when}"
 )
-NO_URL_YET = "هنوز آدرسی برای سایت ثبت نشده است. ابتدا روی سرور دستور «vipbot web up» را اجرا کنید."
+NO_URL_YET = "هنوز آدرسی برای سایت ثبت نشده است. ابتدا روی سرور دستور «kara web up» را اجرا کنید."

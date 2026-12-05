@@ -384,7 +384,7 @@ async def email_login(session: AsyncSession, email: str, password: str,
 # rate limiting (Redis)
 # =====================================================================================
 
-_RATE_PREFIX = "kara:auth:fail:"
+_RATE_PREFIX = "vipbot:auth:fail:"
 
 
 async def _bump_rate(app: App, bucket: str, limit: int, window: int) -> int:

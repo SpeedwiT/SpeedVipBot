@@ -99,7 +99,7 @@ async def notify_update_available(app, bot, current: str, latest: str, changes: 
 
 async def auto_check(ctx: dict[str, Any]) -> bool:
     """Ask the host agent to check for a new version every few hours; the answer is picked up by
-    update_watch, which notifies the admins. Needs the agent (`vipbot restart` installs it)."""
+    update_watch, which notifies the admins. Needs the agent (`kara restart` installs it)."""
     app = ctx["app"]
     if bl.is_vendor(app) or not updater.agent_installed(app) or updater.request_pending(app):
         return False

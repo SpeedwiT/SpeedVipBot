@@ -1,6 +1,6 @@
 """Admin: full restart of the bot (AdminCB section="restart").
 
-Recreates every container (bot, worker, database, Redis) through the host agent installed by `vipbot`
+Recreates every container (bot, worker, database, Redis) through the host agent installed by `kara`
 (the same one the updater and smart troubleshooting use). Super admins and creators only."""
 
 from __future__ import annotations

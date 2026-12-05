@@ -31,17 +31,17 @@ server within ~2 minutes. Until then the site shows a "license required" page. T
 
 ## Install & manage — from the server terminal
 
-Everything is driven by the `vipbot` tool that ships with the bot:
+Everything is driven by the `kara` tool that ships with the bot:
 
 ```bash
-vipbot web up                 # build & start the site (shares the bot's Postgres/Redis)
-vipbot web up --tls           # also start Caddy for automatic HTTPS (SITE_DOMAIN)
-vipbot web up --tunnel        # expose via a Cloudflare tunnel (no open ports, no cert)
-vipbot web domain shop.example.com [you@example.com]   # use a domain with an automatic certificate
-vipbot web port 8080          # change the exposed port
-vipbot web tunnel <cf-token>  # configure a Cloudflare tunnel
-vipbot web status             # show state and address
-vipbot web down               # stop the site (the bot keeps running)
+kara web up                 # build & start the site (shares the bot's Postgres/Redis)
+kara web up --tls           # also start Caddy for automatic HTTPS (SITE_DOMAIN)
+kara web up --tunnel        # expose via a Cloudflare tunnel (no open ports, no cert)
+kara web domain shop.example.com [you@example.com]   # use a domain with an automatic certificate
+kara web port 8080          # change the exposed port
+kara web tunnel <cf-token>  # configure a Cloudflare tunnel
+kara web status             # show state and address
+kara web down               # stop the site (the bot keeps running)
 ```
 
 Automatic HTTPS (Caddy) obtains the certificate with Let's Encrypt; it tries the HTTP-01 challenge on
@@ -49,7 +49,7 @@ port 80 and automatically falls back to TLS-ALPN-01 on port 443 when port 80 is 
 
 ## Install & manage — from inside the bot
 
-Open the bot's admin panel → **«وب‌سایت»**. After running `sudo vipbot agent setup` once on the server,
+Open the bot's admin panel → **«وب‌سایت»**. After running `sudo kara agent setup` once on the server,
 the bot can bring the site up/down, set the domain (with automatic certificate), change the port, or
 configure a Cloudflare tunnel — all without touching the terminal. The seller can also set the website
 license price and description there, and the admin entry code.

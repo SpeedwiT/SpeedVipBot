@@ -12,7 +12,7 @@
 #   BOT_TOKEN=... ADMIN_IDS=... ./install-host.sh --yes   # non-interactive
 #
 # Migrating a bot from a Docker server to this host:
-#   1) on the Docker server:  vipbot backup          (creates backups/speedvipbot-backup-*.tar.gz)
+#   1) on the Docker server:  kara backup          (creates backups/speedvipbot-backup-*.tar.gz)
 #   2) copy that file to this host
 #   3) here:  ./install-host.sh --restore /path/speedvipbot-backup-*.tar.gz
 set -Eeuo pipefail
@@ -85,8 +85,8 @@ info "Creating the virtualenv and installing dependencies …"
 VENV_PY="$APP_DIR/.venv/bin/python"
 
 # ---- 3) database + redis credentials --------------------------------------------------
-PG_DB=${POSTGRES_DB:-vipbot}
-PG_USER=${POSTGRES_USER:-vipbot}
+PG_DB=${POSTGRES_DB:-kara}
+PG_USER=${POSTGRES_USER:-kara}
 PG_PASS=${POSTGRES_PASSWORD:-$(rand_hex)}
 REDIS_PASS=${REDIS_PASSWORD:-$(rand_hex)}
 info "Setting up PostgreSQL role/database ($PG_USER / $PG_DB) …"

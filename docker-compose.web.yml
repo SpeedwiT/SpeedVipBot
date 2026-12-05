@@ -1,9 +1,9 @@
-# Optional website overlay for SpeedShop. Brought up by `vipbot web ...` alongside the bot stack
+# Optional website overlay for SpeedShop. Brought up by `kara web ...` alongside the bot stack
 # (same project `speedvipbot`, so it shares the bot's postgres/redis network).
 #
-#   vipbot web up                      # website only, reachable on WEB_PORT (default 8080)
-#   vipbot web up --tls                # website + Caddy automatic HTTPS for SITE_DOMAIN
-#   vipbot web up --tunnel             # website + Cloudflare tunnel (no open ports, no cert needed)
+#   kara web up                      # website only, reachable on WEB_PORT (default 8080)
+#   kara web up --tls                # website + Caddy automatic HTTPS for SITE_DOMAIN
+#   kara web up --tunnel             # website + Cloudflare tunnel (no open ports, no cert needed)
 #
 # Profiles keep Caddy / cloudflared off unless selected.
 

@@ -31,7 +31,7 @@ async def noop_glass_button(call: CallbackQuery) -> None:
 
 @router.callback_query()
 async def unknown_callback(call: CallbackQuery, state: FSMContext, app: App, session: AsyncSession, is_admin: bool = False) -> None:
-    # Logged so a button that unexpectedly leads back to the menu can be found in `vipbot logs bot`.
+    # Logged so a button that unexpectedly leads back to the menu can be found in `kara logs bot`.
     logger.info("Unhandled button %r from %s (state %s)", call.data, call.from_user.id, await state.get_state())
     with contextlib.suppress(TelegramAPIError):
         await call.answer(common.EXPIRED_BUTTON)

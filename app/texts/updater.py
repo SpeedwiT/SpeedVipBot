@@ -25,7 +25,7 @@ SECTION = (
 SOURCE_GIT = "گیت‌هاب (نسخه‌ی سازنده)"
 SOURCE_PACKAGE = "سرور لایسنس فروشنده"
 AGENT_OK = "✅ فعال"
-AGENT_MISSING = "⚠️ نصب نشده — روی سرور یک‌بار <code>sudo vipbot agent setup</code> (یا <code>sudo vipbot restart</code>) را بزنید؛ بعد دوباره امتحان کنید"
+AGENT_MISSING = "⚠️ نصب نشده — روی سرور یک‌بار <code>sudo kara agent setup</code> (یا <code>sudo kara restart</code>) را بزنید؛ بعد دوباره امتحان کنید"
 LAST_NONE = ""
 LAST_CHECK_NEW = (
     "\n🆕 <b>آپدیت جدید موجود است</b> ({at})\n"
@@ -40,7 +40,7 @@ CHANGE_LINE = "• {line}\n"
 CHECKING = "🔍 در حال بررسی آپدیت … (چند ثانیه)"
 NO_ANSWER = (
     "⏳ سرویس آپدیت روی سرور هنوز جواب نداده است. چند لحظه بعد «تازه‌سازی» را بزنید.\n"
-    "اگر جوابی نیامد، روی سرور <code>vipbot agent setup</code> را اجرا کنید."
+    "اگر جوابی نیامد، روی سرور <code>kara agent setup</code> را اجرا کنید."
 )
 CONFIRM = (
     "⬆️ <b>نصب آپدیت</b>\n\n"
@@ -54,13 +54,13 @@ STARTED = (
 )
 BUSY = "⏳ یک درخواست دیگر در حال انجام است؛ کمی صبر کنید."
 NOT_ALLOWED = "⛔️ آپدیت ربات فقط برای ادمین‌های اصلی (ADMIN_IDS) و سازنده است."
-WRITE_FAILED = "⚠️ نوشتن درخواست ممکن نشد (پوشه‌ی control). روی سرور یک بار <code>vipbot update</code> را بزنید."
+WRITE_FAILED = "⚠️ نوشتن درخواست ممکن نشد (پوشه‌ی control). روی سرور یک بار <code>kara update</code> را بزنید."
 DONE = "✅ <b>ربات با موفقیت آپدیت شد.</b>\n\nبیلد فعلی: <code>{build}</code>"
 FAILED = (
     "❌ <b>آپدیت انجام نشد</b> و ربات روی نسخه‌ی قبل باقی ماند.\n\n<pre>{message}</pre>\n"
     "جزئیات کامل: فایل control/update.log روی سرور."
 )
-TIMEOUT = "⚠️ از سرویس آپدیت سرور جوابی نیامد. روی سرور <code>vipbot agent setup</code> و سپس <code>vipbot update</code> را بزنید."
+TIMEOUT = "⚠️ از سرویس آپدیت سرور جوابی نیامد. روی سرور <code>kara agent setup</code> و سپس <code>kara update</code> را بزنید."
 
 # proactive notification after the bot restarts from an update
 UPDATED_NOTIFY = (

@@ -90,8 +90,8 @@ openssl rand -base64 32      # برای POSTGRES_PASSWORD و REDIS_PASSWORD
 cat > .env <<'EOF'
 BOT_TOKEN=1234567890:AAExxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ADMIN_IDS=111111111,222222222
-POSTGRES_DB=vipbot
-POSTGRES_USER=vipbot
+POSTGRES_DB=kara
+POSTGRES_USER=kara
 POSTGRES_PASSWORD=CHANGE_ME_RANDOM
 REDIS_PASSWORD=CHANGE_ME_RANDOM
 SECRET_KEY=CHANGE_ME_FERNET_KEY
@@ -176,8 +176,8 @@ sudo apt install -y postgresql redis-server
 sudo systemctl enable --now postgresql redis-server
 
 sudo -u postgres psql <<'SQL'
-CREATE USER vipbot WITH PASSWORD 'CHANGE_ME_RANDOM';
-CREATE DATABASE vipbot OWNER vipbot;
+CREATE USER kara WITH PASSWORD 'CHANGE_ME_RANDOM';
+CREATE DATABASE kara OWNER kara;
 SQL
 ```
 
@@ -625,10 +625,10 @@ settings: usd_rate_markup = 0
 
 ```bash
 # پشتیبان دستی
-docker compose exec -T postgres pg_dump -U vipbot vipbot | gzip > backup-$(date +%F).sql.gz
+docker compose exec -T postgres pg_dump -U kara kara | gzip > backup-$(date +%F).sql.gz
 
 # بازگردانی
-gunzip -c backup-2026-01-01.sql.gz | docker compose exec -T postgres psql -U vipbot vipbot
+gunzip -c backup-2026-01-01.sql.gz | docker compose exec -T postgres psql -U kara kara
 ```
 
 پشتیبان‌گیری خودکار (از پنل مدیریت → پشتیبان‌گیری):
@@ -688,7 +688,7 @@ ticket_new  ticket_reply  ad_new  ad_approved  ad_rejected  booking
 بررسی دستی پیامک‌های ارسال‌شده:
 
 ```bash
-docker compose exec postgres psql -U postgres -d speedvipbot \
+docker compose exec postgres psql -U postgres -d speedkara \
   -c "SELECT event, status, phone, sent_at FROM sms_messages ORDER BY id DESC LIMIT 20;"
 ```
 

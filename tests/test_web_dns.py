@@ -1,4 +1,4 @@
-"""The DNS-01 (busy-ports) web mode helpers in scripts/vipbot, without Docker."""
+"""The DNS-01 (busy-ports) web mode helpers in scripts/kara, without Docker."""
 
 from __future__ import annotations
 

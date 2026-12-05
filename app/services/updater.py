@@ -2,8 +2,8 @@
 
 * it writes `control/request.json` ({"id", "action": "check" | "update", "by"}) into the bind-mounted
   control directory;
-* systemd (a path unit) or cron runs `vipbot agent` on the host, which checks GitHub (seller) or the
-  seller's license server (customers), or runs the full `vipbot update` (backup, build, automatic
+* systemd (a path unit) or cron runs `kara agent` on the host, which checks GitHub (seller) or the
+  seller's license server (customers), or runs the full `kara update` (backup, build, automatic
   rollback), and writes `control/status.json`;
 * the bot shows the answer; after an update (the containers are recreated) the worker tells the admin
   who asked how it went (`K.UPDATE_PENDING`).
@@ -115,7 +115,7 @@ def request_pending(app: App) -> bool:
 
 
 async def send_request(app: App, action: str, by: int) -> str:
-    """Write a request for `vipbot agent`; returns its id. Raises OSError when the directory is not writable."""
+    """Write a request for `kara agent`; returns its id. Raises OSError when the directory is not writable."""
     if action not in ("check", "update"):
         raise ValueError(action)
     request_id = secrets.token_hex(6)
@@ -131,7 +131,7 @@ async def send_request(app: App, action: str, by: int) -> str:
 
 
 def send_restart(app: App, target: str) -> str:
-    """Ask `vipbot agent` to restart containers (target: "worker" | "all"); returns the request id.
+    """Ask `kara agent` to restart containers (target: "worker" | "all"); returns the request id.
 
     Unlike updates nothing is remembered in the settings: the troubleshooting screen reads the status itself.
     Raises OSError when the control directory is not writable."""
@@ -148,7 +148,7 @@ def send_restart(app: App, target: str) -> str:
 
 
 def send_web(app: App, cmd: str, arg: str = "", token: str = "") -> str:
-    """Ask `vipbot agent` to run a `vipbot web` command on the host (install/manage the website).
+    """Ask `kara agent` to run a `kara web` command on the host (install/manage the website).
 
     `cmd` is one of up|down|restart|status|cert|domain|dns|cf|port|tunnel; `arg` carries the domain/port/token and
     `token` carries a Cloudflare API token for `cf`. Returns the request id. Raises OSError when the control

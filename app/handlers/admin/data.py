@@ -868,7 +868,7 @@ async def cb_export_run(call: CallbackQuery, callback_data: DataCB, app: App, bo
     await session.commit()
     name, period_name = t.DATASET_NAMES[dataset], t.PERIOD_NAMES[period]
     progress = await render(call, app, t.EXPORT_PROGRESS, kb.back_to_home())
-    folder = Path(tempfile.mkdtemp(prefix="vipbot-export-"))
+    folder = Path(tempfile.mkdtemp(prefix="kara-export-"))
     try:
         try:
             result = await exporter.export_csv(app, dataset, period, folder)

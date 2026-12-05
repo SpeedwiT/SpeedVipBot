@@ -1,4 +1,4 @@
-"""The certificate helpers inside `scripts/vipbot`, run against real local TLS servers.
+"""The certificate helpers inside `scripts/kara`, run against real local TLS servers.
 
 These are the part that decides whether the admin is told "https works" or "the certificate was
 not issued", so they are exercised for real — a live handshake with openssl — rather than mocked:

@@ -500,7 +500,7 @@ WORKER_POLL = 3
 
 
 def _ask_agent(app: App, target: str) -> tuple[bool, str]:
-    """Have the host agent (installed by `vipbot`) restart containers."""
+    """Have the host agent (installed by `kara`) restart containers."""
     from app.services import updater
     from app.texts import diagnostics as t
 

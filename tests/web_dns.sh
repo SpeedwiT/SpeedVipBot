@@ -1,5 +1,5 @@
 #!/bin/bash
-# Test the DNS-01 web helpers from scripts/vipbot without Docker: web_set_dns writes the right env,
+# Test the DNS-01 web helpers from scripts/kara without Docker: web_set_dns writes the right env,
 # and the Caddyfile.dns / compose carry the DNS-01 directives.
 set -u
 pass=0; fail=0
@@ -13,7 +13,7 @@ env_set() { local k=$1 v=$2; sed -i "/^$k=/d" "$env_file"; printf '%s=%s\n' "$k"
 die() { echo "die: $*"; exit 3; }
 ok() { :; }; info() { :; }; warn() { :; }
 # pull the real web_set_dns
-sed -n '/^web_set_dns()/,/^}/p' scripts/vipbot > "$tmp/fn.sh"
+sed -n '/^web_set_dns()/,/^}/p' scripts/kara > "$tmp/fn.sh"
 # shellcheck disable=SC1090
 source "$tmp/fn.sh"
 

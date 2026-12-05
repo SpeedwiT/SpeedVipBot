@@ -10,7 +10,7 @@
 # It installs the prerequisites (ca-certificates, curl, git, openssl, gzip, Docker Engine + Compose),
 # configures a Docker Hub mirror when Docker Hub is blocked, downloads the bot, creates .env (asks for
 # the bot token, admin IDs and an optional OpenRouter key; generates passwords and keys), starts the
-# containers and installs the `vipbot` command. Running it again is safe: it updates the code and
+# containers and installs the `kara` command. Running it again is safe: it updates the code and
 # never overwrites existing secrets.
 #
 # Options (or environment variables):
@@ -30,7 +30,7 @@
 #                                  (space separated, default https://mirror.gcr.io)
 # Test-only:
 #   VIPBOT_ALLOW_NONROOT=1         skip the root check
-#   VIPBOT_BIN_DIR                 where the vipbot symlink is created (default /usr/local/bin)
+#   VIPBOT_BIN_DIR                 where the kara symlink is created (default /usr/local/bin)
 #   VIPBOT_TTY                     file that answers the questions instead of /dev/tty
 #   VIPBOT_DOCKER_DAEMON_JSON      Docker daemon config (default /etc/docker/daemon.json)
 #   VIPBOT_WAIT_INTERVAL           seconds between start-up checks (default 3)
@@ -737,7 +737,7 @@ fetch_package() {
   if [[ -e $INSTALL_DIR && ! -d $INSTALL_DIR ]]; then
     die "$INSTALL_DIR exists and is not a directory."
   fi
-  if [[ -d $INSTALL_DIR && -n $(ls -A -- "$INSTALL_DIR" 2>/dev/null) ]] && ! looks_like_vipbot; then
+  if [[ -d $INSTALL_DIR && -n $(ls -A -- "$INSTALL_DIR" 2>/dev/null) ]] && ! looks_like_kara; then
     die "$INSTALL_DIR already exists and is not a SpeedVipBot installation. Remove it or choose another directory with --dir."
   fi
   if [[ -d $INSTALL_DIR/.git ]]; then
@@ -831,7 +831,7 @@ setup_seller() {
 
 write_license_compose() {
   cat >"$INSTALL_DIR/docker-compose.license.yml" <<EOF
-# Seller only: publishes the license server; customers install from it (vipbot -> Settings changes it).
+# Seller only: publishes the license server; customers install from it (kara -> Settings changes it).
 services:
   bot:
     ports:
@@ -965,7 +965,7 @@ setup_openrouter() {
     done
   fi
   if [[ -z $key ]]; then
-    info "AI support stays off for now; enable it later with: vipbot -> Settings -> Change AI key."
+    info "AI support stays off for now; enable it later with: kara -> Settings -> Change AI key."
     return 0
   fi
   if [[ ! $key =~ ^[A-Za-z0-9._:-]{16,200}$ ]]; then
@@ -1055,7 +1055,7 @@ configure_env() {
   fi
   chmod 600 -- "$ENV_FILE"
   ok "Settings saved in $ENV_FILE (mode 600)."
-  # Backups (made in the bot, by the worker or with vipbot) live here; the containers see it as
+  # Backups (made in the bot, by the worker or with kara) live here; the containers see it as
   # /app/backups and run as uid 1000.
   mkdir -p -- "$INSTALL_DIR/backups"
   chmod 750 -- "$INSTALL_DIR/backups"
@@ -1063,7 +1063,7 @@ configure_env() {
     chown 1000:1000 -- "$INSTALL_DIR/backups" 2>/dev/null || true
   fi
   ok "Backups directory: $INSTALL_DIR/backups"
-  # Requests of the in-bot updater to `vipbot agent` (see scripts/vipbot) and its answers.
+  # Requests of the in-bot updater to `kara agent` (see scripts/kara) and its answers.
   mkdir -p -- "$INSTALL_DIR/control"
   chmod 750 -- "$INSTALL_DIR/control"
   if [[ $EUID -eq 0 ]]; then
@@ -1072,19 +1072,22 @@ configure_env() {
 }
 
 install_cli() {
-  step "Installing the vipbot command"
-  if [[ ! -f $INSTALL_DIR/scripts/vipbot ]]; then
-    die "scripts/vipbot is missing from the downloaded code."
+  step "Installing the kara command"
+  if [[ ! -f $INSTALL_DIR/scripts/kara ]]; then
+    die "scripts/kara is missing from the downloaded code."
   fi
-  chmod +x -- "$INSTALL_DIR/scripts/vipbot"
+  chmod +x -- "$INSTALL_DIR/scripts/kara"
   mkdir -p -- "$BIN_DIR"
-  ln -sfn -- "$INSTALL_DIR/scripts/vipbot" "$BIN_DIR/vipbot"
-  ok "Installed $BIN_DIR/vipbot"
+  ln -sfn -- "$INSTALL_DIR/scripts/kara" "$BIN_DIR/kara"
+  # The command used to be called `vipbot`. Keep it working as an alias so the
+  # scripts and habits of an existing install do not break.
+  ln -sfn -- "$INSTALL_DIR/scripts/kara" "$BIN_DIR/vipbot"
+  ok "Installed $BIN_DIR/kara"
   if [[ ${VIPBOT_SKIP_AGENT:-0} != 1 ]]; then
-    if VIPBOT_DIR="$INSTALL_DIR" VIPBOT_BIN_DIR="$BIN_DIR" bash "$INSTALL_DIR/scripts/vipbot" agent setup >/dev/null 2>&1 </dev/null; then
+    if VIPBOT_DIR="$INSTALL_DIR" VIPBOT_BIN_DIR="$BIN_DIR" bash "$INSTALL_DIR/scripts/kara" agent setup >/dev/null 2>&1 </dev/null; then
       ok "Installed the updater agent (in-bot updates from the admin panel)."
     else
-      warn "Could not install the updater agent; in-bot updates need: vipbot agent setup"
+      warn "Could not install the updater agent; in-bot updates need: kara agent setup"
     fi
   fi
 }
@@ -1100,9 +1103,9 @@ show_failure_logs() {
   warn "Last log lines of the migrations and the bot:"
   compose logs --no-color --tail=60 migrate bot </dev/null 2>&1 || true
   info ""
-  info "Common causes: a wrong bot token (vipbot -> Settings), no access to the Telegram API (the"
+  info "Common causes: a wrong bot token (kara -> Settings), no access to the Telegram API (the"
   info "server must be outside Iran), or Docker Hub being blocked (see the README, 'Troubleshooting')."
-  info "After fixing the cause, run the installer again or: vipbot restart"
+  info "After fixing the cause, run the installer again or: kara restart"
 }
 
 wait_for_bot() {
@@ -1141,7 +1144,7 @@ wait_for_bot() {
 start_stack() {
   step "Building and starting SpeedVipBot"
   if [[ ${VIPBOT_SKIP_START:-0} == 1 ]]; then
-    info "Skipping the start (VIPBOT_SKIP_START=1). Start it later with: vipbot restart"
+    info "Skipping the start (VIPBOT_SKIP_START=1). Start it later with: kara restart"
     return 0
   fi
   info "The first build downloads and builds the images; this can take a few minutes ..."
@@ -1184,7 +1187,7 @@ summary() {
   if [[ $STARTED == 1 ]]; then
     info " Status:     running"
   else
-    info " Status:     not started (start it with: vipbot restart)"
+    info " Status:     not started (start it with: kara restart)"
   fi
   cat <<EOF
 
@@ -1196,12 +1199,12 @@ Next steps:
     payment cards / gateways -> support group -> force-join channels -> emojis.
 
 Server control panel (English menu):
- vipbot                  status, backup & restore, update, live logs, settings, uninstall
- vipbot status           quick health report
- vipbot backup send      create a backup and send it to Telegram
- vipbot import <file>    add a backup file (path on this server or https:// URL)
- vipbot update           update to the latest version (with automatic rollback)
- vipbot logs bot         follow the bot logs (Ctrl+C to stop)
+ kara                  status, backup & restore, update, live logs, settings, uninstall
+ kara status           quick health report
+ kara backup send      create a backup and send it to Telegram
+ kara import <file>    add a backup file (path on this server or https:// URL)
+ kara update           update to the latest version (with automatic rollback)
+ kara logs bot         follow the bot logs (Ctrl+C to stop)
 
 Note: the server must be outside Iran, because the Telegram API is blocked there.
 EOF

@@ -20,8 +20,8 @@
 
 ```bash
 # روی سرور، به‌صورت root:
-git clone https://github.com/SpeedwiT/SpeedVipBot.git /opt/speedvipbot
-cd /opt/speedvipbot
+git clone https://github.com/SpeedwiT/SpeedVipBot.git /opt/speedkara
+cd /opt/speedkara
 sudo ./scripts/install-host.sh
 ```
 
@@ -46,7 +46,7 @@ journalctl -u speedvipbot-host-bot -f      # لاگ زنده
 ## به‌روزرسانی
 
 ```bash
-cd /opt/speedvipbot
+cd /opt/speedkara
 git pull
 .venv/bin/pip install -r requirements.txt
 set -a && . ./.env && set +a && .venv/bin/alembic upgrade head
@@ -58,7 +58,7 @@ systemctl restart speedvipbot-host-bot speedvipbot-host-worker
 ۱) روی **سرور داکری** (جایی که الان ربات اجراست) یک بکاپ کامل بگیر:
 
 ```bash
-vipbot backup
+kara backup
 # فایل در پوشهٔ backups/ ساخته می‌شود: speedvipbot-backup-YYYYMMDD-HHMMSS.tar.gz
 ```
 
@@ -71,8 +71,8 @@ scp backups/speedvipbot-backup-*.tar.gz root@HOST_IP:/root/
 ۳) روی **هاست جدید** نصب کن و همان لحظه دیتابیس را وارد کن:
 
 ```bash
-git clone https://github.com/SpeedwiT/SpeedVipBot.git /opt/speedvipbot
-cd /opt/speedvipbot
+git clone https://github.com/SpeedwiT/SpeedVipBot.git /opt/speedkara
+cd /opt/speedkara
 sudo ./scripts/install-host.sh --restore /root/speedvipbot-backup-*.tar.gz
 ```
 
@@ -81,7 +81,7 @@ sudo ./scripts/install-host.sh --restore /root/speedvipbot-backup-*.tar.gz
 
 > اگر قبلاً نصب کرده‌ای و فقط می‌خواهی دیتا را وارد کنی:
 > ```bash
-> cd /opt/speedvipbot && set -a && . ./.env && set +a
+> cd /opt/speedkara && set -a && . ./.env && set +a
 > .venv/bin/python -m app.tools.backup restore /path/backup.tar.gz --yes
 > systemctl restart speedvipbot-host-bot speedvipbot-host-worker
 > ```

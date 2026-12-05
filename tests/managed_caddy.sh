@@ -1,5 +1,5 @@
 #!/bin/bash
-# Drive the REAL managed_proxy_render + managed_web_alias from scripts/vipbot over fake mappings,
+# Drive the REAL managed_proxy_render + managed_web_alias from scripts/kara over fake mappings,
 # so the per-tenant routing config is tested without Docker (and cannot drift from the script).
 set -u
 pass=0; fail=0
@@ -8,8 +8,8 @@ hasnt() { if [[ "$2" != *"$3"* ]]; then echo "ok   $1"; pass=$((pass+1)); else e
 
 tmp=$(mktemp -d)
 # Pull the two real functions out of the script.
-sed -n '/^managed_web_alias()/,/^}/p' scripts/vipbot > "$tmp/fns.sh"
-sed -n '/^managed_proxy_render()/,/^}/p' scripts/vipbot >> "$tmp/fns.sh"
+sed -n '/^managed_web_alias()/,/^}/p' scripts/kara > "$tmp/fns.sh"
+sed -n '/^managed_proxy_render()/,/^}/p' scripts/kara >> "$tmp/fns.sh"
 env_get() { case $1 in ACME_EMAIL) printf 'seller@example.com\n' ;; *) printf '%s\n' "${2:-}" ;; esac; }
 MANAGED_PROXY_DIR="$tmp/proxy"; mkdir -p "$MANAGED_PROXY_DIR/sites"
 # shellcheck disable=SC1090

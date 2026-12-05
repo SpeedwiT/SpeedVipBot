@@ -1,7 +1,7 @@
 """Managed hosting control plane (seller side).
 
 The seller's bot can't run Docker itself (it lives in a container), so — exactly like the in-bot
-updater — it talks to the host agent (`vipbot agent`) through the bind-mounted control directory:
+updater — it talks to the host agent (`kara agent`) through the bind-mounted control directory:
 
     control/managed/jobs/<job>.json      a request the bot wrote (provision / start / stop / …)
     control/managed/results/<job>.json   the agent's outcome for that job
@@ -251,7 +251,7 @@ async def provision(app: App, managed: ManagedBot, *, by: int = 0) -> str:
 
 
 async def update(app: App, managed: ManagedBot, *, by: int = 0) -> str:
-    """Rebuild the tenant with the current image/template (picks up a new speedvipbot build)."""
+    """Rebuild the tenant with the current image/template (picks up a new speedkara build)."""
     managed.status = M.STATUS_PROVISIONING
     managed.desired = M.DESIRED_RUNNING
     managed.last_error = None

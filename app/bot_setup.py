@@ -67,7 +67,7 @@ logger = logging.getLogger(__name__)
 
 
 async def on_error(event: ErrorEvent, **data: object) -> bool:
-    """A handler failed: log it with the update (for `vipbot logs bot`) and tell the user instead of
+    """A handler failed: log it with the update (for `kara logs bot`) and tell the user instead of
     leaving the button spinning.
 
     For transient network errors we skip the user-facing 'try again' message too — the follow-up

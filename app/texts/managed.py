@@ -29,7 +29,7 @@ SECTION = (
 )
 SECTION_EMPTY = "هنوز رباتی میزبانی نشده است."
 AGENT_OK = "نصب و آماده ✅"
-AGENT_MISSING = "نصب نیست ❗️ (روی سرور: <code>sudo vipbot agent setup</code>)"
+AGENT_MISSING = "نصب نیست ❗️ (روی سرور: <code>sudo kara agent setup</code>)"
 
 ROW = "{dot} {name} — {status}"
 STATUS_FA = {

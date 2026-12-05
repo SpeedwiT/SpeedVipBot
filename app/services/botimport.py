@@ -11,7 +11,7 @@ blocks pg_dump writes) into row dicts; the mapper writes them into this bot's ow
 Everything is idempotent: users merge by telegram id, a balance is credited at most once
 (guarded by a marked wallet transaction), and a reseller panel is skipped when one with the same
 panel URL + username already exists. A custom-format dump (`*.dump`) is converted to this plain SQL
-by `vipbot import-bot` before it reaches the mapper (the bot image has no pg client).
+by `kara import-bot` before it reaches the mapper (the bot image has no pg client).
 """
 
 from __future__ import annotations
@@ -159,7 +159,7 @@ def _pg_restore_to_sql(dump: Path, out: Path) -> None:
     if not exe:
         raise BotImportError(
             "این فایل یک دامپ PostgreSQL است و برای خواندنش ابزار pg_restore لازم است. "
-            "ربات را یک‌بار با «vipbot update» به‌روزرسانی کنید، یا روی سرور دستور «vipbot import-bot <file>» را بزنید."
+            "ربات را یک‌بار با «kara update» به‌روزرسانی کنید، یا روی سرور دستور «kara import-bot <file>» را بزنید."
         )
     proc = subprocess.run([exe, "--data-only", "--no-owner", "-f", str(out), str(dump)],
                           capture_output=True, text=True, timeout=600)

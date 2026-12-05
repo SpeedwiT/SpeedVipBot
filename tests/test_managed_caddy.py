@@ -1,4 +1,4 @@
-"""The shared-proxy Caddyfile generation in scripts/vipbot: one route per tenant, no Docker."""
+"""The shared-proxy Caddyfile generation in scripts/kara: one route per tenant, no Docker."""
 
 from __future__ import annotations
 

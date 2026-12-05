@@ -49,7 +49,7 @@ async def tick(app: App, bot: Bot, *, check_ip: bool) -> None:
 
 async def write_known_servers(app: App) -> None:
     """Write the license server addresses the bot currently knows to control/servers.json, so the host
-    updater (`vipbot`) can reach a moved server even when .env still has the old address."""
+    updater (`kara`) can reach a moved server even when .env still has the old address."""
     import json
     from pathlib import Path
 

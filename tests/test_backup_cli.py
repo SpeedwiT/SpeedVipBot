@@ -1,4 +1,4 @@
-"""CLI tool `python -m app.tools.backup` (contract used by the bash `vipbot` CLI)."""
+"""CLI tool `python -m app.tools.backup` (contract used by the bash `kara` CLI)."""
 
 from __future__ import annotations
 

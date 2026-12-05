@@ -5,12 +5,12 @@ panels**. 100% Telegram bot: no website, no FastAPI, no HTML pages, no Mini-App.
 
 Stack: Python 3.12, aiogram 3, PostgreSQL 16 (SQLAlchemy 2 async + asyncpg, Alembic), Redis 7
 (FSM storage, caches, arq job queue), Docker Compose (services: postgres, redis, migrate, bot,
-worker), bash CLI `vipbot` + one-line `install.sh`.
+worker), bash CLI `kara` + one-line `install.sh`.
 
 ## Hard rules (from the product owner)
 
 1. **Language:** every text the bot shows is natural, professional **Persian**. The server CLI
-   (`vipbot`, install.sh) is 100% **English**.
+   (`kara`, install.sh) is 100% **English**.
 2. **Booleans in migrations:** `server_default=sa.text("FALSE")` / `sa.text("TRUE")`, never `"0"`/`"1"`.
    Models use `app.db.base.bool_column()`. `tests/test_migrations.py` enforces it.
 3. **UI behaviour:** an inline click edits the current message in place, or replaces it with a new
@@ -119,7 +119,7 @@ One format everywhere: `speedvipbot-backup-YYYYmmdd-HHMMSS.tar.gz` (manifest + o
 with PostgreSQL COPY in a single snapshot) in `config.backup_dir` (`/app/backups`, bind-mounted to
 `<install dir>/backups`). Made from the bot (admin section `backup`), by the worker on the admin-set
 interval (`K.BACKUP_*`), or with `python -m app.tools.backup create|list|inspect|restore|prune|auto` (used by
-the `vipbot` CLI). Restores recreate the schema with Alembic at the backup's revision, load the data,
+the `kara` CLI). Restores recreate the schema with Alembic at the backup's revision, load the data,
 re-encrypt secrets for the current SECRET_KEY and migrate to head. While a restore runs, the Redis key
 `RESTORE_FLAG_KEY` makes `DbSessionMiddleware` answer every update with `common.RESTORING`.
 
