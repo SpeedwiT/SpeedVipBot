@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from web.core.config import get_settings
-from app.db.models import Category, Invoice, Panel, Product, Service, Setting, User, WalletTransaction, WebIdentity
+from app.db.models import Category, Invoice, Product, Service, Setting, User, WalletTransaction, WebIdentity
 
 settings = get_settings()
 

@@ -10,7 +10,6 @@ import contextlib
 import logging
 
 from aiogram import F, Router
-from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 from sqlalchemy import select
@@ -21,7 +20,7 @@ from app.db.models import ManagedBot, User
 from app.db.models import managed as M
 from app.filters import IsAdmin, IsPrivate
 from app.keyboards.common import AdminCB
-from app.keyboards.managed import MgCB, back_only, bot_view, confirm_remove, dot, section
+from app.keyboards.managed import MgCB, back_only, bot_view, confirm_remove, section
 from app.services import managed
 from app.services.settings import K
 from app.states.admin import ManagedForm

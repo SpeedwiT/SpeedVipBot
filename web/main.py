@@ -12,8 +12,7 @@ from web.core.config import get_settings
 from app.db.base import Base
 from web.db.session import Session, engine
 from app.db.models import WebIdentity
-from web.routers import account, admin, auth, checkout, domain, pages, prefs, support
-from web.services import store
+from web.routers import account, admin, auth, checkout, domain, kara_api, pages, prefs, support
 
 settings = get_settings()
 
@@ -108,6 +107,8 @@ app.include_router(account.router, dependencies=[Depends(load_context)])
 app.include_router(checkout.router, dependencies=[Depends(load_context)])
 app.include_router(domain.router, dependencies=[Depends(load_context)])
 app.include_router(support.router, dependencies=[Depends(load_context)])
+# The KARA mobile app's JSON API (mounted at /api).
+app.include_router(kara_api.router)
 app.include_router(admin.router, dependencies=[Depends(load_context)])
 
 

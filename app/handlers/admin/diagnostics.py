@@ -24,7 +24,6 @@ from app.keyboards import diagnostics as kb
 from app.keyboards.common import AdminCB
 from app.services import botlicense as bl
 from app.services import diagnostics as diag
-from app.services import kyc
 from app.states.admin import DiagForm
 from app.services.settings import K
 from app.texts import diagnostics as t

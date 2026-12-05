@@ -167,6 +167,51 @@ class K:
     AI_DAILY_LIMIT = "ai_daily_limit"
     AI_EXTRA_PROMPT = "ai_extra_prompt"  # extra knowledge/instructions written by the admin
 
+    # ---- KARA mobile SuperApp ----
+    KARA_ENABLED = "kara_enabled"  # the mobile API is served at /api
+    KARA_BRAND = "kara_brand"  # "KARA"
+    KARA_BRAND_FA = "kara_brand_fa"  # "کارا"
+    KARA_API_BASE = "kara_api_base"  # public base URL of the API, used in QR codes / vouchers
+    KARA_SUPPORT_PHONE = "kara_support_phone"
+    KARA_SUPPORT_EMAIL = "kara_support_email"
+    KARA_TELEGRAM = "kara_telegram"
+    KARA_INSTAGRAM = "kara_instagram"
+    KARA_GOOGLE_ENABLED = "kara_google_enabled"  # show the "sign in with Google" button
+    KARA_OTP_ENABLED = "kara_otp_enabled"
+    KARA_OTP_LENGTH = "kara_otp_length"  # digits in the SMS code
+    KARA_OTP_TTL_SECONDS = "kara_otp_ttl_seconds"
+    KARA_OTP_RESEND_SECONDS = "kara_otp_resend_seconds"
+    KARA_OTP_MAX_ATTEMPTS = "kara_otp_max_attempts"
+    KARA_ADMIN_USERS = "kara_admin_users"  # comma-separated usernames that may sign in to the app's admin panel
+    KARA_ADMIN_KEY = "kara_admin_key"  # secret: the owner key (full-ownership access)
+    KARA_ADMIN_PASSWORD_HASH = "kara_admin_password_hash"  # secret: bcrypt hash of the panel password
+    KARA_ADMIN_SESSION_HOURS = "kara_admin_session_hours"
+    KARA_ADMIN_TRUST_DAYS = "kara_admin_trust_days"  # days a trusted device stays trusted
+    KARA_ADMIN_MAX_ATTEMPTS = "kara_admin_max_attempts"  # failed logins before a temporary lock
+    KARA_ADMIN_LOCK_MINUTES = "kara_admin_lock_minutes"
+    KARA_CLASSIFIEDS_ENABLED = "kara_classifieds_enabled"
+    KARA_CLASSIFIED_FEE = "kara_classified_fee"  # Toman to publish a listing
+    KARA_CLASSIFIED_VIP_FEE = "kara_classified_vip_fee"  # Toman to mark a listing as "ویژه"
+    KARA_CLASSIFIED_MIN_PHOTOS = "kara_classified_min_photos"
+    KARA_STAY_ENABLED = "kara_stay_enabled"
+    KARA_STAY_MIN_PHOTOS = "kara_stay_min_photos"
+    KARA_STAY_SERVICE_FEE = "kara_stay_service_fee"  # percent of the total
+    KARA_FEATURED_ADS = "kara_featured_ads"  # ids of the promoted listings
+    KARA_SMS_PROVIDER = "kara_sms_provider"  # kavenegar | niazpak | melipayamak | console
+    KARA_SMS_SENDER = "kara_sms_sender"
+    KARA_SMS_API_KEY = "kara_sms_api_key"  # secret
+    KARA_SMS_ENABLED = "kara_sms_enabled"
+    KARA_SMS_EVENTS = "kara_sms_events"  # {event: bool} — which events send an SMS
+    KARA_PUSH_ENABLED = "kara_push_enabled"
+    KARA_AI_SYSTEM_PROMPT = "kara_ai_system_prompt"  # extra prompt for the in-app AI assistant
+    KARA_AI_CHAT_ENABLED = "kara_ai_chat_enabled"
+    KARA_WALLET_MIN = "kara_wallet_min"
+    KARA_WALLET_MAX = "kara_wallet_max"
+    KARA_WALLET_PRESETS = "kara_wallet_presets"
+    KARA_MAINTENANCE = "kara_maintenance"  # only admins may use the app
+    KARA_APP_VERSION = "kara_app_version"
+    KARA_SERVER_VERSION = "kara_server_version"
+
 
 DEFAULT_WELCOME = (
     "🚀 بهترین سرویس‌های VPN، سرور مجازی و دامنه\n"
@@ -386,9 +431,74 @@ DEFAULTS: dict[str, Any] = {
     K.AI_BASE_URL: "",
     K.AI_DAILY_LIMIT: 30,
     K.AI_EXTRA_PROMPT: "",
+    K.KARA_ENABLED: True,
+    K.KARA_BRAND: "KARA",
+    K.KARA_BRAND_FA: "کارا",
+    K.KARA_API_BASE: "",
+    K.KARA_SUPPORT_PHONE: "",
+    K.KARA_SUPPORT_EMAIL: "",
+    K.KARA_TELEGRAM: "",
+    K.KARA_INSTAGRAM: "",
+    K.KARA_GOOGLE_ENABLED: True,
+    K.KARA_OTP_ENABLED: True,
+    K.KARA_OTP_LENGTH: 5,
+    K.KARA_OTP_TTL_SECONDS: 120,
+    K.KARA_OTP_RESEND_SECONDS: 90,
+    K.KARA_OTP_MAX_ATTEMPTS: 5,
+    K.KARA_ADMIN_USERS: "",
+    K.KARA_ADMIN_KEY: "",
+    K.KARA_ADMIN_PASSWORD_HASH: "",
+    K.KARA_ADMIN_SESSION_HOURS: 12,
+    K.KARA_ADMIN_TRUST_DAYS: 30,
+    K.KARA_ADMIN_MAX_ATTEMPTS: 8,
+    K.KARA_ADMIN_LOCK_MINUTES: 15,
+    K.KARA_CLASSIFIEDS_ENABLED: True,
+    K.KARA_CLASSIFIED_FEE: 0,
+    K.KARA_CLASSIFIED_VIP_FEE: 50_000,
+    K.KARA_CLASSIFIED_MIN_PHOTOS: 10,
+    K.KARA_STAY_ENABLED: True,
+    K.KARA_STAY_MIN_PHOTOS: 10,
+    K.KARA_STAY_SERVICE_FEE: 10,
+    K.KARA_FEATURED_ADS: [],
+    K.KARA_SMS_PROVIDER: "console",
+    K.KARA_SMS_SENDER: "KARA",
+    K.KARA_SMS_API_KEY: "",
+    K.KARA_SMS_ENABLED: False,
+    K.KARA_SMS_EVENTS: {
+        "login": True,
+        "purchase": True,
+        "renewal": True,
+        "payment_ok": True,
+        "payment_fail": True,
+        "ticket_new": True,
+        "ticket_reply": True,
+        "topup": True,
+        "ad_new": False,
+        "ad_approved": False,
+        "ad_rejected": False,
+        "booking": False,
+    },
+    K.KARA_PUSH_ENABLED: True,
+    K.KARA_AI_SYSTEM_PROMPT: "",
+    K.KARA_AI_CHAT_ENABLED: True,
+    K.KARA_WALLET_MIN: 50_000,
+    K.KARA_WALLET_MAX: 100_000_000,
+    K.KARA_WALLET_PRESETS: [100_000, 500_000, 1_000_000, 5_000_000],
+    K.KARA_MAINTENANCE: False,
+    K.KARA_APP_VERSION: "2.0.0",
+    K.KARA_SERVER_VERSION: "2.0.0",
 }
 
-SECRET_KEYS = frozenset({K.ZARINPAL_MERCHANT, K.NOWPAYMENTS_API_KEY, K.AI_API_KEY, K.CUBEPAY_TOKEN, K.SITE_GOOGLE_SECRET})
+SECRET_KEYS = frozenset({
+    K.ZARINPAL_MERCHANT,
+    K.NOWPAYMENTS_API_KEY,
+    K.AI_API_KEY,
+    K.CUBEPAY_TOKEN,
+    K.SITE_GOOGLE_SECRET,
+    K.KARA_ADMIN_KEY,
+    K.KARA_ADMIN_PASSWORD_HASH,
+    K.KARA_SMS_API_KEY,
+})
 
 
 @dataclass

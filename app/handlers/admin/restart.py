@@ -18,7 +18,7 @@ from app.services import botlicense as bl
 from app.services import updater
 from app.texts import admin as t
 from app.texts import updater as ut
-from app.ui.buttons import Kb, green, red
+from app.ui.buttons import Kb, green
 from app.ui.screen import render
 
 router = Router(name="admin.restart")

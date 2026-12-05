@@ -4,13 +4,12 @@ domain service, so an order appears in the bot for the seller to fulfil exactly 
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import domains as dsvc
 from app.services.purchase import InsufficientBalance
 
-from web.core.templating import page
 from web.db.session import get_session
 from web.runtime import get_app
 

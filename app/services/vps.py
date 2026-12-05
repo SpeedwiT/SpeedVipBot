@@ -709,8 +709,6 @@ async def deliver_host(
     note: str | None,
 ) -> Service:
     """Store the hosting login info and activate the service."""
-    from app.db.models import HostAccount
-
     service = await lock_server(session, service_id)
     if service is None:
         raise VpsError("not_found")
@@ -1009,8 +1007,6 @@ async def place_host_order(
     Raises VpsError (unavailable | sold_out), DiscountError or InsufficientBalance. The caller
     must run this inside a savepoint so a failed checkout leaves nothing behind.
     """
-    from app.db.models import HostAccount
-
     product = (
         await session.execute(
             select(Product).where(Product.id == product_id).with_for_update().execution_options(populate_existing=True)

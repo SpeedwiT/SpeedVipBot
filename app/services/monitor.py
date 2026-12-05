@@ -537,7 +537,6 @@ async def panel_targets(app, session, panel) -> list[Target]:
 
 
 async def _resolve_ip(host: str) -> str | None:
-    import socket
     loop = asyncio.get_running_loop()
     with contextlib.suppress(Exception):
         infos = await loop.getaddrinfo(host, None)

@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from web.core.templating import page
 from web.db.session import get_session
-from app.db.models import Category, Product
+from app.db.models import Product
 from web.services import admin as adm
 from web.services import store
 
