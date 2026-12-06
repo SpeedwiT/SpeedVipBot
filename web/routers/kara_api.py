@@ -224,11 +224,21 @@ async def optional_user(
     authorization: str | None = Header(default=None),
     session: AsyncSession = Depends(get_session),
 ) -> User | None:
+    """The signed-in user, or None when there is no usable token.
+
+    A guest pass is a valid token but not a user: it opens the public parts of the app,
+    so it is read as "signed in as nobody" rather than as an error. This lets the public
+    listings work for a guest while the account-only endpoints keep their 401.
+    """
     if not authorization:
         return None
-    with contextlib.suppress(Exception):
-        return await current_user(authorization, session)
-    return None
+    token = _bearer(authorization)
+    try:
+        user_id = _codec().verify(token, "user")
+    except kara_auth.AuthError:
+        # A guest pass, or a token that has expired. Either way there is no user.
+        return None
+    return await session.get(User, user_id)
 
 
 async def current_admin(
@@ -1143,8 +1153,15 @@ async def classified_locations() -> dict[str, Any]:
 async def classifieds_list(category: str = "", q: str = "", query: str = "", city: str = "",
                            neighborhood: str = "", status: str = "approved",
                            mine: bool = False,
-                           user: User = Depends(current_user),
+                           user: User | None = Depends(optional_user),
                            session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """The public listings.
+
+    A visitor who is not signed in — or who came in as a guest — can browse the ads;
+    they simply have no favourites of their own. `mine` is only for a signed-in user.
+    """
+    if mine and user is None:
+        raise _err(401, "no_user", "برای دیدن آگهی‌های خود وارد حساب شوید.")
     conditions = []
     if not mine:
         conditions.append(Classified.status == (status or "approved"))
@@ -1177,7 +1194,7 @@ async def classifieds_list(category: str = "", q: str = "", query: str = "", cit
         for p in photo_rows:
             photos.setdefault(p.classified_id, []).append(p.url)
     favorites = set()
-    if ids:
+    if ids and user is not None:
         fav_rows = (
             await session.execute(
                 select(ClassifiedFavorite.classified_id).where(
@@ -1218,8 +1235,13 @@ def _classified_json(row: Classified) -> dict[str, Any]:
 
 
 @router.get("/classifieds/{ad_id:int}")
-async def classifieds_detail(ad_id: int, user: User = Depends(current_user),
+async def classifieds_detail(ad_id: int, user: User | None = Depends(optional_user),
                              session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """One ad, with its photos.
+
+    Open to a guest as well: the ad is public, only the "is it in my favourites" part
+    needs an account.
+    """
     row = await session.get(Classified, ad_id)
     if row is None:
         raise _err(404, "not_found", "آگهی یافت نشد.")
@@ -1229,10 +1251,12 @@ async def classifieds_detail(ad_id: int, user: User = Depends(current_user),
             select(ClassifiedPhoto).where(ClassifiedPhoto.classified_id == ad_id).order_by(ClassifiedPhoto.sort_order)
         )
     ).scalars().all()
-    fav = await session.scalar(
-        select(ClassifiedFavorite.id).where(ClassifiedFavorite.classified_id == ad_id,
-                                            ClassifiedFavorite.user_id == user.id)
-    )
+    fav = None
+    if user is not None:
+        fav = await session.scalar(
+            select(ClassifiedFavorite.id).where(ClassifiedFavorite.classified_id == ad_id,
+                                                ClassifiedFavorite.user_id == user.id)
+        )
     seller = await session.get(User, row.user_id)
     await session.commit()
     return {
