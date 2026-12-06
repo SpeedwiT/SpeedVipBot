@@ -3886,6 +3886,71 @@ action_web() {
   esac
 }
 
+# ----------------------------------------------------------------------------- the app
+
+# The repository the app's builds are published in. A customer who forked the app
+# points this at their own repository.
+app_release_repo() {
+  local repo
+  repo=$(env_get KARA_APP_RELEASE_REPO "")
+  printf '%s\n' "${repo:-SpeedwiT/KARA}"
+}
+
+app_release_url() {
+  printf 'https://github.com/%s/releases/latest/download/KARA.apk\n' "$(app_release_repo)"
+}
+
+app_latest_version() {
+  # The newest published tag, without needing the GitHub API token.
+  local repo
+  repo=$(app_release_repo)
+  curl -fsSL --connect-timeout 10 --max-time 30 \
+    "https://api.github.com/repos/$repo/releases/latest" 2>/dev/null \
+    | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' \
+    | head -n 1 | sed 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)"/\1/'
+}
+
+# action_app [download] -- show the newest build of the app, or download it.
+action_app() {
+  local want_download=0
+  case ${1:-} in
+    download) want_download=1 ;;
+    "") ;;
+    *) die "Usage: kara app [download]" ;;
+  esac
+
+  section "The KARA app"
+  local repo latest
+  repo=$(app_release_repo)
+  info "The app is published in: $repo"
+
+  latest=$(app_latest_version)
+  if [[ -z $latest ]]; then
+    warn "The newest version could not be looked up (no internet, or the repository is private)."
+    info "You can download it by hand: $(app_release_url)"
+    return 0
+  fi
+  latest=${latest#v}
+  ok "The newest version is $latest."
+
+  if ((want_download == 0)); then
+    info "Download it with: kara app download"
+    info "Or open this link on the phone: $(app_release_url)"
+    return 0
+  fi
+
+  local target="/tmp/KARA.apk"
+  info "Downloading the app ..."
+  if ! curl -fL --connect-timeout 15 --max-time 900 --retry 2 --progress-bar \
+    -o "$target" "$(app_release_url)"; then
+    rm -f -- "$target"
+    err "The download failed. Check the server's internet connection and try again."
+    return 1
+  fi
+  ok "The app was downloaded to $target ($(human_bytes "$(file_size "$target")"))."
+  info "Send the file to the phone and open it there (Android asks you to allow this source once)."
+}
+
 # ----------------------------------------------------------------------------- kara settings
 
 kara_setup() {
@@ -3949,6 +4014,7 @@ Commands:
                             --admin-users a,b         comma-separated admin usernames
                             --license-price N         the price of a bot license (Toman)
                             --license-days N          the length of one bot license (days)
+  app [download]          Show the newest build of the app, or download it to /tmp/KARA.apk
   version                 Show the installed version
   help                    Show this help
 
@@ -4058,6 +4124,10 @@ main() {
     web)
       preflight
       action_web "$@"
+      ;;
+    app)
+      preflight
+      action_app "$@"
       ;;
     kara-setup | kara)
       preflight
