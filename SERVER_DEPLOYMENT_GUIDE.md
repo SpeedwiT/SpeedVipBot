@@ -114,15 +114,21 @@ chmod 600 .env
 
 ```bash
 docker compose up -d postgres redis
-docker compose run --rm app alembic upgrade head
 docker compose up -d
 ```
+
+> سرویس `migrate` خودش پیش از بالا آمدن ربات و worker اجرا می‌شود و جدول‌ها را به‌روز
+> می‌کند. برای اجرای دستیِ مهاجرت:
+>
+> ```bash
+> docker compose run --rm migrate
+> ```
 
 مطمئن شوید سرویس‌ها بالا آمده‌اند:
 
 ```bash
 docker compose ps
-docker compose logs -f --tail=50 app
+docker compose logs -f --tail=50 bot
 ```
 
 #### گام ۵ — بالا آوردن وب‌سایت / API (لایه‌ی اپلیکیشن)
@@ -647,7 +653,8 @@ gunzip -c backup-2026-01-01.sql.gz | docker compose exec -T postgres psql -U kar
 
 ```bash
 docker compose ps
-docker compose logs -f --tail=100 app
+docker compose logs -f --tail=100 bot
+docker compose logs -f --tail=100 worker
 docker compose logs -f --tail=100 web
 ```
 
@@ -714,7 +721,7 @@ docker compose exec postgres psql -U postgres -d speedvipbot \
 ### دسترسی به لاگ ربات
 
 ```bash
-docker compose exec app tail -f /app/logs/*.log 2>/dev/null || docker compose logs -f app
+docker compose logs -f bot
 ```
 
 ---
@@ -727,9 +734,14 @@ docker compose exec app tail -f /app/logs/*.log 2>/dev/null || docker compose lo
 cd /opt/SpeedVipBot
 git pull
 docker compose build
-docker compose run --rm app alembic upgrade head
 docker compose up -d
 ```
+
+> سرویس `migrate` هنگام بالا آمدن، جدول‌ها را به‌روز می‌کند. برای اجرای دستی:
+>
+> ```bash
+> docker compose run --rm migrate
+> ```
 
 ### با systemd
 
