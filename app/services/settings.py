@@ -203,7 +203,7 @@ class K:
     KARA_STAY_MIN_PHOTOS = "kara_stay_min_photos"
     KARA_STAY_SERVICE_FEE = "kara_stay_service_fee"  # percent of the total
     KARA_FEATURED_ADS = "kara_featured_ads"  # ids of the promoted listings
-    KARA_SMS_PROVIDER = "kara_sms_provider"  # kavenegar | niazpak | melipayamak | console
+    KARA_SMS_PROVIDER = "kara_sms_provider"  # kavenegar | niazpak | melipayamak | smsir | console
     KARA_SMS_SENDER = "kara_sms_sender"
     KARA_SMS_API_KEY = "kara_sms_api_key"  # secret
     KARA_SMS_ENABLED = "kara_sms_enabled"
@@ -215,6 +215,9 @@ class K:
     KARA_WALLET_MAX = "kara_wallet_max"
     KARA_WALLET_PRESETS = "kara_wallet_presets"
     KARA_MAINTENANCE = "kara_maintenance"  # only admins may use the app
+    # The GitHub repository the app's newest build is published in. A customer who
+    # forked the app points this at their own repository.
+    KARA_APP_RELEASE_REPO = "kara_app_release_repo"
     KARA_APP_VERSION = "kara_app_version"
     KARA_SERVER_VERSION = "kara_server_version"
 
@@ -495,6 +498,7 @@ DEFAULTS: dict[str, Any] = {
     K.KARA_WALLET_MAX: 100_000_000,
     K.KARA_WALLET_PRESETS: [100_000, 500_000, 1_000_000, 5_000_000],
     K.KARA_MAINTENANCE: False,
+    K.KARA_APP_RELEASE_REPO: "",
     K.KARA_APP_VERSION: "2.0.0",
     K.KARA_SERVER_VERSION: "2.0.0",
 }

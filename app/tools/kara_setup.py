@@ -36,7 +36,7 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--admin-password", help="the admin panel password (hashed before it is stored)")
     p.add_argument("--otp-enabled", choices=["yes", "no"], help="sign in with an SMS code")
     p.add_argument("--google-enabled", choices=["yes", "no"], help="sign in with Google")
-    p.add_argument("--sms-provider", help="kavenegar | niazpak | melipayamak | console")
+    p.add_argument("--sms-provider", help="kavenegar | niazpak | melipayamak | smsir | console")
     p.add_argument("--sms-api-key", help="the SMS panel API key")
     p.add_argument("--sms-sender", help="the SMS sender number or id")
     p.add_argument("--sms-enabled", choices=["yes", "no"], help="turn the SMS service on")

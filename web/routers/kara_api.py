@@ -57,6 +57,7 @@ from app.services import vpn as vpn_svc
 from app.services import wallet as wallet_svc
 from app.services.kara import admin_auth
 from app.services.kara import auth as kara_auth
+from app.services.kara import app_release as kara_release
 from app.services.kara import sms as kara_sms
 from app.services.kara import notifications as kara_notify
 from app.services.payments import topup
@@ -343,6 +344,41 @@ async def auth_verify(payload: dict[str, Any], session: AsyncSession = Depends(g
         "token": issued.token,
         "expires_at": issued.expires_at.isoformat(),
         "user": _user_json(user),
+    }
+
+
+@router.get("/app/version")
+async def app_version() -> dict[str, Any]:
+    """The newest published build of the app, and whether the running one is behind.
+
+    The app asks this on start so a customer who installed an older build is told that
+    a newer one is available, without having to look up a download link by hand.
+    """
+    app = get_app()
+    release = await kara_release.latest_release()
+    current = str(await app.settings.get(K.KARA_APP_VERSION) or "")
+    return {
+        "latest_version": release.version,
+        "current_version": current,
+        "update_available": kara_release.is_newer(release.version, current),
+        "notes": release.notes,
+        "url": release.url,
+        "published_at": release.published_at,
+    }
+
+
+@router.post("/auth/guest")
+async def auth_guest() -> dict[str, Any]:
+    """A short-lived guest pass.
+
+    A visitor who only wants to look around does not need an account. The pass is not a
+    user token: it opens only the public parts of the app, and every request that needs
+    a signed-in user still answers 401."""
+    issued = _codec().issue(0, "guest", ttl=kara_auth.GUEST_TOKEN_TTL_SECONDS)
+    return {
+        "token": issued.token,
+        "expires_at": issued.expires_at.isoformat(),
+        "user": {"id": 0, "guest": True},
     }
 
 

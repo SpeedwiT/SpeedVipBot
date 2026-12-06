@@ -24,6 +24,9 @@ if TYPE_CHECKING:  # pragma: no cover
 from app.db.models import MobileIdentity, OtpCode, User
 
 TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30  # 30 days
+# A guest pass is only good for a short while: the visitor can look around, and when it
+# expires the app asks for a sign-in again.
+GUEST_TOKEN_TTL_SECONDS = 60 * 60 * 24  # 1 day
 OTP_MAX_ATTEMPTS = 5
 OTP_RATE_LIMIT = 3  # codes per phone per hour
 SITE_ID_BASE = 8_000_000_000_000  # app-minted user ids start here (above any Telegram id)

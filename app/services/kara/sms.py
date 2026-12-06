@@ -1,4 +1,4 @@
-"""Outgoing SMS for the KARA app: Kavenegar / NiazPak / Melipayamak / console.
+"""Outgoing SMS for the KARA app: Kavenegar / NiazPak / Melipayamak / SMS.ir / console.
 
 The provider is chosen in the admin panel (`K.KARA_SMS_PROVIDER`). With `console` the message is only
 logged — useful on a fresh install, so the app is testable without a paid SMS account. Every attempt is
@@ -73,6 +73,25 @@ async def _mendipayamak(api_key: str, sender: str, phone: str, body: str) -> tup
     return str(data.get("Value") or ""), "sent"
 
 
+async def _smsir(api_key: str, sender: str, phone: str, body: str) -> tuple[str, str]:
+    """SMS.ir (sms.ir) — the sender is the line number and the API key goes in the header."""
+    url = "https://api.sms.ir/v1/send/bulk"
+    payload = {
+        "lineNumber": sender,
+        "messageText": body,
+        "mobiles": [phone],
+        "sendDateTime": None,
+    }
+    headers = {"X-API-KEY": api_key, "Content-Type": "application/json"}
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT)) as session:
+        async with session.post(url, json=payload, headers=headers) as resp:
+            data = await resp.json(content_type=None)
+    if int(data.get("status", 0)) != 1:
+        raise SmsError(str(data.get("message") or "خطای پنل اس‌ام‌اس"))
+    ids = (data.get("data") or {}).get("messageIds") or []
+    return (str(ids[0]) if ids else ""), "sent"
+
+
 async def send_sms(
     session: AsyncSession,
     *,
@@ -95,6 +114,8 @@ async def send_sms(
             ref, status = await _niazpak(api_key, sender, phone, body)
         elif provider == "mendipayamak":
             ref, status = await _mendipayamak(api_key, sender, phone, body)
+        elif provider in ("smsir", "sms.ir"):
+            ref, status = await _smsir(api_key, sender, phone, body)
         else:  # console
             ref = f"console-{phone}"
             status = "logged"
