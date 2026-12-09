@@ -56,7 +56,7 @@ async def _niazpak(api_key: str, sender: str, phone: str, body: str) -> tuple[st
     return str(data.get("MessageId") or data.get("Guid") or ""), "sent"
 
 
-async def _mendipayamak(api_key: str, sender: str, phone: str, body: str) -> tuple[str, str]:
+async def _melipayamak(api_key: str, sender: str, phone: str, body: str) -> tuple[str, str]:
     url = "https://rest.payamak-panel.com/api/SendSMS/SendSMS"
     payload = {
         "apiKey": api_key,
@@ -112,8 +112,8 @@ async def send_sms(
             ref, status = await _kavenegar(api_key, sender, phone, body)
         elif provider == "niazpak":
             ref, status = await _niazpak(api_key, sender, phone, body)
-        elif provider == "mendipayamak":
-            ref, status = await _mendipayamak(api_key, sender, phone, body)
+        elif provider in ("melipayamak", "mendipayamak"):
+            ref, status = await _melipayamak(api_key, sender, phone, body)
         elif provider in ("smsir", "sms.ir"):
             ref, status = await _smsir(api_key, sender, phone, body)
         else:  # console
