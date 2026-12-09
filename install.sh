@@ -1082,6 +1082,7 @@ install_cli() {
   # The command used to be called `vipbot`. Keep it working as an alias so the
   # scripts and habits of an existing install do not break.
   ln -sfn -- "$INSTALL_DIR/scripts/kara" "$BIN_DIR/vipbot"
+  ln -sfn -- "$INSTALL_DIR/scripts/kara" "$BIN_DIR/speediT"
   ok "Installed $BIN_DIR/kara"
   if [[ ${VIPBOT_SKIP_AGENT:-0} != 1 ]]; then
     if VIPBOT_DIR="$INSTALL_DIR" VIPBOT_BIN_DIR="$BIN_DIR" bash "$INSTALL_DIR/scripts/kara" agent setup >/dev/null 2>&1 </dev/null; then
