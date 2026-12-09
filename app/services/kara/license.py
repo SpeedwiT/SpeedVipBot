@@ -94,7 +94,7 @@ async def seller_contact(app: App) -> dict[str, Any]:
         "note": str(stored.get("note") or "").strip(),
         "price": price,
         "days": days,
-        "license_server": (await bl.server_url(app) or VENDOR_SERVER or "").strip(),
+        "license_server": (bl.server_url(app) or VENDOR_SERVER or "").strip(),
     }
 
 
@@ -118,7 +118,7 @@ async def payload(app: App, status: bl.Status | None = None) -> dict[str, Any]:
         "void": str(status.void or ""),
         "void_note": str(status.void_note or ""),
         "verified_at": _iso(status.verified_at),
-        "server": (await bl.server_url(app) or ""),
+        "server": (bl.server_url(app) or ""),
         "seller": await seller_contact(app),
     }
 
