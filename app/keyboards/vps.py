@@ -161,14 +161,14 @@ def host_shop(plans: list[Product]) -> InlineKeyboardMarkup:
             for product in plans
         ]
     )
-    kb.row(blue(T.BTN_MY_SERVERS, VpsCB(action="mine")))
+    kb.row(blue(T.BTN_MY_HOSTS, VpsCB(action="hmine")))
     return kb.back(MenuCB(action="home")).markup()
 
 
 def host_empty() -> InlineKeyboardMarkup:
     return (
         Kb()
-        .row(blue(T.BTN_MY_SERVERS, VpsCB(action="mine")), blue(common.BTN_SUPPORT, MenuCB(action="support")))
+        .row(blue(T.BTN_MY_HOSTS, VpsCB(action="hmine")), blue(common.BTN_SUPPORT, MenuCB(action="support")))
         .back(MenuCB(action="home"))
         .markup()
     )
@@ -222,10 +222,12 @@ def confirm_host_order(product_id: int, token: str) -> InlineKeyboardMarkup:
 
 def order_done(service_id: int, *, is_host: bool = False) -> InlineKeyboardMarkup:
     btn = T.BTN_OPEN_HOST if is_host else T.BTN_OPEN_PANEL
+    mine_btn = T.BTN_MY_HOSTS if is_host else T.BTN_MY_SERVERS
+    mine_action = "hmine" if is_host else "mine"
     return (
         Kb()
         .row(blue(btn, panel_cb(service_id)))
-        .row(blue(T.BTN_MY_SERVERS, VpsCB(action="mine")))
+        .row(blue(mine_btn, VpsCB(action=mine_action)))
         .row(red(common.BTN_HOME, MenuCB(action="home")))
         .markup()
     )
@@ -235,7 +237,7 @@ def cancel_to(callback: CallbackData) -> InlineKeyboardMarkup:
     return Kb().cancel(callback).markup()
 
 
-def my_servers(services: list[Service]) -> InlineKeyboardMarkup:
+def my_servers(services: list[Service], *, is_host: bool = False) -> InlineKeyboardMarkup:
     kb = Kb()
     for service in services:
         icon = T.STATUS.get(service.status, "•").split(" ")[0]
@@ -248,9 +250,10 @@ def my_servers(services: list[Service]) -> InlineKeyboardMarkup:
             name = ip or service.title
             template = T.SERVER_BUTTON
         kb.row(blue(fit(template.format(icon=icon, id=service.id, name=name), 32), panel_cb(service.id)))
+    back_action = "host" if is_host else "vps"
     if not services:
-        kb.row(green(T.BTN_BUY_SERVER, MenuCB(action="vps")))
-    return kb.back(MenuCB(action="vps")).markup()
+        kb.row(green(T.BTN_BUY_HOST_PLAN if is_host else T.BTN_BUY_SERVER, MenuCB(action=back_action)))
+    return kb.back(MenuCB(action=back_action)).markup()
 
 
 def server_panel(service: Service, password: str) -> InlineKeyboardMarkup:

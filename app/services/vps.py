@@ -868,17 +868,15 @@ def _vps_services() -> Select[tuple[Service]]:
     return select(Service).where(Service.kind == VPS)
 
 
-async def user_servers(session: AsyncSession, user_id: int, limit: int = 30) -> list[Service]:
-    return list(
-        (
-            await session.execute(
-                _vps_services()
-                .where(Service.user_id == user_id, Service.status != ServiceStatus.CANCELLED.value)
-                .order_by(Service.id.desc())
-                .limit(limit)
-            )
-        ).scalars()
-    )
+async def user_servers(
+    session: AsyncSession, user_id: int, limit: int = 30, *, host: bool | None = None
+) -> list[Service]:
+    query = _vps_services().where(Service.user_id == user_id, Service.status != ServiceStatus.CANCELLED.value)
+    if host is True:
+        query = query.where(Service.host.has(), ~Service.vps.has())
+    elif host is False:
+        query = query.where(Service.vps.has())
+    return list((await session.execute(query.order_by(Service.id.desc()).limit(limit))).scalars())
 
 
 async def get_server(session: AsyncSession, service_id: int) -> Service | None:
