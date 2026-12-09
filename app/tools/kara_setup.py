@@ -130,7 +130,7 @@ async def main() -> int:
     config = get_settings()
     engine = create_engine(config)
     session_factory = create_session_factory(engine)
-    redis = Redis.from_url(config.redis_url, **config.redis_kwargs)
+    redis = Redis.from_url(config.redis_url(), **config.redis_kwargs())
     app = build_app(config=config, session_factory=session_factory, redis=redis, queue=None)
     service: SettingsService = app.settings
     changed: list[str] = []
