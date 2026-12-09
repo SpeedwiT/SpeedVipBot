@@ -20,7 +20,7 @@ from app.core.logging import setup_logging
 
 logger = logging.getLogger(__name__)
 
-HEARTBEAT_KEY = "vipbot:worker:heartbeat"
+HEARTBEAT_KEY = "kara:worker:heartbeat"
 HEARTBEAT_TTL = 180  # seconds; the heartbeat runs every minute
 
 

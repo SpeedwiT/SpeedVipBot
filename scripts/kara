@@ -1733,12 +1733,15 @@ worker_heartbeat() {
   if [[ -n $password ]]; then
     cli+=(-a "$password")
   fi
-  cli+=(-n 1 GET kara:worker:heartbeat)
-  if ! out=$(compose exec -T redis "${cli[@]}" 2>/dev/null); then
+  if ! out=$(compose exec -T redis "${cli[@]}" -n 1 GET kara:worker:heartbeat 2>/dev/null); then
     printf 'unknown (Redis is not reachable)\n'
     return 0
   fi
   out=${out//[[:space:]]/}
+  if [[ -z $out ]]; then
+    out=$(compose exec -T redis "${cli[@]}" -n 1 GET vipbot:worker:heartbeat 2>/dev/null || true)
+    out=${out//[[:space:]]/}
+  fi
   if [[ $out =~ ^[0-9]+$ ]]; then
     now=$(date +%s)
     age=$((now - out))
