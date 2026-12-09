@@ -215,7 +215,7 @@ async def create_otp(session: AsyncSession, phone: str, code: str, ttl_seconds: 
                      provider: str = "sms", ip: str | None = None) -> OtpCode:
     """Store the hashed code. The plain code is only ever delivered by SMS."""
     salt = secrets.token_hex(8)
-    otp = OtpCode(phone=phone, code_hash=hash_otp(code, salt), provider=provider, request_ip=ip,
+    otp = OtpCode(phone=phone, code_hash=f"{salt}:{hash_otp(code, salt)}", provider=provider, request_ip=ip,
                   expires_at=datetime.now(timezone.utc) + timedelta(seconds=ttl_seconds))
     session.add(otp)
     await session.flush()
@@ -248,8 +248,10 @@ async def consume_otp(session: AsyncSession, phone: str, code: str) -> bool:
         return False
     if row.attempts >= OTP_MAX_ATTEMPTS:
         return False
-    salt = row.code_hash[:16]
-    if not hmac.compare_digest(row.code_hash, hash_otp(code, salt)):
+    if ":" not in row.code_hash:
+        return False
+    salt, expected = row.code_hash.split(":", 1)
+    if not hmac.compare_digest(expected, hash_otp(code, salt)):
         row.attempts += 1
         await session.flush()
         return False
