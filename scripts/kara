@@ -4132,7 +4132,7 @@ main() {
       preflight
       action_app "$@"
       ;;
-    kara-setup | kara)
+    setup | kara-setup | kara)
       preflight
       kara_setup "$@"
       ;;
