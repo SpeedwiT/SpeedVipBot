@@ -56,7 +56,7 @@ router.callback_query.filter(IsPrivate())
 R = kb.ResellerCB
 KIND = ProductKind.RESELLER
 PAGE = 10
-AUTO_PANEL_TYPES = frozenset({PanelType.MARZBAN.value, PanelType.PASARGUARD.value, PanelType.HMPANEL.value})
+AUTO_PANEL_TYPES = frozenset({PanelType.MARZBAN.value, PanelType.PASARGUARD.value, PanelType.HMPANEL.value, PanelType.NOVA.value})
 USAGE_TIMEOUT = 30  # seconds for reading a reseller's live usage
 GIB = 1024**3
 API_TIMEOUT = 90  # seconds for one create_admin call (HMPanel may take up to 60 s, then a lookup)
@@ -1244,7 +1244,7 @@ async def _usage_panel(session: AsyncSession, service: Service, account: Reselle
     if service.status not in (ServiceStatus.ACTIVE, ServiceStatus.SUSPENDED, ServiceStatus.EXPIRED):
         return None
     panel = await session.get(Panel, account.panel_id)
-    return panel if panel is not None and panel.type in (*AUTO_PANEL_TYPES, PanelType.NOVA.value) else None
+    return panel if panel is not None and panel.type in AUTO_PANEL_TYPES else None
 
 
 def usage_bar(percent: int, width: int = 10) -> str:

@@ -579,8 +579,15 @@ async def pay_host_order(
 @router.callback_query(kb.VpsCB.filter(F.action == "mine"))
 async def my_servers(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext, user: User) -> None:
     await state.set_state(None)
-    services = await svc.user_servers(session, user.id)
+    services = await svc.user_servers(session, user.id, host=False)
     await render(call, app, T.MY_SERVERS if services else T.MY_SERVERS_EMPTY, kb.my_servers(services))
+
+
+@router.callback_query(kb.VpsCB.filter(F.action == "hmine"))
+async def my_hosts(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext, user: User) -> None:
+    await state.set_state(None)
+    services = await svc.user_servers(session, user.id, host=True)
+    await render(call, app, T.MY_HOSTS if services else T.MY_HOSTS_EMPTY, kb.my_servers(services, is_host=True))
 
 
 async def _show_panel(event: Message | CallbackQuery, app: App, session: AsyncSession, service: Service, notice: str | None = None) -> None:
