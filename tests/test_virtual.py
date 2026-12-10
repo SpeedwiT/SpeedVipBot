@@ -480,3 +480,30 @@ async def test_number_shop_sort_search_and_pagination(tg, session):
     results = [l for l in tg.screen().labels() if "+" in l]
     assert len(results) == 1 and "ترکیه" in results[0]
     assert t.BTN_VS_SEARCH_CLEAR in tg.screen().labels()
+
+
+async def test_admin_add_virtual_product_then_back_to_main_menu(admin, session):
+    """Regression: adding an active virtual product makes main_menu_markup show BTN_VIRTUAL."""
+    await admin.send("/admin")
+    await admin.click(common.BTN_VIRTUAL)
+    await admin.click(t.BTN_AVS_CATEGORIES)
+    await admin.click(t.BTN_AVS_ADD_CATEGORY)
+    await admin.send("هوش مصنوعی")
+    await admin.click(t.BTN_AVS_SKIP)
+    await admin.click(t.BTN_AVS_SKIP)
+    await admin.click(t.BTN_AVS_CONFIRM)
+    await admin.click(t.BTN_AVS_PRODUCTS)
+    await admin.click(t.BTN_AVS_ADD_PRODUCT)
+    await admin.send("محصول تست")
+    await admin.send("100000")
+    await admin.send("30")
+    await admin.click(t.BTN_AVS_SKIP)
+    await admin.click(t.BTN_AVS_SKIP)
+    await admin.click(t.BTN_AVS_SKIP)
+    await admin.click(t.BTN_AVS_CONFIRM)
+    assert t.PROD_SAVED in admin.screen().text
+
+    # Return to admin home, then back to the bot's main menu
+    await admin.click_data(AdminCB(section="home"))
+    await admin.click_data(MenuCB(action="home"))
+    assert common.BTN_VIRTUAL in admin.screen().labels()

@@ -154,6 +154,11 @@ class MarzbanClient(BearerPanelClient):
         if resp.status != 404:
             self._expect(resp, "delete user")
 
+    async def set_user_enabled(self, username: str, enabled: bool, *, panel_ref: str | None = None) -> None:
+        payload = {"status": "active" if enabled else "disabled"}
+        resp = await self._call("PUT", self._user_path(username), json_body=payload)
+        self._check_user(resp, "enable user" if enabled else "disable user", username)
+
     async def system_status(self) -> PanelStatus:
         data = self._expect(await self._call("GET", "/api/system"), "read system stats")
         if not isinstance(data, dict):

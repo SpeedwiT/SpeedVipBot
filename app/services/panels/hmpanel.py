@@ -262,6 +262,14 @@ class HmPanelClient(BearerPanelClient):
         if resp.status != 404:
             self._expect(resp, "delete client")
 
+    async def set_user_enabled(self, username: str, enabled: bool, *, panel_ref: str | None = None) -> None:
+        record = await self._find(username, panel_ref)
+        client_id = str(record["id"])
+        resp = await self._call("PATCH", f"{self.api}/clients/{path_quote(client_id)}", json_body={"enable": bool(enabled)})
+        if resp.status == 404:
+            raise UserNotFound(f"user {username!r} not found on the panel")
+        self._expect(resp, "enable client" if enabled else "disable client")
+
     async def list_inbounds(self) -> list[InboundInfo]:
         data = self._expect(await self._call("GET", f"{self.api}/inbounds"), "list inbounds")
         rows = data.get("data") if isinstance(data, dict) else data

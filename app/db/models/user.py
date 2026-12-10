@@ -21,6 +21,7 @@ class User(TimestampMixin, Base):
     referral_earned: Mapped[int] = mapped_column(default=0, server_default="0")  # Toman, lifetime
     test_used: Mapped[bool] = bool_column(False)
     is_joined: Mapped[bool] = bool_column(False)  # passed the force-join check at least once
+    force_join_suspended: Mapped[bool] = bool_column(False)  # temporarily disabled after leaving sponsor channel(s)
     ai_day: Mapped[date | None] = mapped_column(Date)
     ai_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

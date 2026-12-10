@@ -30,6 +30,7 @@ class Service(TimestampMixin, Base):
     # Cleared on renewal by app.services.expiry.reset_reminders().
     reminders_sent: Mapped[list[int]] = mapped_column(JSONType, default=list)
     notified_usage: Mapped[bool] = bool_column(False)  # VPN: low-traffic warning sent
+    force_join_suspended: Mapped[bool] = bool_column(False)  # temporarily disabled while owner left sponsor channel(s)
     admin_note: Mapped[str | None] = mapped_column(Text)  # internal note shown to admins only
 
     vpn: Mapped[VpnAccount | None] = relationship(back_populates="service", uselist=False, lazy="selectin")

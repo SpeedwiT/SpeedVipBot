@@ -20,6 +20,7 @@ from app.filters import IsPrivate
 from app.keyboards.common import AdminCB, ForceJoinCB, MenuCB, ServiceCB
 from app.middlewares.base import force_join_keyboard, missing_channels
 from app.services import botlicense
+from app.services import force_join as force_join_svc
 from app.services import menu_items
 from app.services import virtual as virtual_shop
 from app.services import vps as vps_shop
@@ -263,14 +264,19 @@ async def cb_services(call: CallbackQuery, callback_data: MenuCB, app: App, sess
 async def cb_force_join_check(
     call: CallbackQuery, bot: Bot, app: App, session: AsyncSession, user: User, is_admin: bool
 ) -> None:
-    missing = await missing_channels(app, bot, session, user.id)
+    missing = await missing_channels(app, bot, session, user.id, use_cache=False)
     if missing:
         await call.answer(common.NOT_JOINED_YET, show_alert=True)
+        prompt = common.FORCE_JOIN_SUSPENDED_SCREEN if user.force_join_suspended else common.FORCE_JOIN
         if isinstance(call.message, Message):
             with contextlib.suppress(TelegramAPIError):
-                await call.message.edit_text(common.FORCE_JOIN, reply_markup=force_join_keyboard(missing))
+                await call.message.edit_text(prompt, reply_markup=force_join_keyboard(missing))
         return
-    user.is_joined = True
+    was_suspended = user.force_join_suspended
+    await force_join_svc.restore_user_from_force_join(app, session, user)
+    if was_suspended:
+        with contextlib.suppress(TelegramAPIError):
+            await call.answer(common.FORCE_JOIN_REACTIVATED_TOAST, show_alert=True)
     await show_main_menu(call, app, session, is_admin)
 
 

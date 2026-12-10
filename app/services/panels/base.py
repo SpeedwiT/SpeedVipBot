@@ -153,6 +153,10 @@ class PanelClient(ABC):
     async def delete_user(self, username: str, panel_ref: str | None = None) -> None:
         """Remove the user (no error if it does not exist)."""
 
+    async def set_user_enabled(self, username: str, enabled: bool, *, panel_ref: str | None = None) -> None:
+        """Enable or temporarily disable a VPN user without resetting usage or expiry."""
+        raise NotSupported(f"{self.panel.type} panels do not support toggling user status")
+
     @abstractmethod
     async def system_status(self) -> PanelStatus:
         """CPU / RAM / users / traffic of the panel server (for the admin panel-status menu)."""

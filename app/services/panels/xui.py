@@ -442,6 +442,25 @@ class XuiClient(HttpPanelClient):
             return
         await self._classic_delete(username, panel_ref)
 
+    async def set_user_enabled(self, username: str, enabled: bool, *, panel_ref: str | None = None) -> None:
+        if await self._modern():
+            record = (await self._modern_record(username)).get("client") or {}
+            client = {key: record[key] for key in MODERN_CLIENT_FIELDS if key in record and record[key] is not None}
+            if record.get("uuid"):
+                client["id"] = record["uuid"]
+            client.update(email=username, enable=bool(enabled))
+            await self._obj("POST", f"/panel/api/clients/update/{path_quote(username)}", "update client", json_body=client)
+            return
+        matches = await self._classic_find(username, panel_ref)
+        if not matches:
+            raise UserNotFound(f"user {username!r} not found on the panel")
+        for inbound, client, _ in matches:
+            inbound_id = to_int(inbound["id"])
+            key = _client_key(str(inbound.get("protocol") or "").lower(), client)
+            updated = {**client, "enable": bool(enabled)}
+            body = {"id": inbound_id, "settings": json.dumps({"clients": [updated]})}
+            await self._obj("POST", f"/panel/api/inbounds/updateClient/{path_quote(key)}", "update client", json_body=body)
+
     async def list_inbounds(self) -> list[InboundInfo]:
         result = []
         for inbound in await self._inbounds():

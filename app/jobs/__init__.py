@@ -34,9 +34,9 @@ def licensed(job: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]
 
 
 def collect() -> tuple[list[Any], list[Any]]:
-    from app.jobs import backup, botlicense, broadcast, diagnostics, expiry, payments, rates, updater, vpn
+    from app.jobs import backup, botlicense, broadcast, diagnostics, expiry, force_join, payments, rates, updater, vpn
 
-    gated = (payments, vpn, broadcast, expiry, rates)
+    gated = (payments, vpn, broadcast, expiry, rates, force_join)
     always = (backup, botlicense, updater, diagnostics)
     functions = [licensed(f) for m in gated for f in m.FUNCTIONS] + [f for m in always for f in m.FUNCTIONS]
     cron_jobs = [c for m in always for c in m.CRON_JOBS]

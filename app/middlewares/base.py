@@ -14,19 +14,24 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from aiogram import BaseMiddleware
-from aiogram.enums import ChatMemberStatus, ChatType
+from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, TelegramObject, Update
-from sqlalchemy import select, update
+from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.context import RESTORE_FLAG_KEY, App
-from app.db.models import ForceJoinChannel, User
+from app.db.models import User
 from app.keyboards.common import ForceJoinCB
+from app.services.force_join import (
+    JOIN_CACHE_SECONDS,
+    force_join_keyboard,
+    missing_channels,
+    restore_user_from_force_join,
+)
 from app.services.settings import K
 from app.texts import common
-from app.ui.buttons import Kb, blue, green
 
 logger = logging.getLogger(__name__)
 
@@ -139,78 +144,46 @@ async def _reply(event: TelegramObject, text: str, markup: InlineKeyboardMarkup 
         pass
 
 
-JOIN_CACHE_SECONDS = 300
-_JOINED_STATUSES = {ChatMemberStatus.CREATOR, ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.MEMBER, ChatMemberStatus.RESTRICTED}
-
-
-async def missing_channels(app: App, bot: Any, session: AsyncSession, user_id: int) -> list[ForceJoinChannel]:
-    """Active force-join channels the user has not joined (results cached in Redis for 5 minutes)."""
-    channels = (
-        await session.execute(select(ForceJoinChannel).where(ForceJoinChannel.is_active.is_(True)))
-    ).scalars().all()
-    missing: list[ForceJoinChannel] = []
-    for channel in channels:
-        key = f"vipbot:joined:{channel.chat_id}:{user_id}"
-        try:
-            if await app.redis.get(key):
-                continue
-        except Exception:
-            pass
-        try:
-            member = await bot.get_chat_member(channel.chat_id, user_id)
-            joined = member.status in _JOINED_STATUSES
-        except TelegramAPIError as exc:
-            # The bot is not an admin of the channel (or it was deleted): don't lock users out.
-            logger.warning("Force-join check failed for channel %s: %s", channel.chat_id, exc)
-            joined = True
-        if joined:
-            try:
-                await app.redis.set(key, 1, ex=JOIN_CACHE_SECONDS)
-            except Exception:
-                pass
-        else:
-            missing.append(channel)
-    return missing
-
-
-def force_join_keyboard(channels: list[ForceJoinChannel]) -> InlineKeyboardMarkup:
-    kb = Kb()
-    for channel in channels:
-        kb.row(blue(f"{channel.title} 📢", url=channel.invite_link))
-    kb.row(green(common.BTN_JOINED, ForceJoinCB(action="check")))
-    return kb.markup()
-
-
 class ForceJoinMiddleware(BaseMiddleware):
-    """Asks users to join the configured channels. Never blocks /start (it always shows the menu),
-    the join check button itself, or admins."""
+    """Asks users to join the configured channels. Never blocks /start for non-suspended users,
+    the join check button itself, or admins. Users temporarily suspended after leaving sponsor channels
+    are blocked everywhere (including /start) until they rejoin."""
 
     async def __call__(self, handler: Handler, event: TelegramObject, data: dict[str, Any]) -> Any:
         user: User | None = data.get("user")
         if user is None or data.get("is_admin"):
             return await handler(event, data)
-        if isinstance(event, Message) and event.text and event.text.split(maxsplit=1)[0].split("@")[0] == "/start":
-            return await handler(event, data)
         if isinstance(event, CallbackQuery) and event.data and event.data.startswith(ForceJoinCB.__prefix__ + ":"):
             return await handler(event, data)
         app: App = data["app"]
+        session: AsyncSession = data["session"]
         if not await app.settings.get(K.FORCE_JOIN_ENABLED):
+            if user.force_join_suspended:
+                await restore_user_from_force_join(app, session, user)
             return await handler(event, data)
-        missing = await missing_channels(app, data["bot"], data["session"], user.id)
+        is_start = isinstance(event, Message) and event.text and event.text.split(maxsplit=1)[0].split("@")[0] == "/start"
+        if is_start and not user.force_join_suspended:
+            return await handler(event, data)
+        missing = await missing_channels(
+            app, data["bot"], session, user.id, use_cache=not user.force_join_suspended
+        )
         if not missing:
-            if not user.is_joined:
-                await data["session"].execute(update(User).where(User.id == user.id).values(is_joined=True))
+            if user.force_join_suspended:
+                await restore_user_from_force_join(app, session, user)
+            elif not user.is_joined:
+                await session.execute(update(User).where(User.id == user.id).values(is_joined=True))
             return await handler(event, data)
+        prompt = common.FORCE_JOIN_SUSPENDED_SCREEN if user.force_join_suspended else common.FORCE_JOIN
         markup = force_join_keyboard(missing)
         if isinstance(event, CallbackQuery):
             await event.answer(common.NOT_JOINED_YET, show_alert=True)
             if isinstance(event.message, Message):
                 try:
-                    await event.message.edit_text(common.FORCE_JOIN, reply_markup=markup)
+                    await event.message.edit_text(prompt, reply_markup=markup)
                 except TelegramAPIError:
-                    await event.message.answer(common.FORCE_JOIN, reply_markup=markup)
+                    await event.message.answer(prompt, reply_markup=markup)
         elif isinstance(event, Message):
-            await event.answer(common.FORCE_JOIN, reply_markup=markup)
+            await event.answer(prompt, reply_markup=markup)
         return None
 
 

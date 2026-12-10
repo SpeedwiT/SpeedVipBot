@@ -131,6 +131,8 @@ async def toggle_maintenance(call: CallbackQuery, app: App) -> None:
 async def toggle_force_join(call: CallbackQuery, app: App) -> None:
     value = not bool(await app.settings.get(K.FORCE_JOIN_ENABLED))
     await app.settings.set(K.FORCE_JOIN_ENABLED, value)
+    if not value:
+        await app.enqueue("check_force_join")
     await call.answer(t.FJ_ON_TOAST if value else t.FJ_OFF_TOAST)
     await show_settings(call, app)
 

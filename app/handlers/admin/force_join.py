@@ -8,6 +8,7 @@ Owner: feature F.
 
 from __future__ import annotations
 
+import contextlib
 import re
 
 from aiogram import Bot, F, Router
@@ -15,17 +16,18 @@ from aiogram.enums import ChatMemberStatus, ChatType
 from aiogram.exceptions import TelegramAPIError
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message, MessageOriginChannel, MessageOriginChat
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.context import App
-from app.db.models import ForceJoinChannel
+from app.db.models import ForceJoinChannel, User
 from app.filters import IsAdmin, IsPrivate
 from app.handlers.admin.home import claim_once, new_token
 from app.keyboards import admin as kb
 from app.keyboards.admin import ForceJoinAdminCB
 from app.keyboards.common import AdminCB
+from app.services.force_join import run_force_join_audit
 from app.services.settings import K
 from app.states.admin import AdminShell
 from app.texts import admin as t
@@ -69,22 +71,30 @@ async def bot_is_admin(bot: Bot, chat_id: int) -> bool | None:
 # ================================================================ list / detail
 
 
-async def show_list(event: Message | CallbackQuery, app: App, session: AsyncSession) -> None:
+async def show_list(event: Message | CallbackQuery, app: App, session: AsyncSession, note: str = "") -> None:
     channels = (await session.execute(select(ForceJoinChannel).order_by(ForceJoinChannel.id))).scalars().all()
     enabled = bool(await app.settings.get(K.FORCE_JOIN_ENABLED))
+    suspended = int(
+        await session.scalar(select(func.count()).select_from(User).where(User.force_join_suspended.is_(True))) or 0
+    )
     text = t.FJ_HOME.format(
         status=t.ON if enabled else t.OFF,
         count=len(channels),
         active=sum(1 for c in channels if c.is_active),
+        suspended=f"{suspended:,}",
     )
     if not channels:
         text += t.FJ_EMPTY_NOTE
+    if note:
+        text = f"{note}\n\n{text}"
     markup = Kb()
     for channel in channels:
         label = t.FJ_CHANNEL_ITEM.format(title=fit(channel.title, 28), mark="✅" if channel.is_active else "⛔️")
         markup.row(blue(label, _cb("view", channel.id)))
     markup.row(green(t.BTN_FJ_ADD, _cb("add")))
     markup.row(green(t.BTN_FJ_ON if enabled else t.BTN_FJ_OFF, _cb("toggle_all")))
+    if channels:
+        markup.row(blue(t.BTN_FJ_AUDIT_NOW, _cb("audit")))
     markup.back(AdminCB(section="home"))
     await render(event, app, text, markup.markup())
 
@@ -109,11 +119,28 @@ async def fj_cancel(call: CallbackQuery, state: FSMContext, app: App, session: A
 
 
 @router.callback_query(ForceJoinAdminCB.filter(F.action == "toggle_all"))
-async def fj_toggle_all(call: CallbackQuery, app: App, session: AsyncSession) -> None:
+async def fj_toggle_all(call: CallbackQuery, app: App, session: AsyncSession, bot: Bot) -> None:
     value = not bool(await app.settings.get(K.FORCE_JOIN_ENABLED))
     await app.settings.set(K.FORCE_JOIN_ENABLED, value)
+    await session.commit()
+    if not value:
+        await run_force_join_audit(app, bot)
     await call.answer(t.FJ_ON_TOAST if value else t.FJ_OFF_TOAST)
     await show_list(call, app, session)
+
+
+@router.callback_query(ForceJoinAdminCB.filter(F.action == "audit"))
+async def fj_audit(call: CallbackQuery, app: App, session: AsyncSession, bot: Bot) -> None:
+    with contextlib.suppress(TelegramAPIError):
+        await call.answer()
+    await session.commit()
+    stats = await run_force_join_audit(app, bot)
+    note = t.FJ_AUDIT_DONE.format(
+        checked=f"{stats.get('checked', 0):,}",
+        suspended=f"{stats.get('suspended', 0):,}",
+        restored=f"{stats.get('restored', 0):,}",
+    )
+    await show_list(call, app, session, note=note)
 
 
 async def show_detail(call: CallbackQuery, app: App, channel: ForceJoinChannel, check: str = "") -> None:

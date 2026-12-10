@@ -623,6 +623,15 @@ class NovaClient(XuiClient):
             if self._panel_openvpn_mirror():
                 await self._openvpn_del(username)
 
+    async def set_user_enabled(self, username: str, enabled: bool, *, panel_ref: str | None = None) -> None:
+        if self._delivery(None, panel_ref) == NOVA_DELIVERY_OPENVPN:
+            await self._openvpn_update(username, data_limit_bytes=None, expire_at=None, enable=bool(enabled))
+            return
+        await super().set_user_enabled(username, enabled, panel_ref=panel_ref)
+        if self._panel_openvpn_mirror():
+            with contextlib.suppress(PanelError):
+                await self._openvpn_update(username, data_limit_bytes=None, expire_at=None, enable=bool(enabled))
+
     # ----- RBAC admin / reseller accounts (/panel/api/admins/*) -----------------
 
     async def _reseller_role_id(self) -> int:
