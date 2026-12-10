@@ -23,6 +23,19 @@ BTN_TICKET_VIEW = "مشاهده تیکت 🔍"
 BTN_TICKET_ANSWER = "ارسال پاسخ ✍️"
 BTN_BACK_TO_TICKETS = "بازگشت به تیکت‌ها ⏮"
 
+# ---- ticket departments (shown dynamically based on active bot sections)
+BTN_DEPT_VPN = "اشتراک VPN 🔐"
+BTN_DEPT_VPS = "سرور مجازی 🖥"
+BTN_DEPT_HOST = "هاست وب 🌐"
+BTN_DEPT_DOMAIN = "دامنه 🌐"
+BTN_DEPT_RESELLER = "پنل نمایندگی 💎"
+BTN_DEPT_VIRTUAL = "خدمات مجازی ✨"
+BTN_DEPT_BOTLIC = "خرید و لایسنس ربات 🤖"
+BTN_DEPT_WALLET = "کیف پول و مالی 💳"
+BTN_DEPT_REFERRAL = "زیرمجموعه‌گیری 👥"
+BTN_DEPT_SITE = "وب‌سایت 🌐"
+BTN_DEPT_GENERAL = "سایر / پشتیبانی عمومی 💬"
+
 # =====================================================================================
 # Buttons: AI support (user)
 # =====================================================================================
@@ -116,6 +129,20 @@ TUT_CONFIRM_BUTTONS = "\n🎛 دکمه‌های پیوست‌شده: <b>{count}<
 # =====================================================================================
 # Shared labels
 # =====================================================================================
+DEPARTMENT_LABELS = {
+    "vpn": BTN_DEPT_VPN,
+    "vps": BTN_DEPT_VPS,
+    "host": BTN_DEPT_HOST,
+    "domain": BTN_DEPT_DOMAIN,
+    "reseller": BTN_DEPT_RESELLER,
+    "virtual": BTN_DEPT_VIRTUAL,
+    "botlic": BTN_DEPT_BOTLIC,
+    "wallet": BTN_DEPT_WALLET,
+    "referral": BTN_DEPT_REFERRAL,
+    "site": BTN_DEPT_SITE,
+    "ai": BTN_AI,
+    "general": BTN_DEPT_GENERAL,
+}
 PRIORITY_LABELS = {"urgent": "فوری", "high": "بالا", "medium": "متوسط", "low": "کم"}
 PRIORITY_BADGES = {"urgent": "🔴", "high": "🟠", "medium": "🟡", "low": "🟢"}
 STATUS_LABELS = {"open": "در انتظار پاسخ", "answered": "پاسخ داده شده", "closed": "بسته"}
@@ -141,7 +168,12 @@ NO_MESSAGES = "<i>پیامی ثبت نشده است.</i>"
 # =====================================================================================
 # Support menu
 # =====================================================================================
-SUPPORT_MENU = "☎️ <b>پشتیبانی</b>\n\nبرای دسترسی به گزینه‌های پشتیبانی از دکمه‌های زیر استفاده کنید:"
+SUPPORT_MENU = (
+    "☎️ <b>پشتیبانی</b>\n\n"
+    "می‌توانید از یکی از دو روش زیر استفاده کنید:\n"
+    "• <b>سیستم تیکت 🎟</b>: ارسال تیکت مستقیم به ادمین با انتخاب دپارتمان مرتبط\n"
+    "• <b>پشتیبان هوشمند 🤖</b>: پاسخ‌گویی آنی و ۲۴ ساعته با هوش مصنوعی"
+)
 SUPPORT_USERNAME_LINE = "\n\n👤 ارتباط مستقیم با پشتیبانی: {username}"
 
 # =====================================================================================
@@ -156,9 +188,15 @@ TICKET_LIMIT = (
     "شما در حال حاضر <b>{count}</b> تیکت باز دارید و حداکثر {max} تیکت باز مجاز است.\n"
     "لطفاً پیگیری را در همان تیکت‌ها ادامه دهید یا پس از بسته شدن یکی از آن‌ها، تیکت جدید ثبت کنید 🙏"
 )
+TICKET_DEPT_ASK = (
+    "🎟 <b>ایجاد تیکت جدید</b>\n\n"
+    "<b>مرحله 1 از 4:</b> دپارتمان مرتبط با درخواست خود را انتخاب کنید 👇"
+)
+TICKET_DEPT_INVALID = "❗️ لطفاً دپارتمان تیکت را از دکمه‌های زیر انتخاب کنید."
 TICKET_PRIORITY_ASK = (
     "🎟 <b>ایجاد تیکت جدید</b>\n\n"
-    "<b>مرحله 1 از 3:</b> اولویت تیکت را انتخاب کنید 👇\n\n"
+    "🏢 دپارتمان: <b>{department}</b>\n\n"
+    "<b>مرحله 2 از 4:</b> اولویت تیکت را انتخاب کنید 👇\n\n"
     "🔴 فوری: قطعی کامل سرویس یا مشکل پرداخت\n"
     "🟠 بالا: اختلال جدی در استفاده از سرویس\n"
     "🟡 متوسط: سؤال یا مشکل معمولی\n"
@@ -167,8 +205,9 @@ TICKET_PRIORITY_ASK = (
 TICKET_PRIORITY_INVALID = "❗️ لطفاً اولویت تیکت را با یکی از دکمه‌های زیر انتخاب کنید."
 TICKET_SUBJECT_ASK = (
     "🎟 <b>ایجاد تیکت جدید</b>\n\n"
+    "🏢 دپارتمان: <b>{department}</b>\n"
     "{badge} اولویت: <b>{priority}</b>\n\n"
-    "<b>مرحله 2 از 3:</b> موضوع تیکت را در یک جمله‌ی کوتاه بنویسید (حداکثر {max} کاراکتر).\n\n"
+    "<b>مرحله 3 از 4:</b> موضوع تیکت را در یک جمله‌ی کوتاه بنویسید (حداکثر {max} کاراکتر).\n\n"
     "مثال: <i>قطعی کانفیگ روی اینترنت همراه</i>"
 )
 TICKET_SUBJECT_TOO_LONG = (
@@ -178,9 +217,10 @@ TICKET_SUBJECT_TOO_LONG = (
 TICKET_SUBJECT_EMPTY = "❗️ موضوع تیکت نمی‌تواند خالی باشد. لطفاً موضوع را به‌صورت متن بنویسید."
 TICKET_MESSAGE_ASK = (
     "🎟 <b>ایجاد تیکت جدید</b>\n\n"
+    "🏢 دپارتمان: <b>{department}</b>\n"
     "{badge} اولویت: <b>{priority}</b>\n"
     "📝 موضوع: <b>{subject}</b>\n\n"
-    "<b>مرحله 3 از 3:</b> مشکل یا درخواست خود را کامل توضیح دهید.\n"
+    "<b>مرحله 4 از 4:</b> مشکل یا درخواست خود را کامل توضیح دهید.\n"
     "📎 در صورت نیاز می‌توانید تصویر، ویدیو یا فایل (همراه با توضیح) هم ارسال کنید."
 )
 TICKET_MESSAGE_INVALID = (
@@ -188,6 +228,7 @@ TICKET_MESSAGE_INVALID = (
 )
 TICKET_CREATED = (
     "✅ <b>تیکت #{id} ثبت شد</b>\n\n"
+    "🏢 دپارتمان: {department}\n"
     "{badge} اولویت: {priority}\n"
     "📝 موضوع: {subject}\n\n"
     "تیکت شما برای تیم پشتیبانی ارسال شد و پاسخ در همین ربات به دستتان می‌رسد 🙏\n"
@@ -201,6 +242,7 @@ TICKETS_LIST = (
 TICKETS_EMPTY = "📭 <b>هنوز تیکتی ثبت نکرده‌اید</b>\n\nبرای ارتباط با تیم پشتیبانی، یک تیکت جدید ایجاد کنید."
 TICKET_VIEW = (
     "🎟 <b>تیکت #{id}</b>\n\n"
+    "🏢 دپارتمان: {department}\n"
     "📝 موضوع: <b>{subject}</b>\n"
     "{badge} اولویت: {priority}\n"
     "{status_icon} وضعیت: {status}\n"
@@ -254,6 +296,7 @@ ADMIN_TICKET_NEW = "🎟 <b>تیکت جدید #{id}</b>\n\n{header}"
 ADMIN_TICKET_FOLLOWUP = "💬 <b>پیام جدید کاربر — تیکت #{id}</b>\n\n{header}"
 ADMIN_TICKET_AI = "🤖 <b>تیکت جدید از پشتیبان هوشمند — #{id}</b>\n\n{header}"
 ADMIN_TICKET_HEADER = (
+    "🏢 دپارتمان: <b>{department}</b>\n"
     "{badge} اولویت: <b>{priority}</b>\n"
     "👤 کاربر: {name}\n"
     "🆔 شناسه: <code>{user_id}</code>\n"
@@ -302,6 +345,7 @@ ADMIN_TICKETS_SECTION = {
 ADMIN_TICKETS_EMPTY = "\n\n✨ تیکتی در این بخش وجود ندارد."
 ADMIN_TICKET_VIEW = (
     "🎟 <b>تیکت #{id}</b>\n\n"
+    "🏢 دپارتمان: <b>{department}</b>\n"
     "👤 کاربر: {name}\n"
     "🆔 شناسه: <code>{user_id}</code>\n"
     "📝 موضوع: <b>{subject}</b>\n"

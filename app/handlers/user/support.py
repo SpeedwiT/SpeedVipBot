@@ -85,6 +85,7 @@ async def ticket_view_text(app: App, session: AsyncSession, ticket: Ticket) -> s
     badge, priority = _priority(ticket.priority)
     text = texts.TICKET_VIEW.format(
         id=ticket.id,
+        department=esc(tickets.department_label(ticket.department)),
         subject=esc(ticket.subject),
         badge=badge,
         priority=priority,
@@ -181,14 +182,51 @@ async def ticket_new(
     if len(open_ids) >= tickets.MAX_OPEN_TICKETS:
         await _limit_screen(call, app, len(open_ids), callback_data.m)
         return
+    depts = await tickets.active_departments(app, session)
+    await state.set_state(TicketForm.department)
+    await screen(call, app, texts.TICKET_DEPT_ASK, kb.department_choice(depts), callback_data.m)
+
+
+@router.callback_query(TicketForm.department, kb.TkCB.filter(F.action == "dept"))
+async def ticket_department(
+    call: CallbackQuery, callback_data: kb.TkCB, app: App, session: AsyncSession, state: FSMContext
+) -> None:
+    depts = await tickets.active_departments(app, session)
+    if callback_data.arg not in {d.key for d in depts}:
+        await render(call, app, texts.TICKET_DEPT_INVALID + "\n\n" + texts.TICKET_DEPT_ASK, kb.department_choice(depts))
+        return
+    await state.update_data(department=callback_data.arg)
     await state.set_state(TicketForm.priority)
-    await screen(call, app, texts.TICKET_PRIORITY_ASK, kb.priority_choice(), callback_data.m)
+    dept_label = esc(tickets.department_label(callback_data.arg))
+    await render(call, app, texts.TICKET_PRIORITY_ASK.format(department=dept_label), kb.priority_choice())
+
+
+@router.callback_query(kb.TkCB.filter(F.action == "dept"))
+async def ticket_department_expired(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    """A department button of a form that is no longer active: start again from the tickets menu."""
+    await state.clear()
+    with contextlib.suppress(TelegramBadRequest):
+        await call.answer(common.EXPIRED_BUTTON)
+    await render(call, app, texts.TICKETS_MENU, kb.tickets_menu())
+
+
+@router.message(TicketForm.department, NOT_COMMAND)
+async def ticket_department_typed(message: Message, app: App, session: AsyncSession) -> None:
+    depts = await tickets.active_departments(app, session)
+    await render(message, app, texts.TICKET_DEPT_INVALID + "\n\n" + texts.TICKET_DEPT_ASK, kb.department_choice(depts))
 
 
 @router.callback_query(TicketForm.priority, kb.TkCB.filter(F.action == "prio"))
 async def ticket_priority(call: CallbackQuery, callback_data: kb.TkCB, app: App, state: FSMContext) -> None:
+    data = await state.get_data()
+    dept_label = esc(tickets.department_label(data.get("department")))
     if callback_data.arg not in tickets.PRIORITIES:
-        await render(call, app, texts.TICKET_PRIORITY_INVALID + "\n\n" + texts.TICKET_PRIORITY_ASK, kb.priority_choice())
+        await render(
+            call,
+            app,
+            texts.TICKET_PRIORITY_INVALID + "\n\n" + texts.TICKET_PRIORITY_ASK.format(department=dept_label),
+            kb.priority_choice(),
+        )
         return
     await state.update_data(priority=callback_data.arg)
     await state.set_state(TicketForm.subject)
@@ -196,7 +234,7 @@ async def ticket_priority(call: CallbackQuery, callback_data: kb.TkCB, app: App,
     await render(
         call,
         app,
-        texts.TICKET_SUBJECT_ASK.format(badge=badge, priority=priority, max=tickets.SUBJECT_MAX),
+        texts.TICKET_SUBJECT_ASK.format(department=dept_label, badge=badge, priority=priority, max=tickets.SUBJECT_MAX),
         kb.form_cancel(kb.TkCB(action="cancel")),
     )
 
@@ -211,16 +249,24 @@ async def ticket_priority_expired(call: CallbackQuery, app: App, state: FSMConte
 
 
 @router.message(TicketForm.priority, NOT_COMMAND)
-async def ticket_priority_typed(message: Message, app: App) -> None:
-    await render(message, app, texts.TICKET_PRIORITY_INVALID + "\n\n" + texts.TICKET_PRIORITY_ASK, kb.priority_choice())
+async def ticket_priority_typed(message: Message, app: App, state: FSMContext) -> None:
+    data = await state.get_data()
+    dept_label = esc(tickets.department_label(data.get("department")))
+    await render(
+        message,
+        app,
+        texts.TICKET_PRIORITY_INVALID + "\n\n" + texts.TICKET_PRIORITY_ASK.format(department=dept_label),
+        kb.priority_choice(),
+    )
 
 
 @router.message(TicketForm.subject, NOT_COMMAND)
 async def ticket_subject(message: Message, app: App, state: FSMContext) -> None:
     data = await state.get_data()
+    dept_label = esc(tickets.department_label(data.get("department")))
     priority_value = data.get("priority") or "medium"
     badge, priority = _priority(priority_value)
-    ask = texts.TICKET_SUBJECT_ASK.format(badge=badge, priority=priority, max=tickets.SUBJECT_MAX)
+    ask = texts.TICKET_SUBJECT_ASK.format(department=dept_label, badge=badge, priority=priority, max=tickets.SUBJECT_MAX)
     cancel = kb.form_cancel(kb.TkCB(action="cancel"))
     if message.text is None:
         await render(message, app, common.SEND_TEXT + "\n\n" + ask, cancel)
@@ -238,7 +284,7 @@ async def ticket_subject(message: Message, app: App, state: FSMContext) -> None:
     await render(
         message,
         app,
-        texts.TICKET_MESSAGE_ASK.format(badge=badge, priority=priority, subject=esc(subject)),
+        texts.TICKET_MESSAGE_ASK.format(department=dept_label, badge=badge, priority=priority, subject=esc(subject)),
         cancel,
     )
 
@@ -248,20 +294,24 @@ async def ticket_message(
     message: Message, bot: Bot, app: App, session: AsyncSession, user: User, state: FSMContext
 ) -> None:
     data = await state.get_data()
+    dept_value = tickets.normalize_department(data.get("department"))
     priority_value, subject = data.get("priority"), data.get("subject")
     if not priority_value or not subject:  # form data lost (e.g. storage reset)
         await state.clear()
         await render(message, app, texts.TICKETS_MENU, kb.tickets_menu())
         return
+    dept_label = esc(tickets.department_label(dept_value))
     content = tickets.content_from_message(message, tickets.USER_MEDIA)
     if content is None:
         badge, priority = _priority(priority_value)
-        ask = texts.TICKET_MESSAGE_ASK.format(badge=badge, priority=priority, subject=esc(subject))
+        ask = texts.TICKET_MESSAGE_ASK.format(
+            department=dept_label, badge=badge, priority=priority, subject=esc(subject)
+        )
         await render(message, app, texts.TICKET_MESSAGE_INVALID + "\n\n" + ask, kb.form_cancel(kb.TkCB(action="cancel")))
         return
     try:
         ticket, _ = await tickets.create_ticket(
-            session, user_id=user.id, subject=subject, priority=priority_value, content=content
+            session, user_id=user.id, department=dept_value, subject=subject, priority=priority_value, content=content
         )
     except tickets.TicketLimitReached as exc:
         await state.clear()
@@ -279,7 +329,13 @@ async def ticket_message(
     await render(
         message,
         app,
-        texts.TICKET_CREATED.format(id=ticket.id, badge=badge, priority=priority, subject=esc(ticket.subject)),
+        texts.TICKET_CREATED.format(
+            id=ticket.id,
+            department=esc(tickets.department_label(ticket.department)),
+            badge=badge,
+            priority=priority,
+            subject=esc(ticket.subject),
+        ),
         kb.ticket_created(ticket.id),
     )
     await tickets.deliver_to_admins(bot, app, session, ticket, user, content, kind="new")

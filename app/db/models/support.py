@@ -18,6 +18,7 @@ class Ticket(TimestampMixin, Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    department: Mapped[str] = mapped_column(String(32), default="general", server_default="general", index=True)
     subject: Mapped[str] = mapped_column(String(128))
     priority: Mapped[str] = mapped_column(String(16))  # TicketPriority
     status: Mapped[str] = mapped_column(String(16), index=True)  # TicketStatus

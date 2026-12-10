@@ -204,6 +204,7 @@ async def ticket_view_text(app: App, session: AsyncSession, ticket: Ticket) -> s
     )
     return texts.ADMIN_TICKET_VIEW.format(
         id=ticket.id,
+        department=esc(tickets.department_label(ticket.department)),
         name=tickets.user_link(user, ticket.user_id),
         user_id=ticket.user_id,
         subject=esc(ticket.subject),

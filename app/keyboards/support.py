@@ -23,7 +23,7 @@ LABEL_MAX = 32
 
 
 class TkCB(CallbackData, prefix="tk"):
-    """User tickets. action: home | new | prio | list | view | msg | close | close_ok | cancel.
+    """User tickets. action: home | new | dept | prio | list | view | msg | close | close_ok | cancel.
     `m=1` marks a button on a conversational message (a delivered reply): the handler answers with a
     new screen and keeps that message (it belongs to the ticket thread)."""
 
@@ -118,6 +118,11 @@ def tickets_menu() -> InlineKeyboardMarkup:
         .back(MenuCB(action="support"))
         .markup()
     )
+
+
+def department_choice(departments: Sequence[Any]) -> InlineKeyboardMarkup:
+    buttons = [blue(dept.label, TkCB(action="dept", arg=dept.key)) for dept in departments]
+    return Kb().rows(buttons, width=2).cancel(TkCB(action="cancel")).markup()
 
 
 def priority_choice() -> InlineKeyboardMarkup:

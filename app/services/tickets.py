@@ -33,9 +33,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.context import App
 from app.db.enums import Sender, TicketPriority, TicketStatus
-from app.db.models import Ticket, TicketLink, TicketMessage, User
+from app.db.models import BotLicensePlan, Ticket, TicketLink, TicketMessage, User
 from app.keyboards import support as kb
 from app.services.notify import admin_targets
+from app.services.settings import K
 from app.texts import support as texts
 from app.utils.jalali import jdatetime_str
 from app.utils.text import esc, fit
@@ -143,6 +144,57 @@ def normalize_priority(value: Any) -> str:
     return value if value in PRIORITIES else TicketPriority.MEDIUM.value
 
 
+def normalize_department(value: Any) -> str:
+    value = str(value or "").strip().lower()
+    return value if value in texts.DEPARTMENT_LABELS else "general"
+
+
+def department_label(value: Any) -> str:
+    key = normalize_department(value)
+    return texts.DEPARTMENT_LABELS.get(key, texts.BTN_DEPT_GENERAL)
+
+
+@dataclass(frozen=True)
+class Department:
+    key: str
+    label: str
+
+
+async def active_departments(app: App, session: AsyncSession) -> list[Department]:
+    """Ticket departments derived dynamically from the sections currently active in the bot."""
+    from app.services import botlicense, menu_items
+    from app.services import virtual as virtual_shop
+    from app.services import vps as vps_shop
+
+    off = await menu_items.disabled(app)
+    test_enabled = bool(await app.settings.get(K.TEST_ENABLED))
+    domain_enabled = bool(await app.settings.get(K.DOMAIN_ENABLED))
+    referral_enabled = bool(await app.settings.get(K.REFERRAL_ENABLED))
+    virtual_enabled = bool(await virtual_shop.shop_categories(session))
+    host_available = await vps_shop.has_host_plans(session)
+    botlic_enabled = bool(
+        botlicense.is_vendor(app)
+        and await session.scalar(select(BotLicensePlan.id).where(BotLicensePlan.is_active.is_(True)).limit(1))
+    )
+    site_url = str(await app.settings.get(K.SITE_URL) or "").strip()
+    site_on = botlicense.is_vendor(app) or bool(await app.settings.get(K.BOT_SITE_ENABLED))
+
+    candidates = (
+        ("vpn", texts.BTN_DEPT_VPN, ("vpn" not in off) or ("test" not in off and test_enabled)),
+        ("vps", texts.BTN_DEPT_VPS, "vps" not in off),
+        ("host", texts.BTN_DEPT_HOST, ("host" not in off) and host_available),
+        ("domain", texts.BTN_DEPT_DOMAIN, ("domain" not in off) and domain_enabled),
+        ("reseller", texts.BTN_DEPT_RESELLER, "reseller" not in off),
+        ("virtual", texts.BTN_DEPT_VIRTUAL, ("virtual" not in off) and virtual_enabled),
+        ("botlic", texts.BTN_DEPT_BOTLIC, botlic_enabled),
+        ("wallet", texts.BTN_DEPT_WALLET, "wallet" not in off),
+        ("referral", texts.BTN_DEPT_REFERRAL, ("referral" not in off) and referral_enabled),
+        ("site", texts.BTN_DEPT_SITE, bool(site_url and site_on)),
+        ("general", texts.BTN_DEPT_GENERAL, True),
+    )
+    return [Department(key, label) for key, label, enabled in candidates if enabled]
+
+
 def clean_subject(value: str) -> str:
     return fit(" ".join((value or "").split()), SUBJECT_MAX)
 
@@ -172,6 +224,7 @@ async def create_ticket(
     subject: str,
     priority: str,
     content: Content,
+    department: str = "general",
     sender: Sender = Sender.USER,
     sender_id: int | None = None,
     limit: int | None = MAX_OPEN_TICKETS,
@@ -184,6 +237,7 @@ async def create_ticket(
         raise TicketLimitReached(open_ids)
     ticket = Ticket(
         user_id=user_id,
+        department=normalize_department(department),
         subject=clean_subject(subject) or "—",
         priority=normalize_priority(priority),
         status=TicketStatus.OPEN.value,
@@ -384,6 +438,7 @@ def priority_text(priority: str) -> tuple[str, str]:
 def admin_header(ticket: Ticket, user: User | None, kind: str, tz: ZoneInfo) -> str:
     badge, label = priority_text(ticket.priority)
     header = texts.ADMIN_TICKET_HEADER.format(
+        department=esc(department_label(ticket.department)),
         badge=badge,
         priority=label,
         name=user_link(user, ticket.user_id),

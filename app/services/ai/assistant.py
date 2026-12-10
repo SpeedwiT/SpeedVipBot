@@ -446,6 +446,7 @@ async def escalate_chat(
         ticket, _ = await tickets.create_ticket(
             session,
             user_id=user.id,
+            department="ai",
             subject=subject,
             priority=priority or "medium",
             content=content,

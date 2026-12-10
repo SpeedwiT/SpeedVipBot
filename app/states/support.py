@@ -6,8 +6,9 @@ from aiogram.fsm.state import State, StatesGroup
 
 
 class TicketForm(StatesGroup):
-    """User: new ticket (priority -> subject -> message) and follow-up message to a ticket."""
+    """User: new ticket (department -> priority -> subject -> message) and follow-up message to a ticket."""
 
+    department = State()
     priority = State()
     subject = State()
     message = State()

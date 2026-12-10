@@ -29,9 +29,16 @@ async def open_tickets_menu(tg) -> None:
     await tg.click(texts.BTN_TICKETS)
 
 
-async def create_ticket(tg, subject="قطعی سرویس", body="سلام، سرویسم وصل نمیشه", priority=texts.BTN_PRIO_URGENT):
+async def create_ticket(
+    tg,
+    subject="قطعی سرویس",
+    body="سلام، سرویسم وصل نمیشه",
+    priority=texts.BTN_PRIO_URGENT,
+    department=texts.BTN_DEPT_GENERAL,
+):
     await open_tickets_menu(tg)
     await tg.click(texts.BTN_NEW_TICKET)
+    await tg.click(department)
     await tg.click(priority)
     await tg.send(subject)
     await tg.send(body)
@@ -87,6 +94,7 @@ def test_button_labels_fit():
 async def test_priority_buttons_styles(tg):
     await open_tickets_menu(tg)
     await tg.click(texts.BTN_NEW_TICKET)
+    await tg.click(texts.BTN_DEPT_GENERAL)
     styles = {b.text: b.style for b in tg.screen().buttons()}
     assert styles[texts.BTN_PRIO_URGENT] == "danger"
     for label in (texts.BTN_PRIO_HIGH, texts.BTN_PRIO_MEDIUM, texts.BTN_PRIO_LOW):
@@ -123,6 +131,9 @@ async def test_create_ticket_notifies_admin_pm_and_links(tg, session):
 async def test_create_ticket_form_validation_and_cancel(tg, session):
     await open_tickets_menu(tg)
     await tg.click(texts.BTN_NEW_TICKET)
+    await tg.send("عمومی")  # typed instead of a department button
+    assert texts.TICKET_DEPT_INVALID in tg.screen().text
+    await tg.click(texts.BTN_DEPT_GENERAL)
     await tg.send("فوری")  # typed instead of a button
     assert texts.TICKET_PRIORITY_INVALID in tg.screen().text
     assert common.BTN_CANCEL in tg.screen().labels()
@@ -133,7 +144,7 @@ async def test_create_ticket_form_validation_and_cancel(tg, session):
     await tg.send_photo()
     assert common.SEND_TEXT in tg.screen().text
     await tg.send("مشکل پرداخت")
-    assert "مرحله 3 از 3" in tg.screen().text
+    assert "مرحله 4 از 4" in tg.screen().text
     await tg.send_message_object(contact=Contact(phone_number="+100", first_name="x"))
     assert texts.TICKET_MESSAGE_INVALID in tg.screen().text
     await tg.click(common.BTN_CANCEL)
@@ -147,11 +158,13 @@ async def test_create_ticket_with_photo_in_support_group(tg, app, session):
     await app.settings.set(K.SUPPORT_CHAT_ID, GROUP)
     await open_tickets_menu(tg)
     await tg.click(texts.BTN_NEW_TICKET)
+    await tg.click(texts.BTN_DEPT_WALLET)
     await tg.click(texts.BTN_PRIO_HIGH)
     await tg.send("رسید پرداخت")
     await tg.send_photo("receipt-1", caption="این رسید من است")
     ticket = await get_ticket(session)
     assert ticket.priority == TicketPriority.HIGH.value
+    assert ticket.department == "wallet"
     msg = (await messages_of(session))[0]
     assert msg.media_type == "photo" and msg.file_id == "receipt-1" and msg.text == "این رسید من است"
     copies = tg.sent(CopyMessage, chat_id=GROUP)
@@ -375,7 +388,7 @@ async def test_open_ticket_limit(tg, session):
     await session.commit()
     await tg.click(common.BTN_BACK)
     await tg.click(texts.BTN_NEW_TICKET)
-    assert "مرحله 1 از 3" in tg.screen().text
+    assert "مرحله 1 از 4" in tg.screen().text
 
 
 async def test_ownership_checks(tg, session):
@@ -461,6 +474,7 @@ async def test_admin_panel_reply_cancel(tg, admin, session):
 async def test_long_message_is_split_for_admins(tg, session):
     await open_tickets_menu(tg)
     await tg.click(texts.BTN_NEW_TICKET)
+    await tg.click(texts.BTN_DEPT_GENERAL)
     await tg.click(texts.BTN_PRIO_MEDIUM)
     await tg.send("پیام طولانی")
     await tg.send("الف " * 1500)  # 6000 characters
@@ -474,3 +488,54 @@ async def test_long_message_is_split_for_admins(tg, session):
 async def test_menu_entry_points(tg):
     await tg.click_data(MenuCB(action="support"))
     assert texts.BTN_TICKETS in tg.screen().labels()
+    assert texts.BTN_AI in tg.screen().labels()
+
+
+async def test_departments_follow_active_bot_sections_and_show_in_ticket(tg, admin, app, session):
+    from app.db.enums import ProductKind
+    from tests.factories import make_category, make_product
+
+    # Turn off VPN, test, VPS, reseller and domain; leave wallet/referral/general on and add virtual product
+    await app.settings.set(K.MENU_DISABLED, ["vpn", "test", "vps", "reseller"])
+    await app.settings.set(K.DOMAIN_ENABLED, False)
+    cat = await make_category(session, ProductKind.VIRTUAL, title="هوش مصنوعی")
+    await make_product(session, ProductKind.VIRTUAL, title="Plus", price=200_000, category_id=cat.id)
+    await session.commit()
+
+    await open_tickets_menu(tg)
+    await tg.click(texts.BTN_NEW_TICKET)
+    labels = tg.screen().labels()
+    assert texts.BTN_DEPT_VPN not in labels
+    assert texts.BTN_DEPT_VPS not in labels
+    assert texts.BTN_DEPT_RESELLER not in labels
+    assert texts.BTN_DEPT_DOMAIN not in labels
+    assert texts.BTN_DEPT_VIRTUAL in labels
+    assert texts.BTN_DEPT_WALLET in labels
+    assert texts.BTN_DEPT_GENERAL in labels
+
+    # Stale/disabled department callback is rejected
+    await tg.click_data(TkCB(action="dept", arg="vpn"))
+    assert texts.TICKET_DEPT_INVALID in tg.screen().text
+
+    # Select virtual services department and complete the ticket
+    await tg.click(texts.BTN_DEPT_VIRTUAL)
+    assert texts.BTN_DEPT_VIRTUAL in tg.screen().text
+    await tg.click(texts.BTN_PRIO_HIGH)
+    await tg.send("سوال درباره خدمات مجازی")
+    await tg.send("کی فعال میشه؟")
+
+    ticket = await get_ticket(session)
+    assert ticket.department == "virtual"
+    assert texts.BTN_DEPT_VIRTUAL in tg.screen().text
+
+    # User view, admin notification, and admin view all show the department
+    note = last_with(tg, "تیکت جدید #1", ADMIN)
+    assert texts.BTN_DEPT_VIRTUAL in note.text
+
+    await tg.click(texts.BTN_TICKET_VIEW)
+    assert texts.BTN_DEPT_VIRTUAL in tg.screen().text
+
+    await admin.send("/start")
+    await admin.click_data(AdminCB(section="tickets"))
+    await admin.click("#1")
+    assert texts.BTN_DEPT_VIRTUAL in admin.screen().text
