@@ -3,7 +3,8 @@ deep-link that a channel button opens in the bot."""
 
 from __future__ import annotations
 
-from aiogram.methods import SendMessage, SendPhoto
+from aiogram.methods import CopyMessage, SendAnimation, SendDocument, SendMessage, SendPhoto, SendVideo
+from aiogram.types import Animation, Document, MessageOriginChannel, Chat, Video
 
 from app.keyboards.admin import ChannelPostCB
 from app.keyboards.common import AdminCB
@@ -117,3 +118,161 @@ async def test_start_deeplink_opens_the_section(tg, app, session):
 async def test_start_deeplink_wallet(tg, app, session):
     await tg.send_message_object(text=f"/start {deeplink.payload_for('wallet')}", chat_id=tg.user_id)
     assert "کیف پول" in tg.screen().text
+
+
+async def _pick_channel(admin, channel_ref="@mychannel"):
+    admin.session.member_status[(CHANNEL_ID, 777000)] = "administrator"
+    await admin.send_message_object(
+        text=channel_ref,
+        chat_id=admin.user_id,
+        forward_from_chat={"id": CHANNEL_ID, "type": "channel", "title": "کانال من"},
+    )
+
+
+async def test_forwarded_video_post_from_another_channel_with_glass_buttons(admin, app, mock_session):
+    OTHER_CHANNEL_ID = -100999888777
+    await _open(admin, app)
+    await _pick_channel(admin)
+
+    # Admin forwards a video post with caption from another channel
+    await admin.send_message_object(
+        chat_id=admin.user_id,
+        video=Video(file_id="vid-123", file_unique_id="vid-u", width=720, height=1280, duration=15),
+        caption="حتماً این کار رو انجام بدید",
+        forward_from_chat={"id": OTHER_CHANNEL_ID, "type": "channel", "title": "کانال منبع"},
+        forward_origin=MessageOriginChannel(
+            date=1700000000,
+            chat=Chat(id=OTHER_CHANNEL_ID, type="channel", title="کانال منبع"),
+            message_id=42,
+        ),
+    )
+    builder_text = admin.screen().text
+    assert "ساخت پست" in builder_text
+    assert t.CONTENT_VIDEO in builder_text
+    assert t.CONTENT_FORWARDED.strip() in builder_text
+
+    # Add a blue glass button and preview + send
+    await admin.click(t.BTN_ADD)
+    await admin.send("ورود به ربات 🚀")
+    await admin.click_data(ChannelPostCB(action="color", arg="blue"))
+    await admin.click_data(ChannelPostCB(action="target", arg="vpn"))
+
+    await admin.click_data(ChannelPostCB(action="preview"))
+    preview_copies = [m for m in _pick(admin, CopyMessage) if int(m.chat_id) == admin.user_id]
+    assert len(preview_copies) == 1
+    assert preview_copies[0].reply_markup.inline_keyboard[0][0].text == "ورود به ربات 🚀"
+
+    await admin.click_data(ChannelPostCB(action="send"))
+    assert "منتشر شد" in admin.screen().text
+
+    posted = [m for m in _pick(admin, CopyMessage) if int(m.chat_id) == CHANNEL_ID]
+    assert len(posted) == 1
+    assert int(posted[0].from_chat_id) == admin.user_id
+    btn = posted[0].reply_markup.inline_keyboard[0][0]
+    assert btn.text == "ورود به ربات 🚀"
+    assert btn.url == f"https://t.me/SpeedVipBot?start={deeplink.payload_for('vpn')}"
+    assert btn.style == "primary"
+
+
+async def test_forwarded_text_post_and_replace_content_clears_forward_flag(admin, app, mock_session):
+    OTHER_CHANNEL_ID = -100555444333
+    await _open(admin, app)
+    await _pick_channel(admin)
+
+    await admin.send_message_object(
+        chat_id=admin.user_id,
+        text="متن فوروارد شده از کانال دیگر",
+        forward_from_chat={"id": OTHER_CHANNEL_ID, "type": "channel", "title": "منبع"},
+    )
+    assert t.CONTENT_TEXT in admin.screen().text
+    assert t.CONTENT_FORWARDED.strip() in admin.screen().text
+
+    # Add button, preview (uses CopyMessage), then edit content to a direct message (uses SendMessage)
+    await admin.click(t.BTN_ADD)
+    await admin.send("پشتیبانی")
+    await admin.click_data(ChannelPostCB(action="color", arg="green"))
+    await admin.click_data(ChannelPostCB(action="target", arg="_url"))
+    await admin.send("https://t.me/SpeedVipBot")
+
+    await admin.click(t.BTN_EDIT_CONTENT)
+    await admin.send("متن جدید مستقیم")
+    assert t.CONTENT_FORWARDED.strip() not in admin.screen().text
+
+    await admin.click_data(ChannelPostCB(action="send"))
+    posted = [m for m in _pick(admin, SendMessage) if m.chat_id == CHANNEL_ID]
+    assert posted and posted[-1].text == "متن جدید مستقیم"
+    assert posted[-1].reply_markup.inline_keyboard[0][0].url == "https://t.me/SpeedVipBot"
+
+
+async def test_direct_video_gif_document_and_album_dedup_and_copy_fallback(admin, app, mock_session):
+    from aiogram.exceptions import TelegramBadRequest
+
+    await _open(admin, app)
+    await _pick_channel(admin)
+
+    # Direct video (with media_group_id duplicate) + button -> SendVideo
+    await admin.send_message_object(
+        chat_id=admin.user_id,
+        video=Video(file_id="v1", file_unique_id="vu1", width=640, height=480, duration=10),
+        caption="ویدیوی مستقیم",
+        media_group_id="mg-1",
+    )
+    before_msgs = len(admin.session.requests)
+    await admin.send_message_object(
+        chat_id=admin.user_id,
+        video=Video(file_id="v2", file_unique_id="vu2", width=640, height=480, duration=10),
+        media_group_id="mg-1",
+    )
+    assert len(admin.session.requests) == before_msgs  # duplicate album item ignored
+
+    await admin.click_data(ChannelPostCB(action="send"))
+    videos = [m for m in _pick(admin, SendVideo) if int(m.chat_id) == CHANNEL_ID]
+    assert videos and videos[-1].video == "v1" and videos[-1].caption == "ویدیوی مستقیم"
+
+    # GIF / Animation + Document work too
+    await _open(admin, app)
+    await _pick_channel(admin)
+    await admin.send_message_object(
+        chat_id=admin.user_id,
+        animation=Animation(file_id="gif-1", file_unique_id="gu1", width=320, height=240, duration=3),
+        caption="گیف تست",
+    )
+    assert t.CONTENT_ANIMATION in admin.screen().text
+    await admin.click(t.BTN_EDIT_CONTENT)
+    await admin.send_document("doc-1", file_name="guide.pdf", caption="فایل تست")
+    assert t.CONTENT_DOCUMENT in admin.screen().text
+    await admin.click_data(ChannelPostCB(action="send"))
+    docs = [m for m in _pick(admin, SendDocument) if int(m.chat_id) == CHANNEL_ID]
+    assert docs and docs[-1].document == "doc-1" and docs[-1].caption == "فایل تست"
+
+    # CopyMessage missing-source fallback sends video cleanly
+    await _open(admin, app)
+    await _pick_channel(admin)
+    await admin.send_message_object(
+        chat_id=admin.user_id,
+        video=Video(file_id="v-fb", file_unique_id="vufb", width=640, height=480, duration=5),
+        caption="کپشن فال‌بک",
+        forward_from_chat={"id": -100111222333, "type": "channel", "title": "منبع"},
+    )
+    admin.session.fail_with[CopyMessage] = TelegramBadRequest(
+        method=CopyMessage(chat_id=CHANNEL_ID, from_chat_id=admin.user_id, message_id=1),
+        message="Bad Request: message to copy not found",
+    )
+    await admin.click_data(ChannelPostCB(action="send"))
+    fallback_videos = [m for m in _pick(admin, SendVideo) if int(m.chat_id) == CHANNEL_ID]
+    assert fallback_videos and fallback_videos[-1].video == "v-fb" and fallback_videos[-1].caption == "کپشن فال‌بک"
+
+
+async def test_channel_post_rejects_empty_service_message_and_normalizes_tme_link(admin, app, mock_session):
+    from app.handlers.admin.channel_post import _normalize_channel_ref
+
+    assert _normalize_channel_ref("https://t.me/mytestchannel/123") == "@mytestchannel"
+    assert _normalize_channel_ref("t.me/mytestchannel?start=1") == "@mytestchannel"
+    assert _normalize_channel_ref("https://t.me/+invitehash") == "https://t.me/+invitehash"
+
+    await _open(admin, app)
+    await _pick_channel(admin)
+
+    # Empty service message (no media, no text) -> CONTENT_EMPTY
+    await admin.send_message_object(chat_id=admin.user_id, new_chat_title="renamed")
+    assert t.CONTENT_EMPTY in admin.texts()[-1]

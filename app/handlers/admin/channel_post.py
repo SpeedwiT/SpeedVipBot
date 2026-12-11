@@ -91,10 +91,41 @@ def _target_label(button: dict) -> str:
     return deeplink.TARGETS.get(button["target"], button["target"])
 
 
+def _content_label(data: dict) -> str:
+    """Human-readable summary of the captured post for the builder screen."""
+    kind = str(data.get("cp_kind") or ("photo" if data.get("cp_photo") else "text"))
+    labels = {
+        "text": t.CONTENT_TEXT,
+        "photo": t.CONTENT_PHOTO,
+        "video": t.CONTENT_VIDEO,
+        "animation": t.CONTENT_ANIMATION,
+        "document": t.CONTENT_DOCUMENT,
+        "audio": t.CONTENT_AUDIO,
+        "voice": t.CONTENT_VOICE,
+        "video_note": t.CONTENT_VIDEO_NOTE,
+        "sticker": t.CONTENT_STICKER,
+    }
+    label = labels.get(kind, t.CONTENT_OTHER)
+    if kind not in ("text", "video_note", "sticker") and data.get("cp_text"):
+        label += t.CONTENT_WITH_CAPTION
+    if data.get("cp_forwarded"):
+        label += t.CONTENT_FORWARDED
+    return label
+
+
+def _has_content(data: dict) -> bool:
+    return bool(
+        data.get("cp_text")
+        or data.get("cp_file_id")
+        or data.get("cp_photo")
+        or (data.get("cp_src_chat_id") and data.get("cp_src_message_id"))
+    )
+
+
 async def show_builder(event: Message | CallbackQuery, app: App, state) -> None:
     data = await state.get_data()
     channel = esc(str(data.get("cp_channel_title") or data.get("cp_channel") or "—"))
-    content = t.CONTENT_PHOTO if data.get("cp_photo") else t.CONTENT_TEXT
+    content = _content_label(data)
     buttons = _buttons(data)
     if buttons:
         lines = "\n".join(
@@ -145,13 +176,28 @@ async def _resolve_channel(bot: Bot, ref) -> tuple[int, str] | None:
     return chat.id, chat.title or (chat.username and f"@{chat.username}") or str(chat.id)
 
 
-@router.message(AdminShell.ChannelPost.channel)
-async def msg_channel(message: Message, app: App, state, bot: Bot) -> None:
-    ref: object | None = None
+def _normalize_channel_ref(raw: str) -> str:
+    ref = raw.strip()
+    for prefix in ("https://t.me/", "http://t.me/", "t.me/"):
+        if ref.lower().startswith(prefix):
+            tail = ref[len(prefix) :].split("/", 1)[0].split("?", 1)[0].strip()
+            if tail and not tail.startswith("+") and tail != "c":
+                return f"@{tail.lstrip('@')}"
+    return ref
+
+
+def _forwarded_chat_id(message: Message) -> int | None:
     if message.forward_from_chat is not None:
-        ref = message.forward_from_chat.id
-    elif message.text:
-        ref = message.text.strip()
+        return message.forward_from_chat.id
+    origin = getattr(message, "forward_origin", None)
+    chat = getattr(origin, "chat", None)
+    return chat.id if chat is not None else None
+
+
+@router.message(AdminShell.ChannelPost.channel, F.text.is_(None) | NOT_COMMAND)
+async def msg_channel(message: Message, app: App, state, bot: Bot) -> None:
+    fwd_chat = _forwarded_chat_id(message)
+    ref: object | None = fwd_chat if fwd_chat is not None else (_normalize_channel_ref(message.text) if message.text else None)
     if ref is None:
         await message.answer(t.BAD_CHANNEL)
         return
@@ -168,26 +214,80 @@ async def msg_channel(message: Message, app: App, state, bot: Bot) -> None:
 # ---------------------------------------------------------------- content
 
 
+def _is_forwarded(message: Message) -> bool:
+    return bool(
+        getattr(message, "forward_origin", None) is not None
+        or getattr(message, "forward_from_chat", None) is not None
+        or getattr(message, "forward_from", None) is not None
+        or getattr(message, "forward_sender_name", None) is not None
+    )
+
+
+def _extract_content(message: Message) -> tuple[str, str | None, str] | None:
+    """Return ``(kind, file_id, html_text)`` for any postable message, else ``None``."""
+    caption = message.html_text if getattr(message, "caption", None) else ""
+    if message.photo:
+        return "photo", message.photo[-1].file_id, caption
+    for attr in ("video", "animation", "document", "audio", "voice"):
+        media = getattr(message, attr, None)
+        if media is not None:
+            return attr, media.file_id, caption
+    for attr in ("video_note", "sticker"):
+        media = getattr(message, attr, None)
+        if media is not None:
+            return attr, media.file_id, ""
+    if message.text:
+        return "text", None, message.html_text
+    if any(
+        getattr(message, attr, None) is not None
+        for attr in ("poll", "location", "venue", "contact", "dice", "paid_media", "story")
+    ):
+        return "other", None, ""
+    return None
+
+
 @router.callback_query(ChannelPostCB.filter(F.action == "editcontent"))
 async def cb_edit_content(call: CallbackQuery, app: App, state) -> None:
     data = await state.get_data()
+    await state.update_data(cp_media_group_id=None)
     await state.set_state(AdminShell.ChannelPost.content)
     await render(call, app, t.ASK_CONTENT.format(channel=esc(str(data.get("cp_channel_title") or "—"))),
                  Kb().back(ChannelPostCB(action="back")).markup())
 
 
-@router.message(AdminShell.ChannelPost.content)
+@router.message(AdminShell.ChannelPost.content, F.text.is_(None) | NOT_COMMAND)
 async def msg_content(message: Message, app: App, state) -> None:
-    if message.photo:
-        await state.update_data(
-            cp_photo=message.photo[-1].file_id,
-            cp_text=message.html_text if message.caption else "",
-        )
-    elif message.text:
-        await state.update_data(cp_photo=None, cp_text=message.html_text)
-    else:
+    extracted = _extract_content(message)
+    if extracted is None:
         await message.answer(t.CONTENT_EMPTY)
         return
+    kind, file_id, text = extracted
+    data = await state.get_data()
+    mgid = getattr(message, "media_group_id", None)
+    if mgid and data.get("cp_media_group_id") == mgid:
+        # Telegram delivers each album item separately; keep the first item (updating only if
+        # an earlier item had no caption and this item provides the album caption).
+        if text and not data.get("cp_text"):
+            await state.update_data(
+                cp_kind=kind,
+                cp_file_id=file_id,
+                cp_photo=None,
+                cp_text=text,
+                cp_src_chat_id=message.chat.id,
+                cp_src_message_id=message.message_id,
+            )
+            await show_builder(message, app, state)
+        return
+    await state.update_data(
+        cp_kind=kind,
+        cp_file_id=file_id,
+        cp_photo=None,
+        cp_text=text,
+        cp_forwarded=_is_forwarded(message),
+        cp_src_chat_id=message.chat.id,
+        cp_src_message_id=message.message_id,
+        cp_media_group_id=mgid,
+    )
     await show_builder(message, app, state)
 
 
@@ -290,19 +390,51 @@ async def cb_clear(call: CallbackQuery, app: App, state) -> None:
 # ---------------------------------------------------------------- preview + send
 
 
-async def _send_post(bot: Bot, app: App, chat_id: int, data: dict) -> None:
-    markup = await _markup(app, bot, data)
-    text = str(data.get("cp_text") or "")
-    if data.get("cp_photo"):
-        await bot.send_photo(chat_id, data["cp_photo"], caption=text or None, reply_markup=markup)
+async def _send_direct(
+    bot: Bot, chat_id: int, kind: str, file_id: str | None, text: str, markup: InlineKeyboardMarkup | None
+) -> None:
+    caption = text or None
+    captioned_senders = {
+        "photo": bot.send_photo,
+        "video": bot.send_video,
+        "animation": bot.send_animation,
+        "document": bot.send_document,
+        "audio": bot.send_audio,
+        "voice": bot.send_voice,
+    }
+    plain_senders = {
+        "video_note": bot.send_video_note,
+        "sticker": bot.send_sticker,
+    }
+    if file_id and kind in captioned_senders:
+        await captioned_senders[kind](chat_id, file_id, caption=caption, reply_markup=markup)
+    elif file_id and kind in plain_senders:
+        await plain_senders[kind](chat_id, file_id, reply_markup=markup)
     else:
         await bot.send_message(chat_id, text, reply_markup=markup, disable_web_page_preview=False)
+
+
+async def _send_post(bot: Bot, app: App, chat_id: int, data: dict) -> None:
+    markup = await _markup(app, bot, data)
+    kind = str(data.get("cp_kind") or ("photo" if data.get("cp_photo") else "text"))
+    file_id = data.get("cp_file_id") or data.get("cp_photo")
+    text = str(data.get("cp_text") or "")
+    src_chat_id = data.get("cp_src_chat_id")
+    src_message_id = data.get("cp_src_message_id")
+    if (data.get("cp_forwarded") or kind == "other") and src_chat_id and src_message_id:
+        try:
+            await bot.copy_message(chat_id, int(src_chat_id), int(src_message_id), reply_markup=markup)
+            return
+        except TelegramAPIError as exc:
+            if kind == "other" or (not file_id and not text) or "message to copy not found" not in str(exc).lower():
+                raise
+    await _send_direct(bot, chat_id, kind, file_id, text, markup)
 
 
 @router.callback_query(ChannelPostCB.filter(F.action == "preview"))
 async def cb_preview(call: CallbackQuery, app: App, state, bot: Bot) -> None:
     data = await state.get_data()
-    if not (data.get("cp_text") or data.get("cp_photo")):
+    if not _has_content(data):
         await call.answer(t.CONTENT_EMPTY, show_alert=True)
         return
     with contextlib.suppress(Exception):
@@ -316,7 +448,7 @@ async def cb_preview(call: CallbackQuery, app: App, state, bot: Bot) -> None:
 async def cb_send(call: CallbackQuery, app: App, state, bot: Bot) -> None:
     data = await state.get_data()
     chat_id = data.get("cp_channel")
-    if not chat_id or not (data.get("cp_text") or data.get("cp_photo")):
+    if not chat_id or not _has_content(data):
         await call.answer(t.CONTENT_EMPTY, show_alert=True)
         return
     with contextlib.suppress(Exception):
