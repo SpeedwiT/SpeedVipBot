@@ -485,6 +485,11 @@ def _safe_extract_tar_gz(tar_bytes: bytes, dest_root: Path) -> int:
             if src_file is None:
                 continue
             data = src_file.read()
+            try:
+                if target.is_file() and target.read_bytes() == data:
+                    continue
+            except OSError:
+                pass
             target.parent.mkdir(parents=True, exist_ok=True)
             tmp_target = target.with_name(f".{target.name}.upd")
             tmp_target.write_bytes(data)

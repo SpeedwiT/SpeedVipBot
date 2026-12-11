@@ -203,6 +203,16 @@ async def test_install_host_update_github_preserves_runtime_and_touches_restart(
     recheck = await github_updater.check_host_updates(app, http_client=http)
     assert recheck.ok and recheck.update_available is False
 
+    # Re-extracting an archive where README.md is unchanged and only new_module.py changed counts only 1 file
+    tar_delta = _make_tar_gz(
+        {
+            "SpeedwiT-SpeedVipBot-bbbb333/app/new_module.py": b"VERSION = 3\n",
+            "SpeedwiT-SpeedVipBot-bbbb333/README.md": b"# Updated\n",
+        }
+    )
+    assert github_updater._safe_extract_tar_gz(tar_delta, source) == 1
+    assert (source / "app" / "new_module.py").read_bytes() == b"VERSION = 3\n"
+
 
 async def test_install_host_update_rejects_unsafe_tar_entries(app, tmp_path):
     source = tmp_path / "src"
