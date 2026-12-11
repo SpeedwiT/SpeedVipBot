@@ -56,10 +56,28 @@ async def issue(app, session, **kwargs):
     return item
 
 
-async def test_install_script_has_the_server_address(server):
+async def test_install_script_has_the_server_address(server, app, monkeypatch):
+    # Ensure non-UTF-8 system locale (e.g. LANG=C / ascii on cPanel WSGI) still serves UTF-8 install.sh cleanly
     response = await server.get("/install")
     text = await response.text()
     assert response.status == 200 and "LICENSE_SERVER=${VIPBOT_LICENSE_SERVER:-http://lic.test:8787}" in text
+
+    from pathlib import Path
+
+    real_install = (Path(__file__).resolve().parents[1] / "install.sh").read_bytes()
+    orig_read_text = Path.read_text
+
+    def _ascii_default_read_text(self, encoding=None, errors=None):
+        if encoding is None:
+            return self.read_bytes().decode("ascii")
+        return orig_read_text(self, encoding=encoding, errors=errors)
+
+    monkeypatch.setattr(Path, "read_text", _ascii_default_read_text)
+    server_root = Path(app.config.source_dir)
+    (server_root / "install.sh").write_bytes(real_install)
+    resp2 = await server.get("/install")
+    assert resp2.status == 200
+    assert "LICENSE_SERVER=${VIPBOT_LICENSE_SERVER:-http://lic.test:8787}" in await resp2.text()
 
 
 async def test_verify_and_package(server, app, session):

@@ -71,7 +71,7 @@ def source_dir(app: App) -> Path:
 
 def install_mode(app: App) -> str:
     try:
-        mode = (source_dir(app) / ".install-mode").read_text().strip()
+        mode = (source_dir(app) / ".install-mode").read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
         mode = ""
     return mode or "git"
@@ -79,7 +79,7 @@ def install_mode(app: App) -> str:
 
 def _read_build_file(path: Path) -> str:
     try:
-        build = (path / "BUILD").read_text().strip()
+        build = (path / "BUILD").read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
         return ""
     if build and build.lower() != "unknown":
@@ -117,7 +117,7 @@ def agent_installed(app: App) -> bool:
 
 def read_status(app: App) -> AgentStatus | None:
     try:
-        data = json.loads((control_dir(app) / STATUS).read_text())
+        data = json.loads((control_dir(app) / STATUS).read_text(encoding="utf-8", errors="replace"))
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict):
@@ -141,7 +141,7 @@ def clear_request(app: App, request_id: str | None = None) -> None:
         return
     if request_id is not None:
         try:
-            data = json.loads(path.read_text())
+            data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
         except (OSError, ValueError):
             data = None
         if isinstance(data, dict) and data.get("id") and str(data.get("id")) != request_id:
@@ -159,7 +159,7 @@ def request_pending(app: App) -> bool:
     action = ""
     created_at: datetime | None = None
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
         if isinstance(data, dict):
             req_id = str(data.get("id") or "")
             action = str(data.get("action") or "").lower()

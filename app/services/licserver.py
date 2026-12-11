@@ -109,14 +109,14 @@ def git_commit(source: Path) -> str | None:
     """HEAD commit of a git checkout without the git binary (loose refs and packed-refs)."""
     git = source / ".git"
     try:
-        head = (git / "HEAD").read_text().strip()
+        head = (git / "HEAD").read_text(encoding="utf-8", errors="replace").strip()
         if not head.startswith("ref: "):
             return head[:40] or None
         ref = head[5:]
         loose = git / ref
         if loose.is_file():
-            return loose.read_text().strip()[:40] or None
-        for line in (git / "packed-refs").read_text().splitlines():
+            return loose.read_text(encoding="utf-8", errors="replace").strip()[:40] or None
+        for line in (git / "packed-refs").read_text(encoding="utf-8", errors="replace").splitlines():
             if line.endswith(" " + ref):
                 return line.split(" ", 1)[0][:40]
     except OSError:
@@ -271,7 +271,7 @@ async def install(request: web.Request) -> web.Response:
     app: App = request.app[APP_KEY]
     script_path = _source(app) / "install.sh"
     try:
-        script = script_path.read_text()
+        script = script_path.read_text(encoding="utf-8")
     except OSError:
         return web.Response(status=503, text="echo 'The installer is not available on this server.' >&2; exit 1\n")
     url = public_url(app, request)
