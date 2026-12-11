@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -30,6 +31,8 @@ REQUEST = "request.json"
 STATUS = "status.json"
 AGENT = "agent.json"
 PENDING_TIMEOUT = timedelta(minutes=45)
+REQUEST_STALE_SHORT = timedelta(seconds=60)  # check / restart should be picked up within seconds
+REQUEST_STALE_LONG = timedelta(minutes=3)    # agent unlinks request.json immediately on pickup
 
 
 @dataclass(frozen=True)
@@ -74,17 +77,38 @@ def install_mode(app: App) -> str:
     return mode or "git"
 
 
+def _read_build_file(path: Path) -> str:
+    try:
+        build = (path / "BUILD").read_text().strip()
+    except OSError:
+        return ""
+    if build and build.lower() != "unknown":
+        return build[:12]
+    return ""
+
+
 def current_build(app: App) -> str:
-    source = source_dir(app)
-    if install_mode(app) == "package":
-        try:
-            build = (source / "BUILD").read_text().strip()
-        except OSError:
-            build = ""
-        if build:
-            return build[:12]
-    commit = git_commit(source)
-    return commit[:7] if commit else "—"
+    configured = source_dir(app)
+    repo_root = Path(__file__).resolve().parents[2]
+    if configured.exists() or app.config.source_dir != "/app/source":
+        roots = [configured]
+    else:
+        roots = [repo_root, configured]
+    mode = install_mode(app)
+    if mode == "package":
+        for base in roots:
+            if build := _read_build_file(base):
+                return build
+    for base in roots:
+        if commit := git_commit(base):
+            return commit[:7]
+    for base in roots:
+        if build := _read_build_file(base):
+            return build
+    status = read_status(app)
+    if status is not None and status.current and status.current not in ("—", "unknown"):
+        return status.current[:12]
+    return "—"
 
 
 def agent_installed(app: App) -> bool:
@@ -110,8 +134,60 @@ def read_status(app: App) -> AgentStatus | None:
     )
 
 
+def clear_request(app: App, request_id: str | None = None) -> None:
+    """Remove ``control/request.json`` (optionally only if its ``id`` matches ``request_id``)."""
+    path = control_dir(app) / REQUEST
+    if not path.exists():
+        return
+    if request_id is not None:
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict) and data.get("id") and str(data.get("id")) != request_id:
+            return
+    with contextlib.suppress(OSError):
+        path.unlink(missing_ok=True)
+
+
 def request_pending(app: App) -> bool:
-    return (control_dir(app) / REQUEST).exists()
+    """True when an active request awaits pickup by the host agent; cleans up stale/finished files."""
+    path = control_dir(app) / REQUEST
+    if not path.exists():
+        return False
+    req_id = ""
+    action = ""
+    created_at: datetime | None = None
+    try:
+        data = json.loads(path.read_text())
+        if isinstance(data, dict):
+            req_id = str(data.get("id") or "")
+            action = str(data.get("action") or "").lower()
+            raw_at = str(data.get("at") or "")
+            if raw_at:
+                created_at = datetime.fromisoformat(raw_at.replace("Z", "+00:00"))
+    except (OSError, ValueError):
+        data = None
+    if req_id:
+        status = read_status(app)
+        if status is not None and status.id == req_id and status.finished:
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)
+            return False
+    if created_at is None:
+        try:
+            created_at = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+        except OSError:
+            return False
+    elif created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=timezone.utc)
+    ttl = REQUEST_STALE_SHORT if action in ("check", "restart", "") else REQUEST_STALE_LONG
+    if datetime.now(timezone.utc) - created_at > ttl:
+        logger.info("Clearing stale updater request %s (%s)", req_id or "?", action or "unknown")
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
+        return False
+    return True
 
 
 async def send_request(app: App, action: str, by: int) -> str:

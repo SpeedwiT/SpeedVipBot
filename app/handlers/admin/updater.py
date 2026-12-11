@@ -211,6 +211,10 @@ async def cb_check(call: CallbackQuery, app: App) -> None:
             await updater.finished_pending(app)
             await show_section(call, app)
             return
+    updater.clear_request(app, request_id)
+    pending_row = await updater.pending(app)
+    if pending_row is not None and pending_row.get("id") == request_id:
+        await app.settings.set(K.UPDATE_PENDING, None)
     await show_section(call, app, t.NO_ANSWER)
 
 
@@ -267,6 +271,7 @@ async def cb_confirm(call: CallbackQuery, app: App) -> None:
             with contextlib.suppress(Exception):
                 await app.redis.delete(lock_key)
         return
+    await updater.finished_pending(app)
     if updater.request_pending(app) or await updater.pending(app):
         await call.answer(t.BUSY, show_alert=True)
         return

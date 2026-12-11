@@ -217,3 +217,37 @@ async def test_managed_tenant_update_notification_uses_the_provider_button(app, 
     actions = {UpCB.unpack(b.callback_data).action for row in msg.reply_markup.inline_keyboard for b in row
                if b.callback_data and b.callback_data.startswith("up:")}
     assert "provider" in actions   # a hosted tenant updates through its provider
+
+
+async def test_stale_and_timed_out_request_does_not_lock_updater(admin, app, dirs, monkeypatch):
+    control, source = dirs
+    (control / "agent.json").write_text("{}")
+
+    # 1. Stale request.json older than 60s for `check` clears itself automatically
+    stale_at = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
+    (control / "request.json").write_text(json.dumps({"id": "stale1", "action": "check", "at": stale_at}))
+    assert updater.request_pending(app) is False
+    assert not (control / "request.json").exists()
+
+    # 2. Request whose status is already finished clears itself automatically
+    req_id = await updater.send_request(app, "check", 1000)
+    write_status(control, id=req_id, action="check", state="done", current="abc1234", latest="abc1234")
+    assert updater.request_pending(app) is False
+    assert not (control / "request.json").exists()
+
+    # 3. `check` timeout cleans up request.json so clicking again never shows BUSY
+    monkeypatch.setattr(handler, "CHECK_WAIT", 0.05)
+    monkeypatch.setattr(handler, "POLL", 0.02)
+    await admin.send("/start")
+    await admin.click_data(AdminCB(section="updater"))
+    await admin.click(t.BTN_UP_CHECK)
+    assert t.NO_ANSWER in admin.screen().text
+    assert not (control / "request.json").exists()
+    # Second click works without BUSY alert
+    await admin.click(t.BTN_UP_CHECK)
+    assert t.BUSY not in admin.alerts()
+
+    # 4. current_build falls back to status.json current build when package mode lacks BUILD and .git
+    (source / ".install-mode").write_text("package\n")
+    write_status(control, id="build1", action="check", state="done", current="f0e1d2c3b4a5")
+    assert updater.current_build(app) == "f0e1d2c3b4a5"
