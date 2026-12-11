@@ -218,7 +218,7 @@ async def cb_migrate_zip(call: CallbackQuery, app: App, bot: Bot) -> None:
     await bot.send_document(
         call.from_user.id,
         BufferedInputFile(zip_bytes, filename=HOST_ZIP_NAME),
-        caption="📦 <b>SpeediT-Host.zip</b> — پس از آپلود و Extract روی هاست جدید، در <code>/setup</code> فایل بکاپ را وارد کنید.",
+        caption=t.MIG_ZIP_CAPTION,
     )
 
 
