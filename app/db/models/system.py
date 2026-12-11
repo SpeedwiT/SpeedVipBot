@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import ForeignKey, JSON, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, TimestampMixin, bool_column
+from app.db.base import Base, TimestampMixin, UtcDateTime, bool_column
 
 JSONType = JSON().with_variant(JSONB(), "postgresql")
 
@@ -56,3 +57,13 @@ class Tutorial(TimestampMixin, Base):
     buttons: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)
     sort_order: Mapped[int] = mapped_column(default=0, server_default="0")
     is_active: Mapped[bool] = bool_column(True)
+
+
+class KvEntry(Base):
+    """Persistent Redis-compatible key/value store used automatically when Redis is absent."""
+
+    __tablename__ = "kv_cache"
+
+    key: Mapped[str] = mapped_column(String(256), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="", server_default="")
+    expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), index=True)

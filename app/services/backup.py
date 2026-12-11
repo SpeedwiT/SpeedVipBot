@@ -33,15 +33,17 @@ import time
 import zlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import sqlalchemy as sa
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.types import FSInputFile, Message
 from cryptography.fernet import Fernet
-from sqlalchemy import text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -50,7 +52,10 @@ import app as app_package
 from app.core.context import RESTORE_FLAG_KEY, App
 from app.core.security import Cipher
 from app.db import models  # noqa: F401  (registers every table on Base.metadata)
-from app.db.base import Base
+from app.db.base import Base, UtcDateTime
+from app.db.compat import dialect_name
+from app.db.models.system import Setting
+from app.db.session import create_engine
 from app.services.settings import K, SECRET_KEYS
 from app.texts import backup as t
 from app.utils.jalali import jdatetime_str
@@ -352,6 +357,47 @@ def is_upload(app: App, path: Path) -> bool:
 # ====================================================================== create
 
 
+def _format_pg_csv_cell(val: Any) -> str:
+    """Format one Python cell as PostgreSQL COPY (FORMAT csv) text so SQLite dumps load cleanly into PG."""
+    if val is None:
+        return ""
+    if isinstance(val, bool):
+        return "t" if val else "f"
+    if isinstance(val, (dict, list)):
+        raw = json.dumps(val, ensure_ascii=False)
+    elif isinstance(val, datetime):
+        dt = val.replace(tzinfo=timezone.utc) if val.tzinfo is None else val.astimezone(timezone.utc)
+        raw = dt.isoformat()
+    elif isinstance(val, date):
+        raw = val.isoformat()
+    else:
+        raw = str(val)
+    if raw == "":
+        return '""'  # Distinguish empty string "" from NULL in PostgreSQL CSV format.
+    if any(ch in raw for ch in (",", '"', "\n", "\r")):
+        return '"' + raw.replace('"', '""') + '"'
+    return raw
+
+
+def _write_pg_csv(path: Path, columns: list[str], rows: list[Any]) -> int:
+    lines = [",".join(_format_pg_csv_cell(c) for c in columns)]
+    for row in rows:
+        lines.append(",".join(_format_pg_csv_cell(v) for v in row))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return len(rows)
+
+
+async def _dump_sqlite(conn: AsyncConnection, data_dir: Path) -> tuple[str | None, dict[str, int]]:
+    """Dump all tables to PostgreSQL-compatible data/<table>.csv on SQLite."""
+    counts: dict[str, int] = {}
+    for table in Base.metadata.sorted_tables:
+        columns = [column.name for column in table.columns]
+        res = await conn.execute(select(*[table.c[col] for col in columns]))
+        rows = res.all()
+        counts[table.name] = await asyncio.to_thread(_write_pg_csv, data_dir / f"{table.name}.csv", columns, rows)
+    return None, counts
+
+
 async def _dump(conn: AsyncConnection, data_dir: Path) -> tuple[str | None, dict[str, int]]:
     """COPY every table to data/<table>.csv in one REPEATABLE READ, READ ONLY transaction."""
     await conn.execute(text("SET LOCAL TimeZone = 'UTC'"))  # also starts the snapshot transaction
@@ -437,10 +483,15 @@ async def create_backup(
         data_dir.mkdir()
         try:
             async with app.session_factory() as session:
-                conn = await session.connection(
-                    execution_options={"isolation_level": "REPEATABLE READ", "postgresql_readonly": True}
-                )
-                revision, counts = await _dump(conn, data_dir)
+                bind_dialect = dialect_name(session)
+                if bind_dialect == "postgresql":
+                    conn = await session.connection(
+                        execution_options={"isolation_level": "REPEATABLE READ", "postgresql_readonly": True}
+                    )
+                    revision, counts = await _dump(conn, data_dir)
+                else:
+                    conn = await session.connection()
+                    revision, counts = await _dump_sqlite(conn, data_dir)
                 await session.rollback()
         except (DBAPIError, OSError) as exc:
             raise BackupError(t.ERR_DUMP.format(error=esc(exc)), f"database dump failed: {exc}") from exc
@@ -668,7 +719,7 @@ def _subprocess_env(app: App) -> dict[str, str]:
         POSTGRES_PORT=str(config.postgres_port),
         POSTGRES_DB=config.postgres_db,
         POSTGRES_USER=config.postgres_user,
-        POSTGRES_PASSWORD=config.postgres_password.get_secret_value(),
+        POSTGRES_PASSWORD=config.postgres_password.get_secret_value() if config.postgres_password else "",
         BOT_TOKEN=config.bot_token.get_secret_value(),
         ADMIN_IDS=",".join(str(i) for i in sorted(config.admin_ids)),
         SECRET_KEY=config.secret_key.get_secret_value(),
@@ -758,6 +809,117 @@ async def _drop_objects(engine: Any) -> None:
                 await conn.execute(text(f"DROP {kind} IF EXISTS public.{_qi(name)} CASCADE"))
 
 
+def _parse_pg_csv(path: Path) -> tuple[list[str], list[list[str | None]]]:
+    """Parse a PostgreSQL/SQLite backup CSV while distinguishing unquoted NULL (None) from ''."""
+    text_data = path.read_text(encoding="utf-8")
+    rows: list[list[str | None]] = []
+    row: list[str | None] = []
+    buf: list[str] = []
+    in_quotes = False
+    was_quoted = False
+    i = 0
+    n = len(text_data)
+    while i < n:
+        ch = text_data[i]
+        if in_quotes:
+            if ch == '"':
+                if i + 1 < n and text_data[i + 1] == '"':
+                    buf.append('"')
+                    i += 2
+                    continue
+                in_quotes = False
+            else:
+                buf.append(ch)
+        else:
+            if ch == '"':
+                in_quotes = True
+                was_quoted = True
+            elif ch == ",":
+                row.append("".join(buf) if (buf or was_quoted) else None)
+                buf.clear()
+                was_quoted = False
+            elif ch in ("\r", "\n"):
+                if ch == "\r" and i + 1 < n and text_data[i + 1] == "\n":
+                    i += 1
+                row.append("".join(buf) if (buf or was_quoted) else None)
+                buf.clear()
+                was_quoted = False
+                if row != [None]:
+                    rows.append(row)
+                row = []
+            else:
+                buf.append(ch)
+        i += 1
+    if buf or was_quoted or row:
+        row.append("".join(buf) if (buf or was_quoted) else None)
+        if row != [None]:
+            rows.append(row)
+    if not rows:
+        return [], []
+    header = [c or "" for c in rows[0]]
+    return header, rows[1:]
+
+
+def _coerce_sqlite_cell(raw: str | None, col: Any) -> Any:
+    if raw is None:
+        return None
+    col_type = col.type
+    if isinstance(col_type, sa.Boolean):
+        return raw.lower() in ("t", "true", "1", "yes")
+    if isinstance(col_type, sa.Integer):
+        return int(raw)
+    if isinstance(col_type, sa.Numeric):
+        return Decimal(raw)
+    if isinstance(col_type, sa.Float):
+        return float(raw)
+    if isinstance(col_type, (sa.DateTime, UtcDateTime)):
+        normalized = re.sub(r"([+-]\d{2})$", r"\1:00", raw.replace(" ", "T"))
+        dt = datetime.fromisoformat(normalized)
+        return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+    if isinstance(col_type, sa.Date):
+        return date.fromisoformat(raw[:10])
+    if isinstance(col_type, sa.JSON):
+        return json.loads(raw)
+    return raw
+
+
+async def _load_sqlite(conn: AsyncConnection, manifest: Manifest, data_dir: Path) -> dict[str, int]:
+    """Load PostgreSQL-or-SQLite CSV files cleanly into SQLite."""
+    table_map = {t.name: t for t in Base.metadata.sorted_tables}
+    loaded: dict[str, int] = {}
+    for table_name in manifest.tables:
+        table = table_map.get(table_name)
+        path = data_dir / f"{table_name}.csv"
+        header, rows = await asyncio.to_thread(_parse_pg_csv, path)
+        if not header:
+            raise RuntimeError(f"{table_name}.csv has no header")
+        if table is None:
+            continue
+        col_map = {c.name: c for c in table.columns}
+        unknown = [c for c in header if c not in col_map]
+        if unknown:
+            raise RuntimeError(f"table {table_name} has unknown columns {unknown}")
+        if not rows:
+            loaded[table_name] = 0
+            continue
+        cols = [col_map[c] for c in header]
+        batch: list[dict[str, Any]] = []
+        count = 0
+        for raw_row in rows:
+            if len(raw_row) != len(cols):
+                raise RuntimeError(f"table {table_name} row length mismatch ({len(raw_row)} != {len(cols)})")
+            batch.append({c.name: _coerce_sqlite_cell(val, c) for c, val in zip(cols, raw_row, strict=True)})
+            if len(batch) >= 250:
+                await conn.execute(table.insert(), batch)
+                count += len(batch)
+                batch.clear()
+        if batch:
+            await conn.execute(table.insert(), batch)
+            count += len(batch)
+        loaded[table_name] = count
+    return loaded
+
+
 def _csv_header(path: Path) -> list[str]:
     with path.open("r", encoding="utf-8", newline="") as fh:
         return next(csv.reader(fh), [])
@@ -796,14 +958,23 @@ async def _load(conn: AsyncConnection, manifest: Manifest, data_dir: Path) -> di
     return loaded
 
 
+async def _inspect_present_columns(conn: AsyncConnection) -> set[tuple[str, str]]:
+    def _scan_cols(sync_conn: Any) -> set[tuple[str, str]]:
+        insp = sa.inspect(sync_conn)
+        out: set[tuple[str, str]] = set()
+        for tname in insp.get_table_names():
+            for col in insp.get_columns(tname):
+                out.add((tname, str(col["name"])))
+        return out
+
+    return await conn.run_sync(_scan_cols)
+
+
 async def _reencrypt(conn: AsyncConnection, old: Cipher, new: Cipher) -> tuple[int, int]:
     """Decrypt every secret with the backup's key and encrypt it with the current one."""
     done = failed = 0
     tables = {table.name: table for table in Base.metadata.sorted_tables}
-    columns_present = await conn.execute(
-        text("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'")
-    )
-    present = {(a, b) for a, b in columns_present.all()}
+    present = await _inspect_present_columns(conn)
 
     def convert(token: str | None) -> str | None:
         nonlocal done, failed
@@ -835,23 +1006,16 @@ async def _reencrypt(conn: AsyncConnection, old: Cipher, new: Cipher) -> tuple[i
             params.update({f"k_{i}": values[c] for i, c in enumerate(pk)})
             await conn.execute(text(f"UPDATE {_qi(table_name)} SET {sets} WHERE {where}"), params)
 
-    if ("settings", "value") in present:
-        rows = await conn.execute(
-            text("SELECT key, value::text FROM settings WHERE key = ANY(:keys)"), {"keys": sorted(SECRET_KEYS)}
-        )
-        for key, raw_value in rows.all():
-            try:
-                value = json.loads(raw_value) if raw_value is not None else None
-            except ValueError:
-                continue
+    if ("settings", "value") in present and SECRET_KEYS:
+        rows = await conn.execute(select(Setting.key, Setting.value).where(Setting.key.in_(sorted(SECRET_KEYS))))
+        for key, value in rows.all():
             if not (isinstance(value, dict) and isinstance(value.get("enc"), str)):
                 continue
             token = convert(value["enc"])
             if token == value["enc"]:
                 continue
             await conn.execute(
-                text("UPDATE settings SET value = CAST(:v AS jsonb) WHERE key = :k"),
-                {"v": json.dumps({**value, "enc": token}), "k": key},
+                update(Setting).where(Setting.key == key).values(value={**value, "enc": token})
             )
     return done, failed
 
@@ -938,13 +1102,40 @@ async def restore_backup(
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _restore_target_url(app: App) -> Any:
+    bind = getattr(app.session_factory, "kw", {}).get("bind")
+    if bind is not None and getattr(bind, "url", None) is not None:
+        return bind.url
+    return app.config.database_url
+
+
 async def _restore_database(
     app: App, manifest: Manifest, work: Path, step: Callable[[str], Awaitable[None]]
 ) -> RestoreReport:
-    engine = create_async_engine(app.config.database_url, poolclass=NullPool)
+    target_url = _restore_target_url(app)
+    engine = create_engine(app.config, url=target_url) if "sqlite" in str(target_url) else create_async_engine(target_url, poolclass=NullPool)
+    is_sqlite = dialect_name(engine) == "sqlite"
     stage = t.STEP_DROP
     dropped = False
     try:
+        if is_sqlite:
+            await step("drop schema")
+            async with engine.begin() as conn:
+                await conn.execute(text("PRAGMA foreign_keys=OFF"))
+                await conn.run_sync(Base.metadata.drop_all)
+                dropped = True
+                stage = t.STEP_SCHEMA
+                await step("sqlite schema")
+                await conn.run_sync(Base.metadata.create_all)
+                stage = t.STEP_LOAD
+                await step("load data")
+                loaded = await _load_sqlite(conn, manifest, work / "data")
+                reencrypted = failed = 0
+                if manifest.key_fingerprint != fingerprint(app.config.secret_key.get_secret_value()):
+                    reencrypted, failed = await _reencrypt(conn, Cipher(manifest.secret_key), app.cipher)
+                await conn.execute(text("PRAGMA foreign_keys=ON"))
+            return RestoreReport(manifest=manifest, tables=loaded, reencrypted=reencrypted, reencrypt_failed=failed)
+
         await step("drop schema")
         await _drop_schema(engine)
         dropped = True
@@ -967,7 +1158,7 @@ async def _restore_database(
         raise
     except Exception as exc:
         logger.exception("Restore failed at stage %s", stage)
-        if dropped:
+        if dropped and not is_sqlite:
             # Leave at least a usable (possibly empty) schema so the bot keeps running.
             with contextlib.suppress(Exception):
                 await run_alembic(app, "upgrade", "head")

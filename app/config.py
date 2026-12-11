@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
+import hmac
 import re
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -34,19 +37,29 @@ class Settings(BaseSettings):
     bot_token: SecretStr
     admin_ids: Annotated[frozenset[int], NoDecode]
 
-    # ---- PostgreSQL ----
+    # ---- PostgreSQL / SQLite (auto-detected on shared hosts) ----
+    infra_mode: Literal["auto", "server", "host"] = "auto"
+    db_backend: Literal["auto", "postgres", "sqlite"] = "auto"
+    sqlite_path: str = "data/speedit.db"
     postgres_host: str = "postgres"
     postgres_port: int = 5432
     postgres_db: str = "kara"
     postgres_user: str = "kara"
-    postgres_password: SecretStr
+    postgres_password: SecretStr | None = None
 
-    # ---- Redis ----
+    # ---- Redis (optional on shared hosts; DbRedis fallback used automatically) ----
+    redis_mode: Literal["auto", "redis", "db"] = "auto"
     redis_host: str = "redis"
     redis_port: int = 6379
     redis_password: SecretStr | None = None
     redis_db: int = 0  # FSM storage, cache, throttling
     redis_queue_db: int = 1  # background job queue (arq)
+
+    # ---- Webhook / Passenger hosting ----
+    run_mode: Literal["auto", "polling", "webhook"] = "auto"
+    webhook_base_url: str | None = None
+    webhook_secret: SecretStr | None = None
+    cron_secret: SecretStr | None = None
 
     # ---- Security ----
     # Fernet key used to encrypt secrets stored in the database (panel passwords, API tokens, ...).
@@ -69,6 +82,10 @@ class Settings(BaseSettings):
     # True for a bot hosted on the seller's server (a managed tenant): it has no host agent of its own,
     # so host-level actions (restart, update) are routed to the provider instead of a local agent.
     managed: bool = False
+    # Direct GitHub updates (supported on shared hosting without git CLI, as well as private repos via PAT)
+    github_repo: str | None = None
+    github_branch: str = "main"
+    github_token: SecretStr | None = None
 
     # ---- AI (OpenRouter, OpenAI-compatible API) ----
     openrouter_api_key: SecretStr | None = None
@@ -141,18 +158,89 @@ class Settings(BaseSettings):
     def _upper_log_level(cls, value: object) -> object:
         return value.strip().upper() if isinstance(value, str) else value
 
+    @field_validator("webhook_base_url")
+    @classmethod
+    def _strip_webhook_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().rstrip("/")
+        return cleaned or None
+
+    @field_validator("postgres_password", "github_token", mode="before")
+    @classmethod
+    def _empty_pg_pass(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("github_repo", mode="before")
+    @classmethod
+    def _strip_github_repo(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+    @field_validator("github_branch", mode="before")
+    @classmethod
+    def _default_github_branch(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip() or "main"
+        return value or "main"
+
     # ---- derived values ----
 
     @property
-    def database_url(self) -> URL:
+    def has_postgres_credentials(self) -> bool:
+        return self.postgres_password is not None and bool(self.postgres_password.get_secret_value().strip())
+
+    @property
+    def sqlite_file(self) -> Path:
+        return Path(self.sqlite_path).expanduser()
+
+    @property
+    def sqlite_url(self) -> URL:
+        return URL.create("sqlite+aiosqlite", database=str(self.sqlite_file.resolve()))
+
+    @property
+    def sqlite_kv_url(self) -> URL:
+        p = self.sqlite_file.resolve()
+        return URL.create("sqlite+aiosqlite", database=str(p.with_name(f"{p.stem}_kv{p.suffix}")))
+
+    @property
+    def postgres_url(self) -> URL:
+        pwd = self.postgres_password.get_secret_value() if self.postgres_password is not None else ""
         return URL.create(
             "postgresql+asyncpg",
             username=self.postgres_user,
-            password=self.postgres_password.get_secret_value(),
+            password=pwd,
             host=self.postgres_host,
             port=self.postgres_port,
             database=self.postgres_db,
         )
+
+    @property
+    def database_url(self) -> URL:
+        if self.db_backend == "sqlite":
+            return self.sqlite_url
+        if self.db_backend == "postgres" or self.has_postgres_credentials:
+            return self.postgres_url
+        return self.sqlite_url
+
+    def derived_secret(self, purpose: str) -> str:
+        raw = self.secret_key.get_secret_value().encode("utf-8")
+        return hmac.new(raw, f"speedit:{purpose}".encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+
+    @property
+    def resolved_webhook_secret(self) -> str:
+        if self.webhook_secret is not None and self.webhook_secret.get_secret_value().strip():
+            return self.webhook_secret.get_secret_value().strip()
+        return self.derived_secret("webhook")
+
+    @property
+    def resolved_cron_secret(self) -> str:
+        if self.cron_secret is not None and self.cron_secret.get_secret_value().strip():
+            return self.cron_secret.get_secret_value().strip()
+        return self.derived_secret("cron")
 
     def redis_url(self, db: int | None = None) -> str:
         auth = ""

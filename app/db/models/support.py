@@ -6,10 +6,10 @@ from datetime import datetime
 
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, func
+from sqlalchemy import ForeignKey, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, TimestampMixin
+from app.db.base import Base, TimestampMixin, UtcDateTime
 from app.db.models.system import JSONType
 
 
@@ -22,7 +22,7 @@ class Ticket(TimestampMixin, Base):
     subject: Mapped[str] = mapped_column(String(128))
     priority: Mapped[str] = mapped_column(String(16))  # TicketPriority
     status: Mapped[str] = mapped_column(String(16), index=True)  # TicketStatus
-    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
 
 
 class TicketMessage(Base):
@@ -35,7 +35,7 @@ class TicketMessage(Base):
     text: Mapped[str] = mapped_column(Text, default="", server_default="")
     media_type: Mapped[str | None] = mapped_column(String(16))
     file_id: Mapped[str | None] = mapped_column(String(256))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), server_default=func.now())
 
 
 class TicketLink(Base):
@@ -67,7 +67,7 @@ class AiMessage(Base):
     chat_id: Mapped[int] = mapped_column(ForeignKey("ai_chats.id", ondelete="CASCADE"), index=True)
     role: Mapped[str] = mapped_column(String(16))  # user | assistant
     content: Mapped[str] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), server_default=func.now())
 
 
 class Broadcast(TimestampMixin, Base):
@@ -81,7 +81,7 @@ class Broadcast(TimestampMixin, Base):
     total: Mapped[int] = mapped_column(default=0, server_default="0")
     sent: Mapped[int] = mapped_column(default=0, server_default="0")
     failed: Mapped[int] = mapped_column(default=0, server_default="0")
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
     # Optional inline "glass" buttons attached to every copied message. Each item:
     # {"label": str, "color": "blue"|"green"|"red", "target": <deeplink key>} or {... "url": str}.
     buttons: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)

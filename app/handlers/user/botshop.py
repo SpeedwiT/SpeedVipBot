@@ -20,7 +20,7 @@ from app.core.context import App
 from app.db.enums import InvoiceKind, InvoiceStatus, PaymentMethod, ProductKind, ServiceStatus
 from app.db.models import BotLicensePlan, IssuedBotLicense, Service, User
 from app.filters import IsPrivate
-from app.handlers.admin.vendor import delivery_text
+from app.handlers.admin.vendor import delivery_text, host_delivery_text, send_host_package
 from app.keyboards import botlicense as kb
 from app.keyboards.common import MenuCB, ServiceCB, insufficient_balance
 from app.services import botlicense as bl
@@ -187,22 +187,23 @@ async def _pay(call: CallbackQuery, callback_data: kb.BsCB, app: App, session: A
         markup = Kb().row(blue(t.BTN_BL_STATUS, ServiceCB(kind=KIND.value, id=service_id))).markup()
     else:
         from app.services import managed as msvc
-        if await msvc.enabled(app):
-            # let the buyer choose how to run it: their own server, or hosted on ours
-            text = t.CHOOSE_INSTALL.format(
-                code=item.code, kind=kb.kind(days),
-                deadline=jdatetime_str(item.activate_before, app.config.tz),
-            )
-            markup = (
-                Kb()
-                .row(green(t.BTN_INSTALL_SELF, ServiceCB(kind=KIND.value, id=service.id, action="guide")))
-                .row(green(t.BTN_INSTALL_HOSTED, ServiceCB(kind=KIND.value, id=service.id, action="host")))
-                .row(blue(common.BTN_MY_SERVICES, MenuCB(action="services")))
-                .markup()
-            )
-        else:
-            text = delivery_text(app, item)
-            markup = Kb().row(blue(common.BTN_MY_SERVICES, MenuCB(action="services"))).markup()
+
+        hosted_on = await msvc.enabled(app)
+        text = t.CHOOSE_INSTALL_ENV.format(
+            code=item.code,
+            kind=kb.kind(days),
+            deadline=jdatetime_str(item.activate_before, app.config.tz),
+            hosted_note=t.CHOOSE_HOSTED_NOTE if hosted_on else "",
+        )
+        builder = (
+            Kb()
+            .row(green(t.BTN_SVC_HOST_GUIDE, ServiceCB(kind=KIND.value, id=service.id, action="hostguide")))
+            .row(blue(t.BTN_INSTALL_SELF, ServiceCB(kind=KIND.value, id=service.id, action="guide")))
+        )
+        if hosted_on:
+            builder.row(green(t.BTN_INSTALL_HOSTED, ServiceCB(kind=KIND.value, id=service.id, action="host")))
+        builder.row(blue(common.BTN_MY_SERVICES, MenuCB(action="services")))
+        markup = builder.markup()
     await render(call, app, text, markup)
     bot_line = ""
     if bound is not None:
@@ -266,6 +267,7 @@ async def service_view(app: App, session: AsyncSession, service: Service) -> tup
     markup = Kb()
     if first is not None and service.status != ServiceStatus.SUSPENDED.value:
         markup.row(green(t.BTN_SVC_RENEW, ServiceCB(kind=KIND.value, id=service.id, action="renew")))
+    markup.row(green(t.BTN_SVC_HOST_GUIDE, ServiceCB(kind=KIND.value, id=service.id, action="hostguide")))
     markup.row(blue(t.BTN_SVC_GUIDE, ServiceCB(kind=KIND.value, id=service.id, action="guide")))
     # Offer "host it on our server" when the add-on is on, the license is active, and it isn't hosted yet.
     from app.db.models import ManagedBot
@@ -305,6 +307,37 @@ async def cb_guide(call: CallbackQuery, callback_data: ServiceCB, app: App, sess
     first = next((c for c in codes if not c.renewal), codes[0])
     markup = Kb().back(ServiceCB(kind=KIND.value, id=service.id)).markup()
     await render(call, app, delivery_text(app, first), markup)
+
+
+@router.callback_query(ServiceCB.filter((F.kind == KIND.value) & (F.action == "hostguide")))
+async def cb_host_guide(call: CallbackQuery, callback_data: ServiceCB, app: App, session: AsyncSession, user: User) -> None:
+    service = await _own_service(session, user, callback_data.id)
+    codes = await bl.service_codes(session, service.id) if service else []
+    if service is None or not codes:
+        await call.answer(t.NOT_YOURS, show_alert=True)
+        return
+    first = next((c for c in codes if not c.renewal), codes[0])
+    markup = (
+        Kb()
+        .row(green(t.BTN_DOWNLOAD_HOST_ZIP, ServiceCB(kind=KIND.value, id=service.id, action="hostzip")))
+        .back(ServiceCB(kind=KIND.value, id=service.id))
+        .markup()
+    )
+    await render(call, app, host_delivery_text(app, first), markup)
+
+
+@router.callback_query(ServiceCB.filter((F.kind == KIND.value) & (F.action == "hostzip")))
+async def cb_host_zip(call: CallbackQuery, callback_data: ServiceCB, app: App, session: AsyncSession, user: User, bot: Bot) -> None:
+    service = await _own_service(session, user, callback_data.id)
+    codes = await bl.service_codes(session, service.id) if service else []
+    if service is None or not codes:
+        await call.answer(t.NOT_YOURS, show_alert=True)
+        return
+    first = next((c for c in codes if not c.renewal), codes[0])
+    await call.answer()
+    ok = await send_host_package(app, bot, user.id, first, session)
+    await session.commit()
+    await bot.send_message(user.id, t.HOST_PKG_SENT if ok else t.HOST_PKG_ERROR)
 
 
 @router.callback_query(ServiceCB.filter((F.kind == KIND.value) & (F.action == "host")))

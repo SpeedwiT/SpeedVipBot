@@ -5,10 +5,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import ForeignKey, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, TimestampMixin, bool_column
+from app.db.base import Base, TimestampMixin, UtcDateTime, bool_column
 from app.db.models.system import JSONType
 
 
@@ -46,8 +46,8 @@ class Invoice(TimestampMixin, Base):
     description: Mapped[str] = mapped_column(Text, default="", server_default="")
     admin_note: Mapped[str | None] = mapped_column(Text)
     reviewed_by: Mapped[int | None]
-    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    paid_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
+    expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
 
 
 class WalletTransaction(Base):
@@ -63,7 +63,7 @@ class WalletTransaction(Base):
     reason: Mapped[str] = mapped_column(String(32))  # InvoiceKind value or a short tag
     description: Mapped[str] = mapped_column(Text, default="", server_default="")
     created_by: Mapped[int | None]  # admin id for manual changes
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), server_default=func.now())
 
 
 class DiscountCode(TimestampMixin, Base):
@@ -77,7 +77,7 @@ class DiscountCode(TimestampMixin, Base):
     max_uses: Mapped[int | None]  # total; None = unlimited
     per_user_limit: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     used_count: Mapped[int] = mapped_column(default=0, server_default="0")
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
     is_active: Mapped[bool] = bool_column(True)
 
 
@@ -89,7 +89,7 @@ class DiscountUsage(Base):
     code_id: Mapped[int] = mapped_column(ForeignKey("discount_codes.id", ondelete="CASCADE"), index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     invoice_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id", ondelete="SET NULL"))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), server_default=func.now())
 
 
 class CardVerification(TimestampMixin, Base):
@@ -110,4 +110,4 @@ class CardVerification(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(16), index=True)  # pending | approved | rejected
     reject_reason: Mapped[str | None] = mapped_column(Text)
     reviewed_by: Mapped[int | None]
-    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reviewed_at: Mapped[datetime | None] = mapped_column(UtcDateTime())

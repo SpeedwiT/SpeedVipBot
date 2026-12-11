@@ -115,7 +115,7 @@ def _duration(start: datetime, end: datetime) -> str:
     return f"{hours} ساعت و {minutes} دقیقه"
 
 
-async def run_broadcast(app: App, bot: Bot, broadcast_id: int) -> dict[str, int] | None:
+async def run_broadcast(app: App, bot: Bot, broadcast_id: int, *, max_seconds: float | None = None) -> dict[str, int] | None:
     """Send a queued broadcast. Returns the final counters (None if there was nothing to do)."""
     async with app.session_factory() as session:
         broadcast = (
@@ -141,9 +141,12 @@ async def run_broadcast(app: App, bot: Bot, broadcast_id: int) -> dict[str, int]
         except Exception:
             last_id = 0
     started = datetime.now(timezone.utc)
-    stopped = source_missing = False
+    stopped = source_missing = timed_out = False
     pending = 0
     while not stopped:
+        if max_seconds is not None and (datetime.now(timezone.utc) - started).total_seconds() >= max_seconds:
+            timed_out = True
+            break
         async with app.session_factory() as session:
             ids = (
                 await session.execute(
@@ -156,6 +159,9 @@ async def run_broadcast(app: App, bot: Bot, broadcast_id: int) -> dict[str, int]
         if not ids:
             break
         for user_id in ids:
+            if max_seconds is not None and (datetime.now(timezone.utc) - started).total_seconds() >= max_seconds:
+                timed_out = True
+                break
             try:
                 delivered = await _deliver(bot, user_id, from_chat_id, message_id, reply_markup)
             except SourceMissing:
@@ -173,6 +179,10 @@ async def run_broadcast(app: App, bot: Bot, broadcast_id: int) -> dict[str, int]
                     stopped = True
                     break
             await _sleep(SEND_INTERVAL)
+
+    if timed_out:
+        await _persist(app, broadcast_id, sent, failed, last_id)
+        return {"total": total, "sent": sent, "failed": failed}
 
     finished = datetime.now(timezone.utc)
     async with app.session_factory() as session:

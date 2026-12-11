@@ -18,10 +18,10 @@ from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, TelegramObject, Update
 from sqlalchemy import update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.context import RESTORE_FLAG_KEY, App
+from app.db.compat import dialect_name, upsert_insert
 from app.db.models import User
 from app.keyboards.common import ForceJoinCB
 from app.services.force_join import (
@@ -107,13 +107,16 @@ class UserMiddleware(BaseMiddleware):
             return await handler(event, data)  # groups (support chat): no registration
 
         full_name = (from_user.full_name or "")[:256]
-        stmt = pg_insert(User).values(id=from_user.id, username=from_user.username, full_name=full_name)
+        stmt = upsert_insert(session, User).values(id=from_user.id, username=from_user.username, full_name=full_name)
         stmt = stmt.on_conflict_do_update(
             index_elements=[User.id],
             set_={"username": stmt.excluded.username, "full_name": stmt.excluded.full_name, "last_seen_at": stmt.excluded.last_seen_at},
         ).returning(User.id, (User.created_at == User.last_seen_at).label("is_new"))
         row = (await session.execute(stmt)).one()
         user = await session.get(User, from_user.id, populate_existing=True)
+        if dialect_name(session) == "sqlite":
+            # Release SQLite's single writer lock before running downstream handlers/services.
+            await session.commit()
         data["user"] = user
         data["is_new_user"] = bool(row.is_new)
 

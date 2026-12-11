@@ -14,10 +14,10 @@ import secrets
 import time
 
 from sqlalchemy import delete
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.context import App
+from app.db.compat import upsert_insert
 from app.db.models import Admin
 from app.services.settings import K
 
@@ -88,7 +88,7 @@ async def finalize(app: App, session: AsyncSession, *, new_owner: int, old_owner
     new_owner, old_owner = int(new_owner), int(old_owner)
     # Promote the new owner (idempotent) and make sure they are never on the demoted list.
     await session.execute(
-        pg_insert(Admin).values(user_id=new_owner, added_by=old_owner).on_conflict_do_nothing(index_elements=[Admin.user_id])
+        upsert_insert(session, Admin).values(user_id=new_owner, added_by=old_owner).on_conflict_do_nothing(index_elements=[Admin.user_id])
     )
     # Demote the old owner: drop any Admin row and exclude them (covers .env super admins too).
     await session.execute(delete(Admin).where(Admin.user_id == old_owner))

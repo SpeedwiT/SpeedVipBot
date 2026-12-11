@@ -9,10 +9,10 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import Date, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Date, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, TimestampMixin, bool_column
+from app.db.base import Base, TimestampMixin, UtcDateTime, bool_column
 from app.db.models.system import JSONType
 
 
@@ -31,7 +31,7 @@ class MobileIdentity(TimestampMixin, Base):
     display_name: Mapped[str | None] = mapped_column(String(256))
     avatar_url: Mapped[str | None] = mapped_column(String(512))
     device_id: Mapped[str | None] = mapped_column(String(128))
-    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_login_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
     is_blocked: Mapped[bool] = bool_column(False)
 
 
@@ -44,9 +44,9 @@ class OtpCode(TimestampMixin, Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     phone: Mapped[str] = mapped_column(String(20), index=True)
     code_hash: Mapped[str] = mapped_column(String(128))
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime(), index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
-    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
     provider: Mapped[str] = mapped_column(String(16), default="sms", server_default="sms")
     request_ip: Mapped[str | None] = mapped_column(String(64))
 
@@ -63,7 +63,7 @@ class PushToken(TimestampMixin, Base):
     platform: Mapped[str] = mapped_column(String(16), default="android", server_default="android")
     device_name: Mapped[str | None] = mapped_column(String(128))
     is_active: Mapped[bool] = bool_column(True)
-    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
 
 
 class Classified(TimestampMixin, Base):
@@ -91,8 +91,8 @@ class Classified(TimestampMixin, Base):
     views: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     reject_reason: Mapped[str | None] = mapped_column(Text)
     reviewed_by: Mapped[int | None]
-    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reviewed_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
+    expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
 
 
 class ClassifiedPhoto(TimestampMixin, Base):
@@ -197,8 +197,8 @@ class KaraNotification(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(16), default="queued", server_default="queued")
     provider_ref: Mapped[str | None] = mapped_column(String(256))
     error: Mapped[str | None] = mapped_column(Text)
-    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    read_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
+    sent_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
 
 
 class AdminSession(TimestampMixin, Base):
@@ -214,9 +214,9 @@ class AdminSession(TimestampMixin, Base):
     device_id: Mapped[str | None] = mapped_column(String(128))
     ip: Mapped[str | None] = mapped_column(String(64))
     user_agent: Mapped[str | None] = mapped_column(String(256))
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime(), index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
+    last_seen_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
 
 
 class AdminLoginAttempt(TimestampMixin, Base):

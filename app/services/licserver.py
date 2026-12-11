@@ -17,6 +17,7 @@ signed with the seller's key, so a fake server cannot be used to activate a bot.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
@@ -254,7 +255,12 @@ def _usable(code: bl.LicenseCode, item: IssuedBotLicense | None, bot_id: int | N
 
 
 def _source(app: App) -> Path:
-    return Path(app.config.source_dir)
+    configured = Path(app.config.source_dir)
+    if configured.exists() or app.config.source_dir != "/app/source":
+        return configured
+    # Non-Docker / shared-host installs run directly from the project checkout root.
+    repo_root = Path(__file__).resolve().parents[2]
+    return repo_root if (repo_root / "app").is_dir() else configured
 
 
 # ---------------------------------------------------------------------------- handlers
@@ -354,6 +360,49 @@ async def package(request: web.Request, app: App, data: dict[str, Any]) -> web.S
     return web.Response(body=pkg.data, content_type="application/gzip", headers={
         "Content-Disposition": "attachment; filename=SpeedVipBot.tar.gz", "X-Build": pkg.build,
     })
+
+
+async def host_package(request: web.Request) -> web.StreamResponse:
+    """Download an upload-ready ZIP (`SpeediT-Host.zip`) for cPanel / DirectAdmin shared hosting."""
+    from app.services.host_package import HOST_ZIP_NAME, build_host_zip
+
+    app: App = request.app[APP_KEY]
+    if await _rate_limited(app, request):
+        return _error("rate_limited", 429)
+    raw_code = str(getattr(request, "query", {}).get("code") or "").strip()
+    if not raw_code:
+        return _error("invalid")
+    try:
+        code, item = await _issued(app, raw_code)
+    except bl.BotLicenseError as exc:
+        return _error(exc.reason if exc.reason in ERROR_MESSAGES else "invalid")
+    problem = _usable(code, item, None)
+    if problem:
+        return _error(problem)
+    try:
+        zip_bytes = await asyncio.to_thread(
+            build_host_zip,
+            _source(app),
+            bootstrap={
+                "license_server": public_url(app, request),
+                "license_code": bl._clean(raw_code),
+                "vendor_bot": request.app[VENDOR_KEY],
+            },
+        )
+    except (OSError, FileNotFoundError) as exc:
+        logger.error("Could not build host ZIP package: %s", exc)
+        return _error("no_source", 503)
+    async with app.session_factory() as session:
+        row = await session.get(IssuedBotLicense, item.id)
+        if row is not None:
+            row.downloads += 1
+            row.last_ip = _ip(request)
+            await session.commit()
+    return web.Response(
+        body=zip_bytes,
+        content_type="application/zip",
+        headers={"Content-Disposition": f"attachment; filename={HOST_ZIP_NAME}"},
+    )
 
 
 @_guarded
@@ -562,7 +611,8 @@ def public_url(app: App, request: web.Request | None = None) -> str:
     if url:
         return url
     if request is not None:
-        return f"{request.scheme}://{request.host}"
+        prefix = str(getattr(request, "mount_prefix", "") or "").rstrip("/")
+        return f"{request.scheme}://{request.host}{prefix}"
     return ""
 
 
@@ -667,6 +717,7 @@ def create_web_app(app: App, vendor_bot: str = "") -> web.Application:
     webapp[APP_KEY] = app
     webapp[VENDOR_KEY] = vendor_bot
     webapp.router.add_get("/install", install)
+    webapp.router.add_get("/host-package.zip", host_package)
     webapp.router.add_get("/health", health)
     webapp.router.add_post("/api/v1/verify", verify)
     webapp.router.add_post("/api/v1/package", package)

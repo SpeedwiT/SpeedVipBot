@@ -188,7 +188,38 @@ async def cb_toggle_auto(call: CallbackQuery, app: App, bot: Bot) -> None:
 @router.callback_query(BackupCB.filter(F.action == "migrate"))
 async def cb_migrate(call: CallbackQuery, state: FSMContext, app: App, bot: Bot) -> None:
     await state.clear()
-    await render(call, app, t.MIGRATE, kb.back_to_section())
+    await render(call, app, t.MIGRATE, kb.migrate_menu())
+
+
+@router.callback_query(BackupCB.filter(F.action.in_({"mig_host", "mig_linux"})))
+async def cb_migrate_guide(call: CallbackQuery, callback_data: BackupCB, state: FSMContext, app: App) -> None:
+    await state.clear()
+    text = t.MIGRATE_TO_HOST if callback_data.action == "mig_host" else t.MIGRATE_TO_LINUX
+    await render(call, app, text, kb.migrate_detail())
+
+
+@router.callback_query(BackupCB.filter(F.action == "mig_zip"))
+async def cb_migrate_zip(call: CallbackQuery, app: App, bot: Bot) -> None:
+    from aiogram.types import BufferedInputFile
+
+    from app.services import botlicense as bl, licserver
+    from app.services.host_package import HOST_ZIP_NAME, build_host_zip
+
+    if not await can_restore(app, call.from_user.id):
+        await call.answer(t.SUPER_ONLY, show_alert=True)
+        return
+    await call.answer()
+    bootstrap = {"vendor_bot": str(await app.settings.get("bot_username") or "")} if bl.is_vendor(app) else {}
+    try:
+        zip_bytes = await asyncio.to_thread(build_host_zip, licserver._source(app), bootstrap=bootstrap or None)
+    except Exception:
+        await render(call, app, common.ERROR, kb.back_to_section())
+        return
+    await bot.send_document(
+        call.from_user.id,
+        BufferedInputFile(zip_bytes, filename=HOST_ZIP_NAME),
+        caption="📦 <b>SpeediT-Host.zip</b> — پس از آپلود و Extract روی هاست جدید، در <code>/setup</code> فایل بکاپ را وارد کنید.",
+    )
 
 
 @router.callback_query(BackupCB.filter(F.action == "now"))

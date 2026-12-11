@@ -294,7 +294,9 @@ async def active_order(session: AsyncSession, domain: str, now: datetime | None 
 
 async def lock_domain_name(session: AsyncSession, domain: str) -> None:
     """Serialise concurrent orders of the same domain until the transaction ends."""
-    await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"vipbot:domain:{domain}"})
+    from app.db.compat import advisory_lock
+
+    await advisory_lock(session, "domain", domain)
 
 
 async def get_domain(session: AsyncSession, service_id: int) -> tuple[Service, DomainOrder] | None:

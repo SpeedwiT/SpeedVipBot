@@ -4,13 +4,15 @@ its activation/online status, revoke or move it, plans sold in «خرید ربا
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import math
 from decimal import Decimal
+from urllib.parse import quote
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, Message
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,6 +27,7 @@ from app.services import rates
 from app.services.settings import K
 from app.states.botlicense import VendorForm
 from app.texts import botlicense as t
+from app.ui.buttons import Kb, blue, green
 from app.ui.screen import render
 from app.utils.jalali import jdatetime_str
 from app.utils.text import esc, money, parse_int
@@ -64,6 +67,45 @@ def delivery_text(app: App, item: IssuedBotLicense) -> str:
         code=item.code, kind=kb.kind(item.days), deadline=jdatetime_str(item.activate_before, app.config.tz),
         command=t.DELIVERY_COMMAND.format(command=esc(command)) if command else t.DELIVERY_NO_COMMAND,
     )
+
+
+def host_delivery_text(app: App, item: IssuedBotLicense) -> str:
+    """Shared-hosting (cPanel/DirectAdmin) installation guide + direct ZIP download URL."""
+    base = licserver.public_url(app)
+    zip_url = f"{base}/host-package.zip?code={quote(item.code, safe='')}" if base else ""
+    return t.HOST_DELIVERY.format(
+        code=item.code,
+        kind=kb.kind(item.days),
+        deadline=jdatetime_str(item.activate_before, app.config.tz),
+        zip_line=t.HOST_ZIP_LINK.format(url=esc(zip_url)) if zip_url else t.DELIVERY_NO_COMMAND,
+    )
+
+
+async def send_host_package(app: App, bot, chat_id: int, item: IssuedBotLicense, session: AsyncSession) -> bool:
+    """Build and send `SpeediT-Host.zip` pre-configured with `bootstrap.json` directly in Telegram."""
+    from app.services.host_package import HOST_ZIP_NAME, build_host_zip
+
+    await licserver.load_public_url(app)
+    vendor_bot = str(await app.settings.get(K.BOT_USERNAME) or "")
+    bootstrap = {
+        "license_server": licserver.public_url(app),
+        "license_code": item.code,
+        "vendor_bot": vendor_bot,
+    }
+    try:
+        zip_bytes = await asyncio.to_thread(build_host_zip, licserver._source(app), bootstrap=bootstrap)
+    except Exception:
+        return False
+    await bot.send_document(
+        chat_id,
+        BufferedInputFile(zip_bytes, filename=HOST_ZIP_NAME),
+        caption=t.HOST_ZIP_CAPTION.format(code=item.code),
+    )
+    row = await session.get(IssuedBotLicense, item.id)
+    if row is not None:
+        row.downloads += 1
+        await session.flush()
+    return True
 
 
 async def show_home(event: Event, app: App, session: AsyncSession, note: str = "") -> None:
@@ -317,7 +359,13 @@ async def cb_ok(call: CallbackQuery, app: App, session: AsyncSession, state: FSM
         )
         await session.commit()
         await render(call, app, t.ISSUED, kb.vd_back())
-        await call.bot.send_message(call.from_user.id, delivery_text(app, item))  # ready to forward
+        markup = (
+            Kb()
+            .row(green(t.BTN_DOWNLOAD_HOST_ZIP, kb.VdCB(action="hostpkg", id=item.id)))
+            .row(blue(t.BTN_VD_HOST_GUIDE, kb.VdCB(action="hostguide", id=item.id)))
+            .markup()
+        )
+        await call.bot.send_message(call.from_user.id, delivery_text(app, item), reply_markup=markup)  # ready to forward
         return
     if current == VendorForm.plan_confirm.state and data.get("vp_title"):
         last = await session.scalar(select(func.coalesce(func.max(BotLicensePlan.sort_order), 0)))
@@ -388,6 +436,26 @@ async def show_card(event: Event, app: App, session: AsyncSession, item: IssuedB
         site=t.SITE_ON if item.site_enabled else t.SITE_OFF,
     )
     await render(event, app, _with_note(note, text), kb.issued_card(item))
+
+
+@router.callback_query(kb.VdCB.filter(F.action.in_({"hostpkg", "hostguide"})))
+async def cb_host_pkg_or_guide(call: CallbackQuery, callback_data: kb.VdCB, app: App, session: AsyncSession) -> None:
+    if not _allowed(app, call):
+        await _deny(call, app)
+        return
+    item = await session.get(IssuedBotLicense, callback_data.id)
+    if item is None:
+        await call.answer()
+        return
+    if callback_data.action == "hostguide":
+        await call.bot.send_message(call.from_user.id, host_delivery_text(app, item))
+        await call.answer()
+        return
+    await call.answer()
+    ok = await send_host_package(app, call.bot, call.from_user.id, item, session)
+    await session.commit()
+    if not ok:
+        await call.bot.send_message(call.from_user.id, t.HOST_PKG_ERROR)
 
 
 @router.callback_query(kb.VdCB.filter(F.action.in_({"revoke", "unrevoke", "unbind"})))

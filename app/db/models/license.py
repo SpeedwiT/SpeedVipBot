@@ -9,10 +9,10 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import BigInteger, ForeignKey, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, TimestampMixin, bool_column
+from app.db.base import Base, TimestampMixin, UtcDateTime, bool_column
 
 
 class BotLicenseActivation(TimestampMixin, Base):
@@ -24,10 +24,10 @@ class BotLicenseActivation(TimestampMixin, Base):
     nonce: Mapped[int] = mapped_column(BigInteger, unique=True)  # from the signed code: one activation only
     code: Mapped[str] = mapped_column(Text)
     days: Mapped[int] = mapped_column(Integer)  # 0 = permanent
-    activate_before: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    activated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # None = permanent
+    activate_before: Mapped[datetime | None] = mapped_column(UtcDateTime())
+    activated_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    starts_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime())  # None = permanent
     activated_by: Mapped[int | None] = mapped_column(BigInteger)
     lease: Mapped[str | None] = mapped_column(Text)  # seller's signed confirmation of an online activation
     revoked: Mapped[bool] = bool_column(False)  # revoked by the seller (learned from the license server)
@@ -56,7 +56,7 @@ class IssuedBotLicense(TimestampMixin, Base):
     nonce: Mapped[int] = mapped_column(BigInteger, unique=True)
     bot_id: Mapped[int] = mapped_column(BigInteger, index=True)
     days: Mapped[int] = mapped_column(Integer)  # 0 = permanent
-    activate_before: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    activate_before: Mapped[datetime] = mapped_column(UtcDateTime())
     code: Mapped[str] = mapped_column(Text)
     buyer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     plan_id: Mapped[int | None] = mapped_column(ForeignKey("bot_license_plans.id", ondelete="SET NULL"))
@@ -69,8 +69,8 @@ class IssuedBotLicense(TimestampMixin, Base):
     # License server: the bot that activated it (bot_id 0 codes bind here on first activation)
     bound_bot_id: Mapped[int | None] = mapped_column(BigInteger, index=True)
     bound_username: Mapped[str | None] = mapped_column(String(64))
-    bound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    bound_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
+    last_check_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
     last_ip: Mapped[str | None] = mapped_column(String(64))
     downloads: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     revoked: Mapped[bool] = bool_column(False)

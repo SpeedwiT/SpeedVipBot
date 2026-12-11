@@ -18,6 +18,7 @@ def get_routers() -> list[Router]:
     from app.handlers.admin import emoji as admin_emoji
     from app.handlers.admin import force_join as admin_force_join
     from app.handlers.admin import home as admin_home
+    from app.handlers.admin import host_panel as admin_host_panel
     from app.handlers.admin import menu_toggle as admin_menu_toggle
     from app.handlers.admin import restart as admin_restart
     from app.handlers.admin import panels as admin_panels
@@ -78,6 +79,7 @@ def get_routers() -> list[Router]:
         admin_updater.router,
         admin_diagnostics.router,
         admin_menu_toggle.router,
+        admin_host_panel.router,
         admin_restart.router,
         keyboard_mode.router,  # must run before the other user text handlers to catch menu taps
         botshop.router,

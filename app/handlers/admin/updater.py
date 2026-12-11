@@ -19,10 +19,10 @@ from app.core.context import App
 from app.filters import IsAdmin
 from app.keyboards.common import AdminCB
 from app.services import botlicense as bl
-from app.services import updater
+from app.services import github_updater, updater
 from app.services.settings import K
 from app.texts import updater as t
-from app.ui.buttons import Kb, blue, green
+from app.ui.buttons import Kb, blue, green, red
 from app.ui.screen import render
 from app.utils.jalali import jdatetime_str
 from app.utils.text import esc, fit
@@ -38,9 +38,15 @@ class UpdateNotesForm(StatesGroup):
     text = State()
 
 
+class UpGhForm(StatesGroup):
+    repo = State()
+    branch = State()
+    token = State()
+
+
 class UpCB(CallbackData, prefix="up"):
-    """action: home | check | install | confirm | auto | notes (seller: edit release notes) |
-    notesave."""
+    """action: home | check | install | confirm | auto | notes | provider | gh | gh_repo | gh_branch |
+    gh_token | gh_clear."""
 
     action: str
 
@@ -71,10 +77,61 @@ def _last(app: App, status: updater.AgentStatus | None) -> str:
     return t.LAST_CHECK_SAME.format(at=at)
 
 
-async def show_section(event: CallbackQuery, app: App, note: str = "") -> None:
+def _host_mode(app: App) -> bool:
+    return github_updater.is_host_environment(app)
+
+
+def _host_last(app: App, check: github_updater.HostCheckResult | None) -> str:
+    if check is None:
+        return t.LAST_NONE
+    dt = None
+    if check.at:
+        with contextlib.suppress(ValueError):
+            dt = datetime.fromisoformat(check.at)
+    at = _when(app, dt)
+    if not check.ok:
+        return t.LAST_FAILED.format(at=at, message=esc(fit(check.error or "—", 600)))
+    if check.update_available:
+        changes = ""
+        if check.changes:
+            changes = t.CHANGES_TITLE + "".join(t.CHANGE_LINE.format(line=esc(fit(line, 90))) for line in check.changes[:10])
+        return t.LAST_CHECK_NEW.format(at=at, current=esc(check.current), latest=esc(check.latest), changes=changes)
+    return t.LAST_CHECK_SAME.format(at=at)
+
+
+async def show_section(event: CallbackQuery | Message, app: App, note: str = "") -> None:
     if app.config.managed:  # hosted tenant: updates go through the provider, not a local agent
         text = t.MANAGED_SECTION.format(version=__version__)
         kb = Kb().row(green(t.BTN_MANAGED_UPDATE, UpCB(action="provider"))).back(AdminCB(section="home"))
+        await render(event, app, f"{note}\n\n{text}" if note else text, kb.markup())
+        return
+    if _host_mode(app):
+        gh = await github_updater.resolve_github_config(app)
+        last_check = await github_updater.read_last_check(app)
+        if gh.configured:
+            tpl = t.SOURCE_GH_PRIVATE if gh.is_private else t.SOURCE_GH_PUBLIC
+            source_label = tpl.format(repo=esc(gh.repo), branch=esc(gh.branch))
+        else:
+            source_label = t.SOURCE_PACKAGE if not bl.is_vendor(app) else t.SOURCE_GIT
+        text = t.SECTION.format(
+            version=__version__,
+            build=esc(github_updater.current_host_build(app)),
+            source=source_label,
+            agent=t.HOST_MODE_OK,
+            last=_host_last(app, last_check),
+        )
+        kb = Kb().row(green(t.BTN_UP_CHECK, UpCB(action="check")))
+        if last_check is not None and last_check.ok and last_check.update_available:
+            kb.row(green(t.BTN_UP_INSTALL, UpCB(action="install")))
+        kb.row(blue(t.BTN_UP_GITHUB, UpCB(action="gh")))
+        if not gh.configured and not bl.is_vendor(app):
+            from app.keyboards.botlicense import BlCB
+
+            kb.row(blue(t.BTN_UP_SERVER, BlCB(action="server")))
+        if bl.is_vendor(app):
+            kb.row(blue(t.BTN_UP_NOTES, UpCB(action="notes")))
+        kb.row(blue(t.BTN_UP_REFRESH, UpCB(action="home")))
+        kb.back(AdminCB(section="home"))
         await render(event, app, f"{note}\n\n{text}" if note else text, kb.markup())
         return
     status = updater.read_status(app)
@@ -96,6 +153,7 @@ async def show_section(event: CallbackQuery, app: App, note: str = "") -> None:
     if bl.is_vendor(app):
         # The seller writes what's new; customers see it in the update notification + on update.
         kb.row(blue(t.BTN_UP_NOTES, UpCB(action="notes")))
+    kb.row(blue(t.BTN_UP_GITHUB, UpCB(action="gh")))
     kb.row(blue(t.BTN_UP_REFRESH, UpCB(action="home")))
     kb.back(AdminCB(section="home"))
     await render(event, app, f"{note}\n\n{text}" if note else text, kb.markup())
@@ -126,6 +184,11 @@ async def cb_check(call: CallbackQuery, app: App) -> None:
     if not await _allowed(app, call.from_user.id):
         await call.answer(t.NOT_ALLOWED, show_alert=True)
         return
+    if _host_mode(app):
+        await call.answer(t.CHECKING)
+        await github_updater.check_host_updates(app)
+        await show_section(call, app)
+        return
     if updater.request_pending(app):
         await call.answer(t.BUSY, show_alert=True)
         return
@@ -152,6 +215,14 @@ async def cb_install(call: CallbackQuery, app: App) -> None:
     if not await _allowed(app, call.from_user.id):
         await call.answer(t.NOT_ALLOWED, show_alert=True)
         return
+    if _host_mode(app):
+        last_check = await github_updater.read_last_check(app)
+        if last_check is None or not last_check.ok or not last_check.update_available:
+            await show_section(call, app)
+            return
+        kb = Kb().row(green(t.BTN_UP_CONFIRM, UpCB(action="confirm"))).back(UpCB(action="home"))
+        await render(call, app, t.CONFIRM.format(current=esc(last_check.current), latest=esc(last_check.latest)), kb.markup())
+        return
     status = updater.read_status(app)
     if status is None or not status.update_available:
         await show_section(call, app)
@@ -165,6 +236,33 @@ async def cb_confirm(call: CallbackQuery, app: App) -> None:
     if not await _allowed(app, call.from_user.id):
         await call.answer(t.NOT_ALLOWED, show_alert=True)
         return
+    if _host_mode(app):
+        lock_key = "updater:host_busy"
+        locked = True
+        with contextlib.suppress(Exception):
+            locked = bool(await app.redis.set(lock_key, "1", nx=True, ex=180))
+        if not locked:
+            await call.answer(t.BUSY, show_alert=True)
+            return
+        try:
+            await call.answer()
+            await render(call, app, t.HOST_UPDATING, Kb().back(UpCB(action="home")).markup())
+            outcome = await github_updater.install_host_update(app)
+            if outcome.ok:
+                msg = t.HOST_DONE.format(
+                    prev=esc(outcome.previous_build),
+                    new=esc(outcome.new_build),
+                    files=outcome.updated_files,
+                    backup=esc(outcome.backup_name or "—"),
+                    reloaded="✅ انجام شد" if outcome.restarted_passenger else "⚠️ دستی انجام دهید",
+                )
+            else:
+                msg = t.HOST_FAILED.format(message=esc(fit(outcome.error or "—", 600)))
+            await render(call, app, msg, Kb().back(UpCB(action="home")).markup())
+        finally:
+            with contextlib.suppress(Exception):
+                await app.redis.delete(lock_key)
+        return
     if updater.request_pending(app) or await updater.pending(app):
         await call.answer(t.BUSY, show_alert=True)
         return
@@ -174,6 +272,117 @@ async def cb_confirm(call: CallbackQuery, app: App) -> None:
         await show_section(call, app, t.WRITE_FAILED)
         return
     await render(call, app, t.STARTED, Kb().row(blue(t.BTN_UP_REFRESH, UpCB(action="home"))).markup())
+
+
+async def _show_gh_settings(event: CallbackQuery | Message, app: App, note: str = "") -> None:
+    gh = await github_updater.resolve_github_config(app)
+    text = t.GH_SECTION.format(
+        repo=esc(gh.repo) or t.GH_NOT_SET,
+        branch=esc(gh.branch or "main"),
+        privacy=t.GH_PRIVACY_PRIVATE if gh.is_private else t.GH_PRIVACY_PUBLIC,
+        token=esc(gh.masked_token),
+    )
+    kb = (
+        Kb()
+        .row(blue(t.BTN_GH_REPO, UpCB(action="gh_repo")), blue(t.BTN_GH_BRANCH, UpCB(action="gh_branch")))
+        .row(green(t.BTN_GH_TOKEN, UpCB(action="gh_token")))
+    )
+    if gh.is_private:
+        kb.row(red(t.BTN_GH_CLEAR_TOKEN, UpCB(action="gh_clear")))
+    kb.back(UpCB(action="home"))
+    await render(event, app, f"{note}\n\n{text}" if note else text, kb.markup())
+
+
+@router.callback_query(UpCB.filter(F.action == "gh"))
+async def cb_gh(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.clear()
+    if not await _allowed(app, call.from_user.id):
+        await call.answer(t.NOT_ALLOWED, show_alert=True)
+        return
+    await _show_gh_settings(call, app)
+
+
+@router.callback_query(UpCB.filter(F.action == "gh_repo"))
+async def cb_gh_repo(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    if not await _allowed(app, call.from_user.id):
+        await call.answer(t.NOT_ALLOWED, show_alert=True)
+        return
+    await state.set_state(UpGhForm.repo)
+    await render(call, app, t.GH_ASK_REPO, Kb().back(UpCB(action="gh")).markup())
+
+
+@router.message(UpGhForm.repo, F.text)
+async def msg_gh_repo(message: Message, app: App, state: FSMContext) -> None:
+    if not await _allowed(app, message.from_user.id):
+        return
+    raw = (message.text or "").strip()
+    if raw == "-":
+        await state.clear()
+        await app.settings.set(K.GITHUB_REPO, "")
+        await _show_gh_settings(message, app, t.GH_REPO_CLEARED)
+        return
+    try:
+        repo = github_updater.parse_github_repo(raw)
+    except ValueError as exc:
+        await render(message, app, t.GH_REPO_INVALID.format(error=esc(str(exc))), Kb().back(UpCB(action="gh")).markup())
+        return
+    await state.clear()
+    await app.settings.set(K.GITHUB_REPO, repo)
+    await _show_gh_settings(message, app, t.GH_REPO_SAVED.format(value=esc(repo)))
+
+
+@router.callback_query(UpCB.filter(F.action == "gh_branch"))
+async def cb_gh_branch(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    if not await _allowed(app, call.from_user.id):
+        await call.answer(t.NOT_ALLOWED, show_alert=True)
+        return
+    gh = await github_updater.resolve_github_config(app)
+    await state.set_state(UpGhForm.branch)
+    await render(call, app, t.GH_ASK_BRANCH.format(current=esc(gh.branch or "main")), Kb().back(UpCB(action="gh")).markup())
+
+
+@router.message(UpGhForm.branch, F.text)
+async def msg_gh_branch(message: Message, app: App, state: FSMContext) -> None:
+    if not await _allowed(app, message.from_user.id):
+        return
+    branch = (message.text or "").strip().lstrip("/")[:120] or "main"
+    await state.clear()
+    await app.settings.set(K.GITHUB_BRANCH, branch)
+    await _show_gh_settings(message, app, t.GH_BRANCH_SAVED.format(value=esc(branch)))
+
+
+@router.callback_query(UpCB.filter(F.action == "gh_token"))
+async def cb_gh_token(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    if not await _allowed(app, call.from_user.id):
+        await call.answer(t.NOT_ALLOWED, show_alert=True)
+        return
+    await state.set_state(UpGhForm.token)
+    await render(call, app, t.GH_ASK_TOKEN, Kb().back(UpCB(action="gh")).markup())
+
+
+@router.message(UpGhForm.token, F.text)
+async def msg_gh_token(message: Message, app: App, state: FSMContext) -> None:
+    if not await _allowed(app, message.from_user.id):
+        return
+    token = (message.text or "").strip()
+    with contextlib.suppress(Exception):
+        await message.delete()
+    await state.clear()
+    if token == "-":
+        await app.settings.set(K.GITHUB_TOKEN, "")
+        await _show_gh_settings(message, app, t.GH_TOKEN_CLEARED)
+        return
+    await app.settings.set(K.GITHUB_TOKEN, token)
+    await _show_gh_settings(message, app, t.GH_TOKEN_SAVED)
+
+
+@router.callback_query(UpCB.filter(F.action == "gh_clear"))
+async def cb_gh_clear(call: CallbackQuery, app: App) -> None:
+    if not await _allowed(app, call.from_user.id):
+        await call.answer(t.NOT_ALLOWED, show_alert=True)
+        return
+    await app.settings.set(K.GITHUB_TOKEN, "")
+    await _show_gh_settings(call, app, t.GH_TOKEN_CLEARED)
 
 
 @router.callback_query(UpCB.filter(F.action == "notes"))

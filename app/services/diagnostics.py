@@ -180,11 +180,21 @@ async def check_database(app: App) -> Check:
 
 
 async def check_migrations(app: App) -> Check:
+    import sqlalchemy as sa
+
+    from app.db.base import Base
+    from app.db.compat import dialect_name
     from app.services.backup import head_revision
     from app.texts import diagnostics as t
 
     head = await asyncio.to_thread(head_revision)
     async with app.session_factory() as session:
+        if dialect_name(session) == "sqlite":
+            existing = await session.run_sync(lambda sync_s: set(sa.inspect(sync_s.bind).get_table_names()))
+            expected = {tbl.name for tbl in Base.metadata.sorted_tables}
+            if expected <= existing:
+                return Check("migrations", OK, t.CHECK_MIGRATIONS, t.MIGRATIONS_OK.format(rev=head or "sqlite"))
+            return Check("migrations", FAIL, t.CHECK_MIGRATIONS, t.MIGRATIONS_BEHIND.format(current="incomplete", head=head))
         exists = (await session.execute(text("SELECT to_regclass('public.alembic_version')"))).scalar()
         current = (await session.execute(text("SELECT version_num FROM alembic_version LIMIT 1"))).scalar() if exists else None
     if current == head:
@@ -230,14 +240,24 @@ async def worker_heartbeat(app: App) -> int | None:
 
 
 async def check_worker(app: App) -> Check:
+    from app.core.db_redis import DbRedis
+    from app.services import host_cron, updater
     from app.texts import diagnostics as t
 
+    if isinstance(app.redis, DbRedis) or app.config.run_mode == "webhook":
+        status = await host_cron.last_cron_status(app)
+        if status and status.get("at"):
+            age = max(0, int(time.time()) - int(status["at"]))
+            return Check("worker", OK if age <= 180 else WARN, t.CHECK_WORKER, t.WORKER_OK.format(age=age))
+        return Check("worker", WARN, t.CHECK_WORKER, t.WORKER_DOWN)
+
     beat = await worker_heartbeat(app)
+    fix = "worker" if updater.agent_installed(app) else None
     if beat is None:
-        return Check("worker", FAIL, t.CHECK_WORKER, t.WORKER_DOWN, fix="worker")
+        return Check("worker", FAIL, t.CHECK_WORKER, t.WORKER_DOWN, fix=fix)
     age = int(time.time()) - beat
     if age > 150:
-        return Check("worker", WARN, t.CHECK_WORKER, t.WORKER_STALE.format(age=age), fix="worker")
+        return Check("worker", WARN, t.CHECK_WORKER, t.WORKER_STALE.format(age=age), fix=fix)
     return Check("worker", OK, t.CHECK_WORKER, t.WORKER_OK.format(age=age))
 
 

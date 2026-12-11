@@ -479,7 +479,7 @@ SERVER_ERRORS = {"invalid", "unknown", "used", "revoked", "deadline", "wrong_bot
 HTTP_TIMEOUT = aiohttp.ClientTimeout(total=20)
 
 
-_URL_RE = re.compile(r"^https?://[A-Za-z0-9.\-\[\]:]{3,255}$")
+_URL_RE = re.compile(r"^https?://[A-Za-z0-9.\-\[\]:]{3,255}(?:/[^\s]*)?$")
 
 
 def normalize_server(text: str | None) -> str | None:

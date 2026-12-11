@@ -168,7 +168,7 @@ def selected(label: str, is_selected: bool) -> str:
 # ---------------------------------------------------------------- admin home
 
 
-def admin_home(*, vendor: bool = False, creator: bool = False) -> InlineKeyboardMarkup:
+def admin_home(*, vendor: bool = False, creator: bool = False, host_mode: bool = False) -> InlineKeyboardMarkup:
     """`vendor`: the seller's bot (creator panel for selling bot licenses); `creator`: a logged-in creator."""
 
     # The admin panel menu is all red (danger style), by request.
@@ -204,7 +204,7 @@ def admin_home(*, vendor: bool = False, creator: bool = False) -> InlineKeyboard
         .row(b(t.BTN_THEME, "theme"), b(t.BTN_SETTINGS, "settings"))
         .row(b(t.BTN_ADMINS, "admins"), b(bl.BTN_BL_STATUS, "botlicense"))
         .row(b(t.BTN_WEBSITE, "website"))
-        .row(b(t.BTN_MENU_TOGGLE, "menu"), b(t.BTN_RESTART, "restart"))
+        .row(b(t.BTN_MENU_TOGGLE, "menu"), b(t.BTN_HOST_PANEL, "host_panel") if host_mode else b(t.BTN_RESTART, "restart"))
         .row(red(t.BTN_BOT_MENU, MenuCB(action="home")))
         .markup()
     )

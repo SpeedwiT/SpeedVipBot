@@ -38,7 +38,7 @@ from app.db.models.service import (
     VpsServer,
 )
 from app.db.models.support import AiChat, AiMessage, Broadcast, Ticket, TicketLink, TicketMessage
-from app.db.models.system import EmojiReplacement, ForceJoinChannel, Setting, Tutorial
+from app.db.models.system import EmojiReplacement, ForceJoinChannel, KvEntry, Setting, Tutorial
 from app.db.models.user import Admin, User
 from app.db.models.web import WebIdentity
 
@@ -68,6 +68,7 @@ __all__ = [
     "Invoice",
     "IssuedBotLicense",
     "KaraNotification",
+    "KvEntry",
     "ManagedBot",
     "MobileIdentity",
     "OtpCode",

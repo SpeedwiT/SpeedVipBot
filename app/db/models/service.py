@@ -8,10 +8,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db.base import Base, TimestampMixin, bool_column
+from app.db.base import Base, TimestampMixin, UtcDateTime, bool_column
 from app.db.models.system import JSONType
 
 
@@ -25,7 +25,7 @@ class Service(TimestampMixin, Base):
     title: Mapped[str] = mapped_column(String(128))
     status: Mapped[str] = mapped_column(String(16), index=True)  # ServiceStatus
     price: Mapped[int] = mapped_column(default=0, server_default="0")  # what the user paid (Toman)
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), index=True)
     # Expiry reminders already sent for the current period, as day thresholds (e.g. [3, 1], 0 = expired).
     # Cleared on renewal by app.services.expiry.reset_reminders().
     reminders_sent: Mapped[list[int]] = mapped_column(JSONType, default=list)
@@ -59,7 +59,7 @@ class VpnAccount(TimestampMixin, Base):
     panel_ref: Mapped[str | None] = mapped_column(String(128))  # panel-side id (e.g. 3x-ui client uuid)
     is_test: Mapped[bool] = bool_column(False)
     custom: Mapped[bool] = bool_column(False)  # bought with the custom size/days form
-    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_synced_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
 
     service: Mapped[Service] = relationship(back_populates="vpn")
 
@@ -98,7 +98,7 @@ class VpsRequest(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(16), index=True)  # RequestStatus
     admin_note: Mapped[str | None] = mapped_column(Text)  # admin's reply / reason, shown to the user
     handled_by: Mapped[int | None]
-    handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    handled_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
 
 
 class HostAccount(TimestampMixin, Base):
@@ -148,7 +148,7 @@ class ResellerAccount(TimestampMixin, Base):
     username: Mapped[str | None] = mapped_column(String(128))
     password_enc: Mapped[str | None] = mapped_column(Text)  # Fernet-encrypted
     notes: Mapped[str | None] = mapped_column(Text)
-    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivered_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
     delivered_by: Mapped[int | None]
 
     service: Mapped[Service] = relationship(back_populates="reseller")
@@ -166,11 +166,11 @@ class VirtualOrder(TimestampMixin, Base):
     # `delivery_file_type` is "photo" or "document" so the sender picks the right API.
     delivery_file_id: Mapped[str | None] = mapped_column(String(256))
     delivery_file_type: Mapped[str | None] = mapped_column(String(16))
-    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivered_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
     delivered_by: Mapped[int | None]
     reject_reason: Mapped[str | None] = mapped_column(Text)
     # Virtual numbers: the buyer asks for the login code, an admin sends it (history kept here).
-    code_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    code_requested_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
     login_codes: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)
 
     service: Mapped[Service] = relationship(back_populates="virtual")

@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import CheckConstraint, Date, ForeignKey, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, TimestampMixin, bool_column
+from app.db.base import Base, TimestampMixin, UtcDateTime, bool_column
 
 
 class User(TimestampMixin, Base):
@@ -24,7 +24,7 @@ class User(TimestampMixin, Base):
     force_join_suspended: Mapped[bool] = bool_column(False)  # temporarily disabled after leaving sponsor channel(s)
     ai_day: Mapped[date | None] = mapped_column(Date)
     ai_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
-    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_seen_at: Mapped[datetime] = mapped_column(UtcDateTime(), server_default=func.now())
 
     @property
     def mention(self) -> str:

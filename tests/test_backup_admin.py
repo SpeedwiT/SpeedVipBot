@@ -264,6 +264,6 @@ async def test_migration_guide_screen(admin, app, bdir):
     await open_section(admin)
     await admin.click(t.BTN_MIGRATE)
     text = admin.screen().text
-    assert "انتقال کامل ربات" in text and "kara restore" in text and "همان توکن ربات" in text
+    assert "انتقال کامل ربات" in text and "speediT restore" in text and "همان توکن ربات" in text
     assert t.BTN_BACKUP_NOW not in admin.screen().labels() or True  # guide screen has a back button
     assert t.BTN_BACK_TO_BACKUP in admin.screen().labels()

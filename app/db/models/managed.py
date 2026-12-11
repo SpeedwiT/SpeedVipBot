@@ -9,10 +9,10 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import BigInteger, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, TimestampMixin, bool_column
+from app.db.base import Base, TimestampMixin, UtcDateTime, bool_column
 
 
 class ManagedBot(TimestampMixin, Base):
@@ -39,9 +39,9 @@ class ManagedBot(TimestampMixin, Base):
     desired: Mapped[str] = mapped_column(String(16), default="running", server_default="running")
     last_error: Mapped[str | None] = mapped_column(Text)
     last_job_id: Mapped[str | None] = mapped_column(String(48))
-    last_status_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # bot reported itself alive
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # hosting period end (0 days = None)
+    last_status_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
+    last_seen_at: Mapped[datetime | None] = mapped_column(UtcDateTime())  # bot reported itself alive
+    expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime())  # hosting period end (0 days = None)
 
     site_enabled: Mapped[bool] = bool_column(False)  # also run the SpeedShop website for this bot
     # The tenant's own website: domain it asked for, and the certificate state the provider's agent
@@ -50,7 +50,7 @@ class ManagedBot(TimestampMixin, Base):
     site_domain: Mapped[str | None] = mapped_column(String(253))
     site_state: Mapped[str] = mapped_column(String(16), default="", server_default="")
     site_message: Mapped[str | None] = mapped_column(Text)
-    site_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    site_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
     suspended: Mapped[bool] = bool_column(False)  # seller paused it (kept, not running)
     note: Mapped[str | None] = mapped_column(Text)
     restarts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")

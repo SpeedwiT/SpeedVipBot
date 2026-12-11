@@ -37,6 +37,25 @@ def back_to_section() -> InlineKeyboardMarkup:
     return Kb().row(red(t.BTN_BACK_TO_BACKUP, section_cb())).markup()
 
 
+def migrate_menu(*, with_zip: bool = True) -> InlineKeyboardMarkup:
+    kb = Kb()
+    kb.row(green(t.BTN_MIG_BACKUP_NOW, BackupCB(action="now")))
+    kb.row(blue(t.BTN_MIG_TO_HOST, BackupCB(action="mig_host")), blue(t.BTN_MIG_TO_LINUX, BackupCB(action="mig_linux")))
+    if with_zip:
+        kb.row(blue(t.BTN_MIG_HOST_ZIP, BackupCB(action="mig_zip")))
+    return kb.back(section_cb(), t.BTN_BACK_TO_BACKUP).markup()
+
+
+def migrate_detail() -> InlineKeyboardMarkup:
+    return (
+        Kb()
+        .row(green(t.BTN_MIG_BACKUP_NOW, BackupCB(action="now")))
+        .row(blue(t.BTN_MIG_HOST_ZIP, BackupCB(action="mig_zip")))
+        .back(BackupCB(action="migrate"), t.BTN_MIGRATE)
+        .markup()
+    )
+
+
 def section(auto_enabled: bool, can_restore: bool) -> InlineKeyboardMarkup:
     kb = Kb()
     kb.row(green(t.BTN_BACKUP_NOW, BackupCB(action="now")))

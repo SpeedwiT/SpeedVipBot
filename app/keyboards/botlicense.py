@@ -22,7 +22,7 @@ class BlCB(CallbackData, prefix="bl"):
 class VdCB(CallbackData, prefix="vd"):
     """Seller panel. action: home | issue | nobot | perm | skip | ok | issued | card | revoke | unrevoke | unbind |
     extend | token | token_all | plans | plan | plan_add | plan_toggle | plan_del | plan_del_ok | shopinfo | cancel |
-    del | del_ok (delete a code) | addr | addr_set | addr_clear | addr_detect (license server address)."""
+    del | del_ok (delete a code) | addr | addr_set | addr_clear | addr_detect | hostpkg | hostguide."""
 
     action: str
     id: int = 0
@@ -158,6 +158,8 @@ def issued_card(item: IssuedBotLicense) -> InlineKeyboardMarkup:
         red(t.BTN_VD_SITE_OFF, VdCB(action="site", id=item.id)) if item.site_enabled
         else green(t.BTN_VD_SITE_ON, VdCB(action="site", id=item.id))
     )
+    kb.row(green(t.BTN_DOWNLOAD_HOST_ZIP, VdCB(action="hostpkg", id=item.id)))
+    kb.row(blue(t.BTN_VD_HOST_GUIDE, VdCB(action="hostguide", id=item.id)))
     kb.row(red(t.BTN_VD_DELETE, VdCB(action="del", id=item.id)))
     return kb.back(VdCB(action="issued")).markup()
 

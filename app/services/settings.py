@@ -12,10 +12,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.security import Cipher
+from app.db.compat import upsert_insert
 from app.db.models import Setting
 
 CACHE_TTL = 20.0
@@ -94,6 +94,9 @@ class K:
     DIAG_AUTO_HEAL = "diag_auto_heal"  # run health checks and apply safe fixes automatically
     UPDATE_AUTO_INSTALL = "update_auto_install"  # customer bots install new builds automatically (opt-in)
     UPDATE_NOTES = "update_notes"  # seller: what's new in the latest release (shown to customers on update)
+    GITHUB_REPO = "github_repo"  # owner/repo for direct HTTPS updates (private or public)
+    GITHUB_BRANCH = "github_branch"  # branch name for direct GitHub updates
+    GITHUB_TOKEN = "github_token"  # optional GitHub PAT for private repository access (encrypted)
     MENU_DISABLED = "menu_disabled"  # main-menu button keys the owner turned off (app.services.menu_items)
     RESELLER_INFO = "reseller_info"  # "توضیحات" text on the reseller-panel screen
     NOVA_TEST_PANEL_ENABLED = "nova_test_panel_enabled"
@@ -363,6 +366,9 @@ DEFAULTS: dict[str, Any] = {
     K.DIAG_AUTO_HEAL: True,
     K.UPDATE_AUTO_INSTALL: False,
     K.UPDATE_NOTES: "",
+    K.GITHUB_REPO: "",
+    K.GITHUB_BRANCH: "main",
+    K.GITHUB_TOKEN: "",
     K.RESELLER_INFO: (
         "💎 با خرید پنل نمایندگی، یک اکانت ادمین روی پنل اختصاصی دریافت می‌کنید و می‌توانید "
         "برای مشتریان خود کانفیگ بسازید، حجم و زمان تعیین کنید و لینک اشتراک تحویل دهید."
@@ -514,6 +520,7 @@ SECRET_KEYS = frozenset({
     K.KARA_ADMIN_KEY,
     K.KARA_ADMIN_PASSWORD_HASH,
     K.KARA_SMS_API_KEY,
+    K.GITHUB_TOKEN,
 })
 
 
@@ -549,7 +556,7 @@ class SettingsService:
             raise KeyError(f"unknown setting {key!r}")
         stored = self._encode(key, value)
         async with self._session_factory() as session:
-            stmt = pg_insert(Setting).values(key=key, value=stored)
+            stmt = upsert_insert(session, Setting).values(key=key, value=stored)
             stmt = stmt.on_conflict_do_update(index_elements=[Setting.key], set_={"value": stmt.excluded.value})
             await session.execute(stmt)
             await session.commit()
