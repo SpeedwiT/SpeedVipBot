@@ -290,3 +290,45 @@ def test_delivery_keyboard_offers_config_file_when_present() -> None:
 
     assert vtexts.BTN_CONFIG_FILE in _labels(kb_vpn.delivered(5, "https://sub", has_config_file=True))
     assert vtexts.BTN_CONFIG_FILE not in _labels(kb_vpn.delivered(5, "https://sub"))
+
+
+def test_nova_openvpn_sub_url_normalized_for_v3_split() -> None:
+    """Nova-X v3.0+ returns 404 on bare `/sub/<id>` for module-scope OpenVPN accounts;
+    the OpenVPN profile endpoint `/sub/<id>/openvpn.ovpn` works across all scopes."""
+    from app.services.panels.nova import NovaClient, format_openvpn_sub_url
+
+    assert (
+        format_openvpn_sub_url("https://sub.example.com:2096/sub/a1b2c3d4e5f6")
+        == "https://sub.example.com:2096/sub/a1b2c3d4e5f6/openvpn.ovpn"
+    )
+    assert (
+        format_openvpn_sub_url("https://sub.example.com:2096/custom/a1b2c3d4e5f6/")
+        == "https://sub.example.com:2096/custom/a1b2c3d4e5f6/openvpn.ovpn"
+    )
+    # Idempotent if panel already appends .ovpn / per-inbound route
+    already = "https://sub.example.com:2096/sub/a1b2c3d4e5f6/openvpn.ovpn"
+    assert format_openvpn_sub_url(already) == already
+    per_ib = "https://sub.example.com:2096/sub/a1b2c3d4e5f6/ovpn/udp1195"
+    assert format_openvpn_sub_url(per_ib) == per_ib
+    # Domain + sub_id fallback when raw_url missing
+    assert (
+        format_openvpn_sub_url(None, sub_id="deadbeef1234", sub_domain="sub.example.com")
+        == "https://sub.example.com:2096/sub/deadbeef1234/openvpn.ovpn"
+    )
+
+    client = object.__new__(NovaClient)
+    info = client._openvpn_info(
+        "u1",
+        {"sub_id": "abcd1234", "sub_url": "https://panel.example.com:2096/sub/abcd1234", "enable": True},
+    )
+    assert info.sub_url == "https://panel.example.com:2096/sub/abcd1234/openvpn.ovpn"
+
+    # Existing DB rows saved with legacy bare sub_url also resolve to /openvpn.ovpn
+    ovpn_acc = _Account(panel_ref=f"{OVPN_PANEL_REF_PREFIX}u1", links=[])
+    ovpn_acc.sub_url = "https://panel.example.com:2096/sub/legacy123"
+    assert vpn_service.service_link(ovpn_acc) == "https://panel.example.com:2096/sub/legacy123/openvpn.ovpn"
+
+    # Non-OpenVPN accounts keep their exact sub_url unchanged
+    xray_acc = _Account(panel_ref="xray-uuid", links=[])
+    xray_acc.sub_url = "https://panel.example.com:2096/sub/xray123"
+    assert vpn_service.service_link(xray_acc) == "https://panel.example.com:2096/sub/xray123"

@@ -1020,9 +1020,12 @@ async def deliver_config_files(
 
 
 def service_link(account: VpnAccount) -> str | None:
-    """The subscription link to show the buyer, or None when the service has none (Nova OpenVPN
-    hands out a file, not a link)."""
+    """The subscription link to show the buyer, or None when the service has none."""
     if account.sub_url and not is_config_file_marker(account.sub_url):
+        if _nova_mode_of(account) == "openvpn":
+            from app.services.panels.nova import format_openvpn_sub_url
+
+            return format_openvpn_sub_url(account.sub_url) or account.sub_url
         return account.sub_url
     links = share_links(account)
     return links[0] if links else None

@@ -121,6 +121,42 @@ def _is_openvpn_ref(panel_ref: str | None) -> bool:
     return bool(panel_ref) and str(panel_ref).startswith(OVPN_PANEL_REF_PREFIX)
 
 
+def format_openvpn_sub_url(
+    raw_url: str | None,
+    *,
+    sub_id: str | None = None,
+    sub_domain: str | None = None,
+) -> str | None:
+    """Normalize a Nova OpenVPN subscription URL to the working ``.../openvpn.ovpn`` endpoint.
+
+    Nova-X Panel v3.0+ restricts ``GET /sub/<sub_id>`` to unified inbound-scope accounts (returning
+    404 for module-scope clients created via ``/panel/api/openvpn/client/add``), while
+    ``GET /sub/<sub_id>/openvpn.ovpn`` works across all scopes and serves the client profile.
+    """
+    from urllib.parse import urlsplit, urlunsplit
+
+    raw = (raw_url or "").strip()
+    sid = (sub_id or "").strip()
+    if raw:
+        parts = urlsplit(raw)
+        path = parts.path.rstrip("/")
+        lower = path.lower()
+        if lower.endswith(("/openvpn.ovpn", "/openvpn-all.ovpn", "/openvpn", "/ovpn")) or "/ovpn/" in lower:
+            return raw
+        if not path or lower == "/sub":
+            if not sid:
+                return None
+            new_path = f"{path}/{sid}/openvpn.ovpn" if path else f"/sub/{sid}/openvpn.ovpn"
+        else:
+            new_path = f"{path}/openvpn.ovpn"
+        return urlunsplit(parts._replace(path=new_path))
+
+    dom = (sub_domain or "").strip()
+    if sid and dom:
+        return f"https://{dom}:2096/sub/{sid}/openvpn.ovpn"
+    return None
+
+
 def _looks_like_wireguard_conf(text: str) -> bool:
     return "[Interface]" in text and "PrivateKey" in text and "[Peer]" in text
 
@@ -456,7 +492,10 @@ class NovaClient(XuiClient):
             enabled = bool(row.get("enable", True))
             exceeded = bool(row.get("is_traffic_exceeded"))
             expired = bool(row.get("is_expired"))
-            sub_url = str(row.get("sub_url") or "").strip() or None
+            sub_url = format_openvpn_sub_url(
+                str(row.get("sub_url") or "").strip() or None,
+                sub_id=str(row.get("sub_id") or "").strip() or None,
+            )
             if not enabled:
                 status = "disabled"
             elif exceeded:
