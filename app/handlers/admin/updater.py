@@ -284,7 +284,8 @@ async def _show_gh_settings(event: CallbackQuery | Message, app: App, note: str 
     )
     kb = (
         Kb()
-        .row(blue(t.BTN_GH_REPO, UpCB(action="gh_repo")), blue(t.BTN_GH_BRANCH, UpCB(action="gh_branch")))
+        .row(blue(t.BTN_GH_REPO, UpCB(action="gh_repo")))
+        .row(blue(t.BTN_GH_BRANCH, UpCB(action="gh_branch")))
         .row(green(t.BTN_GH_TOKEN, UpCB(action="gh_token")))
     )
     if gh.is_private:

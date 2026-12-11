@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 BTN_SYNC_WH = "همگام‌سازی وب‌هوک 🔗"
-BTN_SET_DOMAIN = "تغییر دامنه وب‌هوک 🌐"
+BTN_SET_DOMAIN = "تغییر دامنه 🌐"
 BTN_RUN_CRON = "اجرای دستی Cron ⏱"
-BTN_CRON_CMD = "دستور Cron سی‌پنل 📋"
-BTN_RELOAD_PASSENGER = "ریلود سرویس هاست ♻️"
-BTN_DEL_WH = "حذف وب‌هوک (لینوکس) 🗑"
+BTN_CRON_CMD = "دستور Cron هاست 📋"
+BTN_RELOAD_PASSENGER = "ریلود هاست ♻️"
+BTN_DEL_WH = "حذف وب‌هوک (انتقال لینوکس) 🗑"
 BTN_DEL_WH_OK = "بله، وب‌هوک حذف شود 🗑"
 BTN_GO_UPDATER = "آپدیت مستقیم گیت‌هاب ⬆️"
 BTN_GO_MIGRATE = "مهاجرت و بکاپ 🔄"
@@ -22,7 +22,7 @@ SECTION = (
     "🔗 دامنه وب‌هوک: <code>{webhook_base}</code>\n"
     "📡 وضعیت وب‌هوک تلگرام: {webhook_status}\n"
     "⏱ وضعیت Cron یک‌دقیقه‌ای: {cron_status}\n"
-    "🔒 قفل نصب (/setup): <b>{setup_lock}</b>\n\n"
+    "🔒 قفل نصب (<code>/setup</code>): <b>{setup_lock}</b>\n\n"
     "<i>در هاست اشتراکی همه‌ی کارهای پس‌زمینه از طریق Cron یک‌دقیقه‌ای و آپدیت‌ها از طریق HTTPS مستقیم انجام می‌شوند.</i>"
 )
 
@@ -34,7 +34,7 @@ WH_ERR = "⚠️ خطا در بررسی ({error})"
 CRON_NONE = "⏳ هنوز اجرا نشده (حتماً Cron را در cPanel تنظیم کنید)"
 CRON_STATUS = "✅ آخرین اجرا: {at} · اجراشده: {ran} تسک · زمان: {ms}ms"
 
-SYNC_NO_DOMAIN = "❗️ ابتدا دامنه وب‌هوک را با «تغییر دامنه وب‌هوک 🌐» ثبت کنید."
+SYNC_NO_DOMAIN = "❗️ ابتدا دامنه وب‌هوک را با «تغییر دامنه 🌐» ثبت کنید."
 SYNC_OK = "✅ وب‌هوک تلگرام با موفقیت روی <code>{url}</code> تنظیم شد."
 SYNC_FAIL = "❌ تنظیم وب‌هوک ناموفق بود: <code>{error}</code>"
 
