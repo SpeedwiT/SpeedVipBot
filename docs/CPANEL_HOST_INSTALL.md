@@ -36,8 +36,9 @@
 2. ربات هم **فایل آمادهٔ نصب (`SpeediT-Host.zip`)** (یا لینک دانلود مستقیم از سرور فروشنده) و هم **کد لایسنس (`SVL-...`)** و راهنما را برای او ارسال می‌کند. فایل `bootstrap.json` داخل ZIP به‌صورت خودکار کد لایسنس و آدرس سرور فروشنده را همراه خود دارد.
 
 ### مراحل آپلود و نصب در cPanel (بدون ترمینال)
-1. وارد **File Manager** در cPanel شوید و یک پوشه بسازید (مثلاً `speedit`).
-2. فایل **`SpeediT-Host.zip`** را در آن پوشه Upload و **Extract** کنید.
+1. وارد **File Manager** در cPanel شوید و در **ریشه اکانت هاست** (یعنی کنار پوشه `public_html` مثلاً `/home/username/speedit` — **نه داخل `public_html`!**) روی `+ Folder` کلیک کرده و پوشه‌ای به نام `speedit` بسازید.
+   > ⚠️ **نکته امنیتی:** هرگز سورس ربات را داخل `public_html` نگذارید تا فایل `.env` و دیتابیس از طریق مرورگر قابل دسترسی نباشند؛ Passenger در مرحله بعد خودکار دامنه را به این پوشه متصل می‌کند.
+2. وارد پوشه `speedit` شوید، فایل **`SpeediT-Host.zip`** را Upload و **Extract** کنید تا فایل‌های `passenger_wsgi.py`، `requirements.txt` و `app/` مستقیماً داخل `speedit` قرار بگیرند.
 3. وارد بخش **Setup Python App** در cPanel شوید:
    - **Python version**: نسخه `3.11` یا `3.12`
    - **Application root**: مسیر پوشه (`speedit`)
