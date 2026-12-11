@@ -55,6 +55,10 @@ async def _allowed(app: App, user_id: int) -> bool:
     return app.config.is_super_admin(user_id) or await bl.is_creator(app, user_id)
 
 
+async def _gh_allowed(app: App, user_id: int) -> bool:
+    return bl.is_vendor(app) and await _allowed(app, user_id)
+
+
 def _when(app: App, value: datetime | None) -> str:
     return jdatetime_str(value, app.config.tz) if value else "—"
 
@@ -123,13 +127,13 @@ async def show_section(event: CallbackQuery | Message, app: App, note: str = "")
         kb = Kb().row(green(t.BTN_UP_CHECK, UpCB(action="check")))
         if last_check is not None and last_check.ok and last_check.update_available:
             kb.row(green(t.BTN_UP_INSTALL, UpCB(action="install")))
-        kb.row(blue(t.BTN_UP_GITHUB, UpCB(action="gh")))
-        if not gh.configured and not bl.is_vendor(app):
+        if bl.is_vendor(app):
+            kb.row(blue(t.BTN_UP_GITHUB, UpCB(action="gh")))
+            kb.row(blue(t.BTN_UP_NOTES, UpCB(action="notes")))
+        else:
             from app.keyboards.botlicense import BlCB
 
             kb.row(blue(t.BTN_UP_SERVER, BlCB(action="server")))
-        if bl.is_vendor(app):
-            kb.row(blue(t.BTN_UP_NOTES, UpCB(action="notes")))
         kb.row(blue(t.BTN_UP_REFRESH, UpCB(action="home")))
         kb.back(AdminCB(section="home"))
         await render(event, app, f"{note}\n\n{text}" if note else text, kb.markup())
@@ -153,7 +157,7 @@ async def show_section(event: CallbackQuery | Message, app: App, note: str = "")
     if bl.is_vendor(app):
         # The seller writes what's new; customers see it in the update notification + on update.
         kb.row(blue(t.BTN_UP_NOTES, UpCB(action="notes")))
-    kb.row(blue(t.BTN_UP_GITHUB, UpCB(action="gh")))
+        kb.row(blue(t.BTN_UP_GITHUB, UpCB(action="gh")))
     kb.row(blue(t.BTN_UP_REFRESH, UpCB(action="home")))
     kb.back(AdminCB(section="home"))
     await render(event, app, f"{note}\n\n{text}" if note else text, kb.markup())
@@ -297,16 +301,16 @@ async def _show_gh_settings(event: CallbackQuery | Message, app: App, note: str 
 @router.callback_query(UpCB.filter(F.action == "gh"))
 async def cb_gh(call: CallbackQuery, app: App, state: FSMContext) -> None:
     await state.clear()
-    if not await _allowed(app, call.from_user.id):
-        await call.answer(t.NOT_ALLOWED, show_alert=True)
+    if not await _gh_allowed(app, call.from_user.id):
+        await call.answer(t.GH_VENDOR_ONLY, show_alert=True)
         return
     await _show_gh_settings(call, app)
 
 
 @router.callback_query(UpCB.filter(F.action == "gh_repo"))
 async def cb_gh_repo(call: CallbackQuery, app: App, state: FSMContext) -> None:
-    if not await _allowed(app, call.from_user.id):
-        await call.answer(t.NOT_ALLOWED, show_alert=True)
+    if not await _gh_allowed(app, call.from_user.id):
+        await call.answer(t.GH_VENDOR_ONLY, show_alert=True)
         return
     await state.set_state(UpGhForm.repo)
     await render(call, app, t.GH_ASK_REPO, Kb().back(UpCB(action="gh")).markup())
@@ -314,7 +318,7 @@ async def cb_gh_repo(call: CallbackQuery, app: App, state: FSMContext) -> None:
 
 @router.message(UpGhForm.repo, F.text)
 async def msg_gh_repo(message: Message, app: App, state: FSMContext) -> None:
-    if not await _allowed(app, message.from_user.id):
+    if not await _gh_allowed(app, message.from_user.id):
         return
     raw = (message.text or "").strip()
     if raw == "-":
@@ -334,8 +338,8 @@ async def msg_gh_repo(message: Message, app: App, state: FSMContext) -> None:
 
 @router.callback_query(UpCB.filter(F.action == "gh_branch"))
 async def cb_gh_branch(call: CallbackQuery, app: App, state: FSMContext) -> None:
-    if not await _allowed(app, call.from_user.id):
-        await call.answer(t.NOT_ALLOWED, show_alert=True)
+    if not await _gh_allowed(app, call.from_user.id):
+        await call.answer(t.GH_VENDOR_ONLY, show_alert=True)
         return
     gh = await github_updater.resolve_github_config(app)
     await state.set_state(UpGhForm.branch)
@@ -344,7 +348,7 @@ async def cb_gh_branch(call: CallbackQuery, app: App, state: FSMContext) -> None
 
 @router.message(UpGhForm.branch, F.text)
 async def msg_gh_branch(message: Message, app: App, state: FSMContext) -> None:
-    if not await _allowed(app, message.from_user.id):
+    if not await _gh_allowed(app, message.from_user.id):
         return
     branch = (message.text or "").strip().lstrip("/")[:120] or "main"
     await state.clear()
@@ -354,8 +358,8 @@ async def msg_gh_branch(message: Message, app: App, state: FSMContext) -> None:
 
 @router.callback_query(UpCB.filter(F.action == "gh_token"))
 async def cb_gh_token(call: CallbackQuery, app: App, state: FSMContext) -> None:
-    if not await _allowed(app, call.from_user.id):
-        await call.answer(t.NOT_ALLOWED, show_alert=True)
+    if not await _gh_allowed(app, call.from_user.id):
+        await call.answer(t.GH_VENDOR_ONLY, show_alert=True)
         return
     await state.set_state(UpGhForm.token)
     await render(call, app, t.GH_ASK_TOKEN, Kb().back(UpCB(action="gh")).markup())
@@ -363,7 +367,7 @@ async def cb_gh_token(call: CallbackQuery, app: App, state: FSMContext) -> None:
 
 @router.message(UpGhForm.token, F.text)
 async def msg_gh_token(message: Message, app: App, state: FSMContext) -> None:
-    if not await _allowed(app, message.from_user.id):
+    if not await _gh_allowed(app, message.from_user.id):
         return
     token = (message.text or "").strip()
     with contextlib.suppress(Exception):
@@ -379,8 +383,8 @@ async def msg_gh_token(message: Message, app: App, state: FSMContext) -> None:
 
 @router.callback_query(UpCB.filter(F.action == "gh_clear"))
 async def cb_gh_clear(call: CallbackQuery, app: App) -> None:
-    if not await _allowed(app, call.from_user.id):
-        await call.answer(t.NOT_ALLOWED, show_alert=True)
+    if not await _gh_allowed(app, call.from_user.id):
+        await call.answer(t.GH_VENDOR_ONLY, show_alert=True)
         return
     await app.settings.set(K.GITHUB_TOKEN, "")
     await _show_gh_settings(call, app, t.GH_TOKEN_CLEARED)

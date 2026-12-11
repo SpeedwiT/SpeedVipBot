@@ -134,8 +134,12 @@ async def test_setup_wizard_customer_and_security_lock(tmp_path):
     st_get, _, html_raw = await handle_setup_http(
         root, method="GET", path="/setup", scheme="https", host="shop.example.com"
     )
+    html_text = html_raw.decode("utf-8")
     assert st_get == 200
-    assert "https://seller.example.com/license" in html_raw.decode("utf-8")
+    assert "https://seller.example.com/license" in html_text
+    # GitHub fields must only appear inside vendorBox, NEVER in customer Section 4 (#sec-mig)
+    assert html_text.index('name="github_repo"') < html_text.index('id="sec-mig"')
+    assert "id=\"customerUpdateInfo\"" in html_text
 
     st_probe, _, probe_raw = await handle_setup_http(
         root,
@@ -146,7 +150,7 @@ async def test_setup_wizard_customer_and_security_lock(tmp_path):
     )
     assert st_probe == 200 and "SQLite" in json.loads(probe_raw)["postgres"]["message"]
 
-    # Install as customer on auto SQLite + DbRedis
+    # Install as customer on auto SQLite + DbRedis (inherits bootstrap license_server, ignores github_*)
     st_inst, _, inst_raw = await handle_setup_http(
         root,
         method="POST",
@@ -158,6 +162,8 @@ async def test_setup_wizard_customer_and_security_lock(tmp_path):
                 "bot_token": "987654321:AAEexampleCustomerToken01234567890",
                 "admin_ids": "2001",
                 "webhook_base_url": "https://shop.example.com",
+                "github_repo": "ignored/for-customer",
+                "github_token": "ghp_ignored",
             }
         ).encode(),
         skip_network_checks=True,
@@ -169,6 +175,10 @@ async def test_setup_wizard_customer_and_security_lock(tmp_path):
     assert "/cron/tick?key=" in data["cron_command"]
     assert is_setup_locked(root) is True
     assert not (root / "bootstrap.json").exists()
+    env_text = (root / ".env").read_text(encoding="utf-8")
+    assert "LICENSE_SERVER=https://seller.example.com/license" in env_text
+    assert "GITHUB_REPO" not in env_text and "GITHUB_TOKEN" not in env_text
+    assert (root / ".install-mode").read_text(encoding="utf-8").strip() == "package"
     assert (root / "tmp" / "restart.txt").is_file()
     assert (root / "data" / "speedit.db").is_file()
 

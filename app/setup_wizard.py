@@ -309,8 +309,9 @@ async def _handle_install(
         if not signing_key or not _validate_private_key(signing_key):
             return 400, {"ok": False, "error": "کلید خصوصی امضای سازنده (Ed25519) معتبر نیست."}
     else:
-        license_code = bl._clean(fields.get("license_code", ""))
-        license_server = (fields.get("license_server") or "").strip().rstrip("/")
+        boot = read_bootstrap(root)
+        license_code = bl._clean(fields.get("license_code", "") or boot.get("license_code", ""))
+        license_server = (fields.get("license_server") or boot.get("license_server") or "").strip().rstrip("/")
         if license_code:
             try:
                 parsed = bl.parse_license(license_code)
@@ -446,14 +447,18 @@ async def _handle_install(
         env_lines.append(_dotenv_line("LICENSE_SERVER", license_server))
     if cfg.openrouter_api_key is not None:
         env_lines.append(_dotenv_line("OPENROUTER_API_KEY", cfg.openrouter_api_key.get_secret_value()))
-    gh_repo = (fields.get("github_repo") or "").strip()
-    gh_branch = (fields.get("github_branch") or "").strip()
-    gh_token = (fields.get("github_token") or "").strip()
-    if gh_repo:
-        env_lines.append(_dotenv_line("GITHUB_REPO", gh_repo))
-        env_lines.append(_dotenv_line("GITHUB_BRANCH", gh_branch or "main"))
-    if gh_token:
-        env_lines.append(_dotenv_line("GITHUB_TOKEN", gh_token))
+    if role == "vendor":
+        gh_repo = (fields.get("github_repo") or "").strip()
+        gh_branch = (fields.get("github_branch") or "").strip()
+        gh_token = (fields.get("github_token") or "").strip()
+        if gh_repo:
+            env_lines.append(_dotenv_line("GITHUB_REPO", gh_repo))
+            env_lines.append(_dotenv_line("GITHUB_BRANCH", gh_branch or "main"))
+        if gh_token:
+            env_lines.append(_dotenv_line("GITHUB_TOKEN", gh_token))
+
+    with contextlib.suppress(OSError):
+        (root / ".install-mode").write_text(("self\n" if role == "vendor" else "package\n"), encoding="utf-8")
 
     tmp_env = root / ".env.tmp"
     final_env = root / ".env"
@@ -1152,6 +1157,7 @@ _WIZARD_HTML = """<!DOCTYPE html>
       </div>
 
       <div id="customerBox" class="panel-anim">
+        __BOOT_BADGE__
         <label>کد لایسنس (SVL-...)</label>
         <input name="license_code" id="license_code" value="__LIC_CODE__" placeholder="SVL-..." dir="ltr">
         <label>آدرس سرور لایسنس فروشنده</label>
@@ -1165,6 +1171,18 @@ _WIZARD_HTML = """<!DOCTYPE html>
         <input type="file" name="signing_key_file">
         <button type="button" class="btn sec" onclick="genKeys()">🔑 ساخت جفت‌کلید جدید امضا</button>
         <div id="genKeyResult" style="font-size:12.5px;margin-top:10px;color:#fbbf24"></div>
+        <details id="vendorGhDetails" style="margin-top:14px">
+          <summary>🐙 تنظیمات اتصال مستقیم به گیت‌هاب برای آپدیت‌های سازنده (اختیاری)</summary>
+          <div class="row" style="margin-top:8px">
+            <div><label>مخزن گیت‌هاب (owner/repo)</label><input name="github_repo" placeholder="owner/SpeedVipBot" dir="ltr"></div>
+            <div><label>شاخه (Branch)</label><input name="github_branch" value="main" dir="ltr"></div>
+          </div>
+          <label>توکن دسترسی پرایوت (GitHub PAT — فقط برای ریپوی Private)</label>
+          <div class="input-wrap">
+            <input name="github_token" id="github_token" type="password" placeholder="ghp_... / github_pat_..." dir="ltr">
+            <button type="button" class="eye-btn" onclick="toggleSecret('github_token', this)">نمایش</button>
+          </div>
+        </details>
       </div>
     </div>
 
@@ -1248,22 +1266,13 @@ _WIZARD_HTML = """<!DOCTYPE html>
     <div class="card" id="sec-mig">
       <div class="card-head">
         <span class="card-badge">۴</span>
-        <h3>انتقال فوری از سرور/هاست قبلی و آپدیت گیت‌هاب (اختیاری)</h3>
+        <h3>انتقال فوری از سرور یا هاست قبلی (اختیاری)</h3>
       </div>
       <label>اگر از سرور لینوکس یا هاست قبلی فایل بکاپ (<code>speedvipbot-backup-*.tar.gz</code>) دارید انتخاب کنید تا همه اطلاعات یکجا منتقل شود:</label>
       <input type="file" name="backup_file" accept=".tar.gz,.gz">
-      <details>
-        <summary>🐙 تنظیمات اتصال مستقیم به گیت‌هاب (اختیاری — پرایوت یا پابلیک)</summary>
-        <div class="row" style="margin-top:8px">
-          <div><label>مخزن گیت‌هاب (owner/repo)</label><input name="github_repo" placeholder="owner/SpeedVipBot" dir="ltr"></div>
-          <div><label>شاخه (Branch)</label><input name="github_branch" value="main" dir="ltr"></div>
-        </div>
-        <label>توکن دسترسی پرایوت (GitHub PAT — فقط برای ریپوی Private)</label>
-        <div class="input-wrap">
-          <input name="github_token" id="github_token" type="password" placeholder="ghp_... / github_pat_..." dir="ltr">
-          <button type="button" class="eye-btn" onclick="toggleSecret('github_token', this)">نمایش</button>
-        </div>
-      </details>
+      <div id="customerUpdateInfo" class="msg ok" style="margin-top:12px;padding:10px 14px;font-size:12px">
+        🔄 <b>آپدیت خودکار از سرور سازنده:</b> نیازی به وارد کردن گیت‌هاب ندارید؛ پس از نصب، همه آپدیت‌ها خودکار از آدرس و سرور سازنده دریافت می‌شوند.
+      </div>
     </div>
 
     <button type="submit" id="installBtn" class="btn">🚀 شروع نصب و راه‌اندازی کامل SpeediT</button>
@@ -1309,8 +1318,10 @@ function setRole(role, el) {
   el.classList.add('active');
   const cb = document.getElementById('customerBox');
   const vb = document.getElementById('vendorBox');
+  const cui = document.getElementById('customerUpdateInfo');
   cb.classList.toggle('hidden', role !== 'customer');
   vb.classList.toggle('hidden', role !== 'vendor');
+  if (cui) cui.classList.toggle('hidden', role !== 'customer');
 }
 
 async function genKeys() {
@@ -1399,10 +1410,18 @@ def _render_wizard_html(root: Path, scheme: str, host: str) -> str:
     missing_pkgs = ", ".join(env["missing_required"]) or "همه پکیج‌های ضروری نصب هستند ✅"
     writable_txt = "مجاز ✅" if env["writable"] else "غیرقابل نوشتن ❌ (دسترسی پوشه را بررسی کنید)"
     py_badge = f"{html.escape(env['python'])} {'✅' if env['python_ok'] else '⚠️ (حداقل 3.11 توصیه می‌شود)'}"
+    boot_badge = (
+        '<div class="msg ok" style="margin:0 0 12px;padding:10px 14px;font-size:12px">'
+        '✅ اطلاعات لایسنس و آدرس سرور سازنده به‌صورت خودکار از پکیج دریافت شد.'
+        '</div>'
+        if (lic_code or lic_server)
+        else ""
+    )
     return (
         _WIZARD_HTML.replace("__BASE_URL__", base_url)
         .replace("__LIC_CODE__", lic_code)
         .replace("__LIC_SERVER__", lic_server)
+        .replace("__BOOT_BADGE__", boot_badge)
         .replace("__MISSING_PKGS__", html.escape(missing_pkgs))
         .replace("__WRITABLE_TXT__", writable_txt)
         .replace("__PY_BADGE__", py_badge)

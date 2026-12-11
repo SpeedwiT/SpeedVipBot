@@ -20,7 +20,7 @@ from app.db.compat import dialect_name
 from app.filters import IsAdmin
 from app.keyboards.common import AdminCB
 from app import setup_wizard
-from app.services import github_updater, host_cron
+from app.services import botlicense as bl, github_updater, host_cron
 from app.texts import host_panel as t
 from app.ui.buttons import Kb, blue, green, red
 from app.ui.screen import render
@@ -113,6 +113,7 @@ async def show_section(event: CallbackQuery | Message, app: App, note: str = "")
         cron_line = t.CRON_NONE
 
     locked = setup_wizard.is_setup_locked(root)
+    is_vendor = bl.is_vendor(app)
     text = t.SECTION.format(
         db_backend=db_label,
         redis_backend=cache_label,
@@ -120,6 +121,7 @@ async def show_section(event: CallbackQuery | Message, app: App, note: str = "")
         webhook_status=wh_line,
         cron_status=cron_line,
         setup_lock="🔒 قفل‌شده ✅" if locked else "⚠️ باز (نیاز به قفل پس از نصب)",
+        update_note=t.HOST_NOTE_VENDOR if is_vendor else t.HOST_NOTE_CUSTOMER,
     )
     if note:
         text = f"{note}\n\n{text}"
@@ -131,7 +133,7 @@ async def show_section(event: CallbackQuery | Message, app: App, note: str = "")
         .row(green(t.BTN_SYNC_WH, HostPanelCB(action="sync_wh")), blue(t.BTN_SET_DOMAIN, HostPanelCB(action="set_domain")))
         .row(green(t.BTN_RUN_CRON, HostPanelCB(action="run_cron")), blue(t.BTN_CRON_CMD, HostPanelCB(action="cron_cmd")))
         .row(blue(t.BTN_RELOAD_PASSENGER, HostPanelCB(action="reload")), blue(t.BTN_GO_MIGRATE, AdminCB(section="backup")))
-        .row(blue(t.BTN_GO_UPDATER, UpCB(action="home")))
+        .row(blue(t.BTN_GO_UPDATER if is_vendor else t.BTN_GO_UPDATER_PKG, UpCB(action="home")))
         .row(red(t.BTN_DEL_WH, HostPanelCB(action="del_wh")))
         .back(AdminCB(section="home"))
     )

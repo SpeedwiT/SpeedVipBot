@@ -119,6 +119,7 @@ BTN_GH_REPO = "تغییر مخزن (Repo) 📦"
 BTN_GH_BRANCH = "تغییر شاخه (Branch) 🌿"
 BTN_GH_TOKEN = "ثبت توکن پرایوت (PAT) 🔑"
 BTN_GH_CLEAR_TOKEN = "حذف توکن (حالت پابلیک) 🗑"
+GH_VENDOR_ONLY = "⛔️ تنظیمات گیت‌هاب فقط مخصوص نسخه سازنده است؛ آپدیت ربات شما خودکار از سرور سازنده انجام می‌شود."
 
 HOST_MODE_OK = "✅ هاست اشتراکی (آپدیت مستقیم HTTPS بدون ترمینال)"
 SOURCE_GH_PUBLIC = "گیت‌هاب (پابلیک: <code>{repo}@{branch}</code>)"

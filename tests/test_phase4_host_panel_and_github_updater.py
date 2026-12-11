@@ -466,3 +466,51 @@ async def test_admin_home_environment_aware_and_host_panel_actions(admin, tg, ap
     del_reqs = [r for r in mock_session.requests if isinstance(r, DeleteWebhook)]
     assert len(del_reqs) == 1
     assert "وب‌هوک تلگرام پاک شد" in admin.screen_with(t_hp.BTN_DEL_WH).text
+
+
+async def test_customer_hides_github_settings_and_cpanel_vendor_builds_host_package(admin, app, session, tmp_path):
+    # Customer host install (no vendor signing key) must NOT expose GitHub settings UI
+    cpanel_dir = tmp_path / "cpanel_src"
+    (cpanel_dir / "app").mkdir(parents=True)
+    (cpanel_dir / "app" / "wsgi.py").write_text("application = None\n", encoding="utf-8")
+    (cpanel_dir / "app" / "main.py").write_text("X = 1\n", encoding="utf-8")
+
+    # cPanel vendor without docker-compose.yml can still build host update tarballs (source .py preserved)
+    from app.services import botlicense as bl, licserver
+    from tests.conftest import ADMIN_ID, TEST_SIGNING_KEY
+
+    pkg = licserver.build_package(cpanel_dir, protect=False)
+    with tarfile.open(fileobj=io.BytesIO(pkg.data), mode="r:gz") as tf:
+        assert "SpeedVipBot/app/main.py" in tf.getnames()
+
+    app.config = app.config.model_copy(
+        update={
+            "infra_mode": "host",
+            "run_mode": "webhook",
+            "license_signing_key": None,
+            "license_server": None,
+            "source_dir": str(cpanel_dir),
+        }
+    )
+    bot_id = int(app.config.bot_token.get_secret_value().split(":", 1)[0])
+    code_str, _ = bl.sign_license(TEST_SIGNING_KEY, bot_id=bot_id, days=30, deadline_days=7)
+    await bl.activate(app, session, code_str, user_id=ADMIN_ID)
+    await session.commit()
+    import time
+
+    await app.settings.set(K.BOT_LICENSE_VERIFIED_AT, int(time.time()))
+    app.config = app.config.model_copy(update={"license_server": "https://vendor.example.com/license"})
+    assert (await bl.status(app, fresh=True)).active
+
+    await admin.click_data(AdminCB(section="host_panel"))
+    hp_labels = {b.text for row in admin.screen().markup.inline_keyboard for b in row}
+    assert t_hp.BTN_GO_UPDATER_PKG in hp_labels
+    assert t_hp.BTN_GO_UPDATER not in hp_labels
+
+    await admin.click_data(UpCB(action="home"))
+    up_labels = {b.text for row in admin.screen().markup.inline_keyboard for b in row}
+    assert t_up.BTN_UP_GITHUB not in up_labels
+    assert t_up.BTN_UP_SERVER in up_labels
+
+    await admin.click_data(UpCB(action="gh"))
+    assert admin.alerts() and t_up.GH_VENDOR_ONLY in admin.alerts()[-1]

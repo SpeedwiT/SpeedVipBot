@@ -160,8 +160,8 @@ def _compiled_payload(source: Path, rel: Path) -> tuple[Path, bytes] | None:
 
 def build_package(source: Path, *, protect: bool = True) -> Package:
     files = source_files(source)
-    if not any(str(f) == "docker-compose.yml" for f in files):
-        raise FileNotFoundError("docker-compose.yml is missing from the source directory")
+    if not any(str(f) in ("docker-compose.yml", "app/wsgi.py", "app/main.py") for f in files):
+        raise FileNotFoundError("application entrypoint is missing from the source directory")
     build = build_id(source, files)
     buffer = io.BytesIO()
     now = int(time.time())
@@ -191,15 +191,16 @@ def build_package(source: Path, *, protect: bool = True) -> Package:
     return Package(build=build, data=buffer.getvalue(), at=time.monotonic())
 
 
-_packages: dict[str, Package] = {}
+_packages: dict[tuple[str, bool], Package] = {}
 
 
-def current_package(source: Path) -> Package:
-    cached = _packages.get(str(source))
+def current_package(source: Path, *, protect: bool = True) -> Package:
+    key = (str(source), bool(protect))
+    cached = _packages.get(key)
     if cached is not None and time.monotonic() - cached.at < PACKAGE_TTL and cached.build == build_id(source):
         return cached
-    package = build_package(source)
-    _packages[str(source)] = package
+    package = build_package(source, protect=protect)
+    _packages[key] = package
     return package
 
 
@@ -346,8 +347,9 @@ async def package(request: web.Request, app: App, data: dict[str, Any]) -> web.S
     problem = _usable(code, item, None)
     if problem:
         return _error(problem)
+    target = str(data.get("target") or "").strip().lower()
     try:
-        pkg = current_package(_source(app))
+        pkg = current_package(_source(app), protect=(target != "host"))
     except (OSError, FileNotFoundError) as exc:
         logger.error("Could not build the install package: %s", exc)
         return _error("no_source", 503)

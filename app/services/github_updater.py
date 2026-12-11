@@ -581,7 +581,7 @@ async def install_host_update(
         last_err = ""
         for srv in servers:
             try:
-                status, body, hdrs = await _http_post_bytes(client, f"{srv}/api/v1/package", {"code": code})
+                status, body, hdrs = await _http_post_bytes(client, f"{srv}/api/v1/package", {"code": code, "target": "host"})
             except Exception as exc:
                 last_err = type(exc).__name__
                 continue
