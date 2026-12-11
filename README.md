@@ -2,13 +2,13 @@
 
 ربات فروشگاهی حرفه‌ای تلگرام برای فروش **کانفیگ VPN، سرور مجازی (VPS)، دامنه و پنل نمایندگی** — با تحویل خودکار، کیف پول و درگاه پرداخت، پشتیبانی تیکتی و هوش مصنوعی، و یک پنل مدیریت کامل و مرحله‌به‌مرحله داخل خود تلگرام.
 
-همه‌چیز داخل تلگرام انجام می‌شود (بدون نیاز به دانش فنی سرور). متن‌های ربات فارسی، روان و حرفه‌ای هستند و از هر دو محیط **سرور لینوکس/Docker (`speediT`)** و **هاست اشتراکی cPanel / DirectAdmin (بدون ترمینال)** به‌صورت کامل پشتیبانی می‌شود.
+همه‌چیز داخل تلگرام انجام می‌شود (بدون نیاز به دانش فنی سرور). متن‌های ربات فارسی، روان و حرفه‌ای هستند و از هر دو محیط **سرور لینوکس/Docker (`SpeediT`)** و **هاست اشتراکی cPanel / DirectAdmin (بدون ترمینال)** به‌صورت کامل پشتیبانی می‌شود.
 
 - **نصب روی سرور لینوکس / VPS** با یک خط دستور روی Ubuntu (Docker Compose + PostgreSQL + Redis)
 - **نصب صفر-ترمینال روی هاست اشتراکی (cPanel / DirectAdmin)**: پکیج آماده `SpeediT-Host.zip`، ویزارد مرورگر `/setup`، تشخیص خودکار دیتابیس (`PostgreSQL` یا `SQLite`) و کش (`Redis` یا `DbRedis`)، Webhook و HTTP Cron یک‌دقیقه‌ای — [راهنمای کامل هاست اشتراکی](docs/CPANEL_HOST_INSTALL.md)
 - **مهاجرت دوطرفه و آنی (هاست ⇄ لینوکس)**: انتقال کامل کاربران، پنل‌ها، سرویس‌ها و رمزهای دیتابیس با فایل بکاپ یکپارچه `.tar.gz` بدون نیاز به ترمینال
 - **آپدیت مستقیم HTTPS از گیت‌هاب (مخازن Private و Public)** و مدیریت کامل وب‌هوک و Cron از داخل پنل مدیریت ربات
-- مدیریت سرور لینوکس با منوی عددی (`speediT` / `kara`): وضعیت، بکاپ و بازگردانی، آپدیت امن، لاگ زنده، تنظیمات
+- مدیریت سرور لینوکس با منوی عددی (`SpeediT`): وضعیت، بکاپ و بازگردانی، آپدیت امن، لاگ زنده، تنظیمات
 
 ---
 
@@ -21,7 +21,7 @@
 - [راه‌اندازی اولیه در پنل مدیریت](#راهاندازی-اولیه-در-پنل-مدیریت)
 - [ایموجی پریمیوم](#ایموجی-پریمیوم)
 - [پشتیبانی هوشمند (OpenRouter)](#پشتیبانی-هوشمند-openrouter)
-- [ابزار مدیریت سرور `kara`](#ابزار-مدیریت-سرور-kara)
+- [ابزار مدیریت سرور `SpeediT`](#ابزار-مدیریت-سرور-speedit)
 - [بکاپ، بازگردانی و انتقال به سرور جدید](#بکاپ-بازگردانی-و-انتقال-به-سرور-جدید)
 - [آپدیت](#آپدیت)
 - [رفع اشکال](#رفع-اشکال)
@@ -145,7 +145,7 @@ curl -fsSL https://raw.githubusercontent.com/SpeedwiT/SpeedVipBot/HEAD/install.s
 4. دریافت کد در `/opt/SpeedVipBot`
 5. ساخت فایل تنظیمات `.env`: پرسیدن **توکن ربات** (و بررسی آن با تلگرام)، **آیدی ادمین‌ها** و کلید اختیاری **OpenRouter**؛ رمزهای دیتابیس و Redis و کلید رمزنگاری به‌صورت تصادفی ساخته می‌شوند
 6. ساخت و اجرای کانتینرها، اجرای مایگریشن دیتابیس و اطمینان از بالا آمدن ربات
-7. نصب دستور `kara`
+7. نصب دستور `SpeediT`
 
 اجرای دوباره نصب‌کننده **بی‌خطر است**: کد را به‌روز می‌کند و رمزها و کلیدهای موجود را **هرگز** تغییر نمی‌دهد.
 
@@ -200,8 +200,8 @@ curl -fsSL https://raw.githubusercontent.com/SpeedwiT/SpeedVipBot/HEAD/install.s
 ## پشتیبانی هوشمند (OpenRouter)
 
 1. در [openrouter.ai/keys](https://openrouter.ai/keys) یک کلید بسازید و حساب را شارژ کنید.
-2. کلید را هنگام نصب وارد کنید، یا بعداً: `kara` ← `5) Settings` ← `3) Change AI key`.
-3. مدل پیش‌فرض `openrouter/auto` است؛ برای تغییر: `kara` ← `5) Settings` ← `4) Change AI model` (مثلاً `openai/gpt-4o-mini`).
+2. کلید را هنگام نصب وارد کنید، یا بعداً: `SpeediT` ← `5) Settings` ← `3) Change AI key`.
+3. مدل پیش‌فرض `openrouter/auto` است؛ برای تغییر: `SpeediT` ← `5) Settings` ← `4) Change AI model` (مثلاً `openai/gpt-4o-mini`).
 4. در پنل مدیریت ← «هوش مصنوعی»: روشن/خاموش، سقف روزانه هر کاربر، دانش اضافه و تست.
 5. **بدون ترمینال**: کلید API، مدل و آدرس API را می‌توانید مستقیم در «پنل مدیریت ← هوش مصنوعی» با دکمه‌های «کلید API 🔑»، «مدل 🧠» و «آدرس API 🌐» ثبت کنید (کلید بررسی و رمزنگاری‌شده ذخیره می‌شود و بر مقدار `.env` اولویت دارد).
 
@@ -209,12 +209,12 @@ curl -fsSL https://raw.githubusercontent.com/SpeedwiT/SpeedVipBot/HEAD/install.s
 
 ---
 
-## ابزار مدیریت سرور `kara`
+## ابزار مدیریت سرور `SpeediT`
 
 بعد از نصب، روی سرور فقط بنویسید:
 
 ```bash
-kara
+SpeediT
 ```
 
 ```
@@ -229,7 +229,7 @@ SpeedVipBot control panel (v1.0.0)
  0) Exit
 ```
 
-همه منوها عددی هستند و هر زیرمنو گزینه `0) Back` دارد. منو در ترمینال **رنگی** است (اعداد، عنوان‌ها و پیام‌ها) و لوگوی متحرک و انیمیشن «در حال انجام» دارد؛ برای خاموش کردن انیمیشن: `VIPBOT_NO_ANIMATION=1 kara` و برای خاموش کردن رنگ‌ها: `NO_COLOR=1 kara`.
+همه منوها عددی هستند و هر زیرمنو گزینه `0) Back` دارد. منو در ترمینال **رنگی** است (اعداد، عنوان‌ها و پیام‌ها) و لوگوی متحرک و انیمیشن «در حال انجام» دارد؛ برای خاموش کردن انیمیشن: `VIPBOT_NO_ANIMATION=1 SpeediT` و برای خاموش کردن رنگ‌ها: `NO_COLOR=1 SpeediT`.
 
 | گزینه | کار |
 |---|---|
@@ -238,21 +238,21 @@ SpeedVipBot control panel (v1.0.0)
 | **Update Bot** | آپدیت کامل و امن با بکاپ قبل از آپدیت و برگشت خودکار در صورت خطا |
 | **Live Logs** | لاگ زنده ربات، ورکر، همه سرویس‌ها، PostgreSQL، Redis یا مایگریشن‌ها (`Ctrl+C` برای برگشت به منو) |
 | **Settings** | تغییر توکن ربات، آیدی ادمین‌ها، کلید و مدل هوش مصنوعی، منطقه زمانی و نمایش تنظیمات (رمزها مخفی) — بعد از هر تغییر، ربات و ورکر **خودکار** ری‌استارت می‌شوند |
-| **Restart Bot** | ری‌استارت ربات و ورکر (همان `kara restart`) و بررسی بالا آمدن دوباره ربات |
+| **Restart Bot** | ری‌استارت ربات و ورکر (همان `SpeediT restart`) و بررسی بالا آمدن دوباره ربات |
 | **Uninstall** | حذف کامل (با امکان نگه‌داشتن بکاپ‌ها در `/root/speedvipbot-backups`) |
 
 دستورهای مستقیم (برای اسکریپت و cron):
 
 ```bash
-kara status                   # health report
-kara backup                   # create a backup
-kara backup send              # create a backup and send it to Telegram
-kara restore <file> [--yes]   # restore a backup (name in backups/ or a path)
-kara import <path|url>        # add a backup file
-kara update [--yes]           # update to the latest version
-kara logs bot                 # follow logs: bot | worker | postgres | redis | migrate | all
-kara restart                  # recreate bot + worker (applies .env changes)
-kara version
+SpeediT status                   # health report
+SpeediT backup                   # create a backup
+SpeediT backup send              # create a backup and send it to Telegram
+SpeediT restore <file> [--yes]   # restore a backup (name in backups/ or a path)
+SpeediT import <path|url>        # add a backup file
+SpeediT update [--yes]           # update to the latest version
+SpeediT logs bot                 # follow logs: bot | worker | postgres | redis | migrate | all
+SpeediT restart                  # recreate bot + worker (applies .env changes)
+SpeediT version
 ```
 
 فایل تنظیمات در `/opt/SpeedVipBot/.env` (دسترسی 600) است. تنظیمات فروشگاه (قیمت‌ها، کارت‌ها، درگاه‌ها، کانال‌ها و…) در پنل مدیریت ربات ذخیره می‌شوند، نه در این فایل.
@@ -261,9 +261,9 @@ kara version
 
 ## بکاپ، بازگردانی و انتقال به سرور جدید
 
-بکاپ‌ها یک فرمت واحد دارند (`speedvipbot-backup-YYYYmmdd-HHMMSS.tar.gz`) و در پوشه `/opt/SpeedVipBot/backups` ذخیره می‌شوند. بکاپی که داخل ربات، به‌صورت خودکار یا با `kara` ساخته شود، همه‌جا قابل استفاده است. هر بکاپ شامل همه داده‌ها و کلید رمزنگاری است؛ پس **فایل بکاپ محرمانه است** و نباید با کسی به اشتراک گذاشته شود.
+بکاپ‌ها یک فرمت واحد دارند (`speedvipbot-backup-YYYYmmdd-HHMMSS.tar.gz`) و در پوشه `/opt/SpeedVipBot/backups` ذخیره می‌شوند. بکاپی که داخل ربات، به‌صورت خودکار یا با `SpeediT` ساخته شود، همه‌جا قابل استفاده است. هر بکاپ شامل همه داده‌ها و کلید رمزنگاری است؛ پس **فایل بکاپ محرمانه است** و نباید با کسی به اشتراک گذاشته شود.
 
-منوی `kara` ← `2) Backup & Restore`:
+منوی `SpeediT` ← `2) Backup & Restore`:
 
 ```
  1) Create backup now
@@ -285,8 +285,8 @@ kara version
 ```bash
 # on the new server: install, then import and restore the backup file
 bash <(curl -fsSL https://raw.githubusercontent.com/SpeedwiT/SpeedVipBot/HEAD/install.sh)
-kara import /root/speedvipbot-backup-20261020-100000.tar.gz
-kara restore speedvipbot-backup-20261020-100000.tar.gz
+SpeediT import /root/speedvipbot-backup-20261020-100000.tar.gz
+SpeediT restore speedvipbot-backup-20261020-100000.tar.gz
 ```
 
 رمزهای ذخیره‌شده (پسورد پنل‌ها، کلید درگاه‌ها و…) به‌طور خودکار با کلید سرور جدید بازرمزنگاری می‌شوند.
@@ -296,9 +296,9 @@ kara restore speedvipbot-backup-20261020-100000.tar.gz
 ## آپدیت
 
 ```bash
-kara            # then 3) Update Bot
+SpeediT            # then 3) Update Bot
 # or, unattended:
-kara update --yes
+SpeediT update --yes
 ```
 
 مراحل آپدیت:
@@ -308,16 +308,16 @@ kara update --yes
 3. تایید و **بکاپ خودکار قبل از آپدیت**
 4. دریافت کد (`git pull --ff-only`)، بیلد ایمیج، اجرای مایگریشن‌ها و بالا آوردن سرویس‌ها و صبر تا اجرای پایدار ربات و ورکر
 5. در صورت خطا: نمایش لاگ‌ها و امکان **برگشت به نسخه قبلی** (و در صورت اجرای مایگریشن، بازگردانی بکاپ قبل از آپدیت)
-6. پاک‌سازی ایمیج‌های قدیمی و اجرای دوباره `kara` با نسخه جدید
+6. پاک‌سازی ایمیج‌های قدیمی و اجرای دوباره `SpeediT` با نسخه جدید
 
 ---
 
 ## رفع اشکال
 
 **ربات جواب نمی‌دهد**
-- `kara` ← `1) System Status`: همه کانتینرها باید `running` باشند و ورکر `alive`.
-- `kara` ← `4) Live Logs` ← `1) Bot` و پیام خطا را بخوانید.
-- توکن اشتباه یا باطل‌شده: `kara` ← `5) Settings` ← `1) Change bot token`.
+- `SpeediT` ← `1) System Status`: همه کانتینرها باید `running` باشند و ورکر `alive`.
+- `SpeediT` ← `4) Live Logs` ← `1) Bot` و پیام خطا را بخوانید.
+- توکن اشتباه یا باطل‌شده: `SpeediT` ← `5) Settings` ← `1) Change bot token`.
 - سرور باید خارج از ایران باشد؛ تست: `curl -sI https://api.telegram.org`
 
 **Docker Hub مسدود است یا خطای `toomanyrequests` می‌دهد**
@@ -330,9 +330,9 @@ systemctl restart docker
 cd /opt/SpeedVipBot && docker compose up -d --build
 ```
 
-**تغییر توکن ربات** (مثلاً ساخت ربات جدید): `kara` ← `5) Settings` ← `1) Change bot token`. اطلاعات کاربران و سرویس‌ها حفظ می‌شود؛ کاربران فقط باید ربات جدید را `/start` کنند.
+**تغییر توکن ربات** (مثلاً ساخت ربات جدید): `SpeediT` ← `5) Settings` ← `1) Change bot token`. اطلاعات کاربران و سرویس‌ها حفظ می‌شود؛ کاربران فقط باید ربات جدید را `/start` کنند.
 
-**مایگریشن خطا داد**: `kara` ← `4) Live Logs` ← `6) Migrations`. در صورت نیاز آخرین بکاپ را بازگردانی کنید.
+**مایگریشن خطا داد**: `SpeediT` ← `4) Live Logs` ← `6) Migrations`. در صورت نیاز آخرین بکاپ را بازگردانی کنید.
 
 **هرگز `SECRET_KEY` را در `.env` تغییر ندهید**؛ رمزهای ذخیره‌شده در دیتابیس با آن رمزنگاری شده‌اند.
 
@@ -346,7 +346,7 @@ cd /opt/SpeedVipBot && docker compose up -d --build
 python3.12 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
 
-# local PostgreSQL (127.0.0.1:5433, user/password kara, database vipbot_test) and Redis (127.0.0.1:6380)
+# local PostgreSQL (127.0.0.1:5433, user/password vipbot, database vipbot_test) and Redis (127.0.0.1:6380)
 TEST_POSTGRES_DB=vipbot_test TEST_REDIS_DB=15 .venv/bin/python -m pytest -q
 
 # server tools only (stub docker/curl, no real Docker needed)

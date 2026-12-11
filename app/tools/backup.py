@@ -1,4 +1,4 @@
-"""Backup command-line tool (English output), used by the `kara` server CLI.
+"""Backup command-line tool (English output), used by the `SpeediT` server CLI.
 
     python -m app.tools.backup create [--source cli] [--send]   last line: "OK <absolute path> <size bytes>"
     python -m app.tools.backup list                             "name<TAB>size<TAB>created_iso", newest first

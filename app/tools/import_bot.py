@@ -4,7 +4,7 @@
 
 `<file>` is a plain PostgreSQL dump (`*.sql`, the COPY form) or a SQLite file (`*.db`/`*.sqlite3`).
 A custom-format PostgreSQL dump (`*.dump`, found inside the source's `*.tar.gz`) is converted to
-plain SQL by the `kara import-bot` server command before it is passed here (the bot image ships no
+plain SQL by the `SpeediT import-bot` server command before it is passed here (the bot image ships no
 pg client). `--dry-run` parses and reports the counts without writing anything.
 
 Exit codes: 0 success, 1 error, 2 unrecognised/unsupported backup.

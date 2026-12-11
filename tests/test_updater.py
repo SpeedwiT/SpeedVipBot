@@ -1,4 +1,4 @@
-"""In-bot updater: requests to `kara agent`, the admin screen and the result message after an update."""
+"""In-bot updater: requests to `SpeediT agent`, the admin screen and the result message after an update."""
 
 from __future__ import annotations
 

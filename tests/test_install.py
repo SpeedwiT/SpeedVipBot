@@ -30,7 +30,7 @@ EXAMPLE_KEYS = [line.split("=", 1)[0] for line in (ROOT / ".env.example").read_t
 def source_repo(tmp_path_factory: pytest.TempPathFactory) -> Path:
     src = tmp_path_factory.mktemp("src") / "SpeedVipBot"
     subprocess.run(["git", "clone", "-q", str(ROOT), str(src)], check=True)
-    for rel in ("install.sh", "scripts/kara", ".env.example", "docker-compose.yml", ".gitignore"):
+    for rel in ("install.sh", "scripts/SpeediT", ".env.example", "docker-compose.yml", ".gitignore"):
         (src / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, src / rel)
     git(src, "add", "-A")
@@ -103,8 +103,8 @@ def test_noninteractive_install_creates_a_complete_env(installer: Installer) -> 
     if os.geteuid() == 0:
         assert backups.stat().st_uid == 1000
 
-    link = installer.bin / "kara"
-    assert link.is_symlink() and link.resolve() == (installer.dir / "scripts" / "kara").resolve()
+    link = installer.bin / "SpeediT"
+    assert link.is_symlink() and link.resolve() == (installer.dir / "scripts" / "SpeediT").resolve()
     assert os.access(link, os.X_OK)
 
     apt = (installer.state / "apt-get.log").read_text()
@@ -237,7 +237,7 @@ def test_start_failure_shows_the_logs(installer: Installer) -> None:
     assert result.returncode == 1
     assert ["logs", "--no-color", "--tail=60", "migrate", "bot"] in installer.compose()
     assert "Common causes" in result.stdout
-    assert (installer.bin / "kara").is_symlink()  # the CLI is installed before the start
+    assert (installer.bin / "SpeediT").is_symlink()  # the CLI is installed before the start
 
 
 def test_crashing_bot_is_reported(installer: Installer) -> None:

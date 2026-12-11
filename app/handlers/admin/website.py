@@ -7,7 +7,7 @@ Manage the SpeedShop website from inside the bot:
   when it is not, see how to obtain a license and reach the seller.
 
 The website process is independent; this screen only reads/writes shared settings, which the website and
-the `kara web` CLI both use.
+the `SpeediT web` CLI both use.
 """
 
 from __future__ import annotations
@@ -440,7 +440,7 @@ async def msg_google_secret(message: Message, app: App, state: FSMContext) -> No
     await show_home(message, app, t.GOOGLE_SAVED)
 
 
-# -------------------------------------------------- deploy controls (run `kara web` on the host)
+# -------------------------------------------------- deploy controls (run `SpeediT web` on the host)
 
 def _web_send(app: App, cmd: str, arg: str = "", token: str = "") -> bool:
     if not updater.agent_installed(app):

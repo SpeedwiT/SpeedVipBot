@@ -58,7 +58,7 @@ systemctl restart speedvipbot-host-bot speedvipbot-host-worker
 ۱) روی **سرور داکری** (جایی که الان ربات اجراست) یک بکاپ کامل بگیر:
 
 ```bash
-kara backup
+SpeediT backup
 # فایل در پوشهٔ backups/ ساخته می‌شود: speedvipbot-backup-YYYYMMDD-HHMMSS.tar.gz
 ```
 

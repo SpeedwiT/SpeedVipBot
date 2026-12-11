@@ -1,7 +1,7 @@
 """Background worker entry point: `python -m app.worker`.
 
 Runs queued and scheduled jobs (arq): broadcasts, payment checks, VPN usage sync and expiry
-reminders. The heartbeat lets the `kara` CLI report whether the worker is alive.
+reminders. The heartbeat lets the `SpeediT` CLI report whether the worker is alive.
 """
 
 from __future__ import annotations

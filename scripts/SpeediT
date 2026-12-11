@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# kara - SpeedVipBot server control panel.
+# SpeediT - SpeedVipBot server control panel.
 #
 # Interactive, numeric, hierarchical menu for the Docker deployment of SpeedVipBot: status,
 # backup & restore (the app's own backup format, shared with the bot's admin panel), a complete and
 # safe update, live logs, settings (.env) and uninstall. Without arguments the menu opens; for
-# automation use a subcommand (see `kara help`).
+# automation use a subcommand (see `SpeediT help`).
 #
 # Environment:
 #   VIPBOT_DIR              project directory (default: the checkout this script lives in,
 #                           otherwise /opt/SpeedVipBot)
 #   NO_COLOR                set to disable colors
-#   VIPBOT_BIN_DIR          directory of the `kara` symlink (default /usr/local/bin)
+#   VIPBOT_BIN_DIR          directory of the `SpeediT` symlink (default /usr/local/bin)
 #   VIPBOT_BACKUP_KEEP_DIR  where Uninstall moves kept backups (default /root/speedvipbot-backups)
 #   VIPBOT_WAIT_TIMEOUT     seconds to wait for the containers after an update (default 120)
 #   VIPBOT_ALLOW_UNLICENSED=1  do not ask for the seller signing key during updates
@@ -21,7 +21,7 @@
 #   VIPBOT_WAIT_INTERVAL    seconds between container checks (default 3)
 
 if [ -z "${BASH_VERSINFO:-}" ] || [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
-  echo "kara needs bash 4 or newer." >&2
+  echo "SpeediT needs bash 4 or newer." >&2
   exit 1
 fi
 
@@ -43,7 +43,7 @@ readonly -a BACKUP_TOOL=(python -m app.tools.backup)
 
 INTERACTIVE=0
 ASSUME_YES=0
-# Set by `kara uninstall --keep-data` / `--delete-data`: whether the database and the
+# Set by `SpeediT uninstall --keep-data` / `--delete-data`: whether the database and the
 # backups survive the uninstall. Empty means the question is asked.
 KEEP_DATA=""
 PULL_BASE=""   # non-empty (set by `update --pull-base`) forces `docker compose build --pull`
@@ -323,7 +323,7 @@ git_commit() {
 
 preflight() {
   if [[ $EUID -ne 0 && ${VIPBOT_ALLOW_NONROOT:-0} != 1 ]]; then
-    die "Please run kara as root, for example: sudo kara"
+    die "Please run SpeediT as root, for example: sudo SpeediT"
   fi
   if [[ ! -f $DIR/docker-compose.yml ]]; then
     die "SpeedVipBot was not found in $DIR. Set VIPBOT_DIR to the installation directory or install it with install.sh."
@@ -348,7 +348,7 @@ show_containers() {
     if [[ -n $out ]]; then
       printf '%s\n' "$out" | indent
     else
-      info "  No containers. Start them with: kara restart"
+      info "  No containers. Start them with: SpeediT restart"
     fi
   else
     warn "Could not list the containers: ${out%%$'\n'*}"
@@ -361,11 +361,13 @@ show_failure_logs() {
 }
 
 install_cli_link() {
-  chmod +x -- "$DIR/scripts/kara" 2>/dev/null || true
-  if [[ -f $DIR/scripts/kara ]] && mkdir -p -- "$BIN_DIR" 2>/dev/null; then
-    ln -sfn -- "$DIR/scripts/kara" "$BIN_DIR/kara" 2>/dev/null || warn "Could not update $BIN_DIR/kara."
+  chmod +x -- "$DIR/scripts/SpeediT" 2>/dev/null || true
+  if [[ -f $DIR/scripts/SpeediT ]] && mkdir -p -- "$BIN_DIR" 2>/dev/null; then
+    ln -sfn -- "$DIR/scripts/SpeediT" "$BIN_DIR/SpeediT" 2>/dev/null || warn "Could not update $BIN_DIR/SpeediT."
     # The command used to be called `vipbot`; keep it as an alias.
-    ln -sfn -- "$DIR/scripts/kara" "$BIN_DIR/vipbot" 2>/dev/null || true
+    ln -sfn -- "$DIR/scripts/SpeediT" "$BIN_DIR/speediT" 2>/dev/null || true
+    ln -sfn -- "$DIR/scripts/SpeediT" "$BIN_DIR/vipbot" 2>/dev/null || true
+    rm -f -- "$BIN_DIR/kara" 2>/dev/null || true
   fi
   agent_setup >/dev/null 2>&1 || true
 }
@@ -555,7 +557,7 @@ package_update() {
       compose build || warn "The rebuild of the previous version failed."
       compose up -d --remove-orphans || warn "Starting the previous version failed."
       if [[ $migrations_changed == 1 && -n $backup ]]; then
-        warn "The update changed the database; if the bot misbehaves: kara restore $backup --yes"
+        warn "The update changed the database; if the bot misbehaves: SpeediT restore $backup --yes"
       fi
       ok "Rolled back to build $(current_build)."
     fi
@@ -574,7 +576,7 @@ package_update() {
 #
 # The bot's admin panel (in-bot updater, troubleshooting) writes control/request.json
 # ({"id", "action": check|update|restart, "target": worker|all});
-# systemd (a path unit) or cron runs `kara agent`, which answers in control/status.json.
+# systemd (a path unit) or cron runs `SpeediT agent`, which answers in control/status.json.
 
 CONTROL_DIR="$DIR/control"
 readonly AGENT_UNIT=speedvipbot-agent
@@ -715,7 +717,7 @@ action_agent() {
   esac
 }
 
-# agent_web ID CMD ARG -- run a `kara web` command requested from the bot admin panel.
+# agent_web ID CMD ARG -- run a `SpeediT web` command requested from the bot admin panel.
 # Only a safe allowlist of subcommands is accepted, and ARG is validated per command.
 agent_web() {
   local id=$1 cmd=$2 arg=$3 token=${4:-} out rc
@@ -1062,7 +1064,7 @@ managed_proxy_upstream() {
 managed_proxy_add() {
   local domain=$1 upstream=${2:-} scheme=${3:-http} safe out
   [[ $domain =~ ^[A-Za-z0-9.-]{3,253}$ ]] || die "Invalid domain: ${domain:-<none>}"
-  [[ -n $upstream ]] || die "Usage: kara proxy add <domain> <host:port|port> [http|https]"
+  [[ -n $upstream ]] || die "Usage: SpeediT proxy add <domain> <host:port|port> [http|https]"
   upstream=$(managed_proxy_upstream "$upstream")
   [[ $upstream =~ ^[A-Za-z0-9._-]+:[0-9]{2,5}$ ]] || die "Invalid upstream: use host:port or a port number."
   [[ $scheme == https ]] || scheme=http
@@ -1080,7 +1082,7 @@ managed_proxy_add() {
 # managed_proxy_rm DOMAIN -- remove an extra route.
 managed_proxy_rm() {
   local domain=${1:-} safe
-  [[ -n $domain ]] || die "Usage: kara proxy rm <domain>"
+  [[ -n $domain ]] || die "Usage: SpeediT proxy rm <domain>"
   safe=$(printf '%s' "$domain" | tr -c 'A-Za-z0-9.-' '_')
   rm -f -- "$MANAGED_PROXY_DIR/sites/xtra-$safe.proxy"
   managed_proxy_sync >/dev/null 2>&1 || true
@@ -1095,7 +1097,7 @@ managed_proxy_list() {
     domain=$(sed -n 1p -- "$f"); scheme=$(sed -n 2p -- "$f"); upstream=$(sed -n 3p -- "$f")
     printf '  %s  ->  %s://%s\n' "$domain" "$scheme" "$upstream"; found=1
   done
-  [[ $found == 1 ]] || info "No extra proxy routes yet. Add one with: kara proxy add <domain> <host:port> [http|https]"
+  [[ $found == 1 ]] || info "No extra proxy routes yet. Add one with: SpeediT proxy add <domain> <host:port> [http|https]"
 }
 
 # managed_web_up slug -- run (or refresh) the tenant's own web container, joined to BOTH the
@@ -1291,7 +1293,7 @@ Description=SpeedVipBot updater agent (requests from the bot's admin panel)
 
 [Service]
 Type=oneshot
-ExecStart=$BIN_DIR/kara agent
+ExecStart=$BIN_DIR/SpeediT agent
 TimeoutStartSec=3600
 EOF
     cat >"/etc/systemd/system/$AGENT_UNIT.path" <<EOF
@@ -1322,7 +1324,7 @@ WantedBy=timers.target
 EOF
     systemctl enable --now "$AGENT_UNIT.timer" >/dev/null 2>&1
   else
-    printf '* * * * * root %s agent >/dev/null 2>&1\n' "$BIN_DIR/kara" >"/etc/cron.d/$AGENT_UNIT"
+    printf '* * * * * root %s agent >/dev/null 2>&1\n' "$BIN_DIR/SpeediT" >"/etc/cron.d/$AGENT_UNIT"
   fi
   printf '{"installed":true,"at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$CONTROL_DIR/agent.json"
   chown "$APP_UID:$APP_UID" -- "$CONTROL_DIR/agent.json" 2>/dev/null || true
@@ -1370,7 +1372,7 @@ configure_license_server() {
   save_setting LICENSE_PUBLIC_URL "${url%/}"
   save_setting LICENSE_SERVER_PORT "$port"
   cat >"$DIR/docker-compose.license.yml" <<EOF
-# Seller only: publishes the license server; customers install from it (kara -> Settings changes it).
+# Seller only: publishes the license server; customers install from it (SpeediT -> Settings changes it).
 services:
   bot:
     ports:
@@ -1507,8 +1509,8 @@ mask_token() {
   fi
 }
 
-pg_user() { env_get POSTGRES_USER kara; }
-pg_db() { env_get POSTGRES_DB kara; }
+pg_user() { env_get POSTGRES_USER vipbot; }
+pg_db() { env_get POSTGRES_DB vipbot; }
 
 # ----------------------------------------------------------------------------- HTTP / Telegram
 
@@ -1733,7 +1735,7 @@ worker_heartbeat() {
   if [[ -n $password ]]; then
     cli+=(-a "$password")
   fi
-  cli+=(-n 1 GET kara:worker:heartbeat)
+  cli+=(-n 1 GET vipbot:worker:heartbeat)
   if ! out=$(compose exec -T redis "${cli[@]}" 2>/dev/null); then
     printf 'unknown (Redis is not reachable)\n'
     return 0
@@ -1817,7 +1819,7 @@ action_status() {
   if ((${#BACKUPS[@]} > 0)); then
     kv "Backups" "${#BACKUPS[@]} (latest: $(basename -- "${BACKUPS[0]}"))"
   else
-    kv "Backups" "none yet (kara -> Backup & Restore)"
+    kv "Backups" "none yet (SpeediT -> Backup & Restore)"
   fi
   kv "Directory" "$DIR"
   pause
@@ -1896,7 +1898,7 @@ convert_pg_dump() {  # convert_pg_dump <dump> <out.sql>
 
 action_import_bot() {
   local src=${1:-}
-  [[ -n $src ]] || die "Usage: kara import-bot <backup.tar.gz | .dump | .sql | .sqlite3>"
+  [[ -n $src ]] || die "Usage: SpeediT import-bot <backup.tar.gz | .dump | .sql | .sqlite3>"
   [[ -f $src ]] || die "File not found: $src"
   require_docker
   ensure_backup_dir
@@ -1949,7 +1951,7 @@ tool_create() {
   info "Creating a backup (this can take a while for a big database) ..."
   if ! backup_tool create --source cli "$@" | tee "$out" | sed '/^OK /d'; then
     rm -f -- "$out"
-    err "Creating the backup failed. Check that the bot is installed correctly (kara -> System Status)."
+    err "Creating the backup failed. Check that the bot is installed correctly (SpeediT -> System Status)."
     return 1
   fi
   line=$(grep -E '^OK ' "$out" | tail -n 1) || line=""
@@ -2097,7 +2099,7 @@ restore_core() {
   if compose up -d bot worker; then
     ok "The bot and the worker were started."
   else
-    err "Could not start the bot/worker. Check: kara -> Live Logs."
+    err "Could not start the bot/worker. Check: SpeediT -> Live Logs."
   fi
   show_containers
   ((restored == 1))
@@ -2465,7 +2467,7 @@ resolve_backup_arg() {
     return 0
   fi
   if [[ ! -f $arg ]]; then
-    die "Backup not found: $arg (give a file name from 'kara backup list' style output or a path)."
+    die "Backup not found: $arg (give a file name from 'SpeediT backup list' style output or a path)."
   fi
   real=$(readlink -f -- "$arg")
   backups_real=$(readlink -f -- "$BACKUP_DIR" 2>/dev/null) || backups_real=""
@@ -2521,7 +2523,7 @@ deploy_stack() {
   info "Building the Docker image (this can take a few minutes) ..."
   # No --pull on routine rebuilds: Docker still pulls any missing base image, but it does not
   # re-download base images that are already present, so updates are much faster. Refresh the
-  # base images deliberately with: kara update --pull-base  (or `docker compose build --pull`).
+  # base images deliberately with: SpeediT update --pull-base  (or `docker compose build --pull`).
   if ! compose build ${PULL_BASE:+--pull}; then
     err "The Docker build failed (see the output above)."
     return 1
@@ -2552,7 +2554,7 @@ rollback() {
     warn "The update changed the database structure, and its migrations may already have run."
     if [[ -n $backup && -f $BACKUP_DIR/$backup ]]; then
       if [[ $ASSUME_YES == 1 ]]; then
-        warn "If the bot misbehaves, restore the pre-update backup: kara restore $backup --yes"
+        warn "If the bot misbehaves, restore the pre-update backup: SpeediT restore $backup --yes"
       elif confirm "Restore the pre-update backup $backup (data changes since the update started are lost)?" \
         "Restore the pre-update backup" "No"; then
         restore_core "$BACKUP_DIR/$backup" || true
@@ -2591,7 +2593,7 @@ action_update() {
       return $?
     fi
     if [[ -z $(env_get GITHUB_TOKEN 2>/dev/null) ]]; then
-      die "Could not download updates (git fetch failed). If your GitHub repository is PRIVATE, add a token to .env: GITHUB_TOKEN=ghp_xxx (a classic/fine-grained token with repo read access), then run 'kara update' again. (Customers instead re-run the install command to update from the license server.)"
+      die "Could not download updates (git fetch failed). If your GitHub repository is PRIVATE, add a token to .env: GITHUB_TOKEN=ghp_xxx (a classic/fine-grained token with repo read access), then run 'SpeediT update' again. (Customers instead re-run the install command to update from the license server.)"
     fi
     die "Could not download updates. Check the server's internet connection and the GITHUB_TOKEN in .env, then try again."
   fi
@@ -2636,8 +2638,8 @@ action_update() {
     fi
     case $CHOICE in
       1)
-        g -c user.name=kara -c user.email=kara@localhost stash push --quiet \
-          -m "kara update $(date +%Y%m%d-%H%M%S)" || die "git stash failed."
+        g -c user.name=SpeediT -c user.email=speedit@localhost stash push --quiet \
+          -m "SpeediT update $(date +%Y%m%d-%H%M%S)" || die "git stash failed."
         ok "Local changes stashed (bring them back with: git -C $DIR stash pop)."
         ;;
       2)
@@ -2672,7 +2674,7 @@ action_update() {
     fi
     warn "The local history has diverged from $upstream (commits were made on this server)."
     if [[ $ASSUME_YES == 1 ]]; then
-      die "Run 'kara' -> Update Bot interactively to reset to $upstream."
+      die "Run 'SpeediT' -> Update Bot interactively to reset to $upstream."
     fi
     menu "How do you want to continue?" "1) Reset to $upstream (local commits are dropped)" "0) Cancel"
     if [[ $CHOICE != 1 ]]; then
@@ -2693,15 +2695,15 @@ action_update() {
       "Roll back to the previous version" "Keep the new version"; then
       rollback "$current_full" "$migrations_changed" "$backup"
     else
-      warn "The new version was kept. Check: kara -> Live Logs."
+      warn "The new version was kept. Check: SpeediT -> Live Logs."
     fi
     return 1
   fi
 
   # The website is a separate image from the bot, so refresh it too when it is installed —
-  # otherwise site code/design changes would not appear after `kara update`.
+  # otherwise site code/design changes would not appear after `SpeediT update`.
   if web_is_installed; then
-    web_refresh || warn "The bot updated, but the website image did not refresh. Run: kara web up"
+    web_refresh || warn "The bot updated, but the website image did not refresh. Run: SpeediT web up"
   fi
 
   docker image prune -f >/dev/null 2>&1 || true
@@ -2761,7 +2763,7 @@ apply_settings() {
   if compose up -d --force-recreate bot worker; then
     ok "Done. The bot and the worker were restarted with the new settings."
   else
-    err "Restarting the containers failed. Check: kara -> Live Logs -> Bot."
+    err "Restarting the containers failed. Check: SpeediT -> Live Logs -> Bot."
   fi
 }
 
@@ -3054,7 +3056,7 @@ This permanently removes:
     payments) and Redis
   - the SpeedVipBot Docker image
   - the project directory $DIR (code and the .env settings)
-  - the kara command ($BIN_DIR/kara)
+  - the SpeediT command ($BIN_DIR/SpeediT)
 Docker itself is not removed.
 EOF
   if ((ASSUME_YES != 1)); then
@@ -3120,17 +3122,11 @@ EOF
     ok "Backups kept in $KEEP_DIR"
   fi
 
-  if [[ -L $BIN_DIR/kara ]]; then
-    rm -f -- "$BIN_DIR/kara"
-  fi
-  # An install that predates the rename still has the old command name.
-  if [[ -L $BIN_DIR/vipbot ]]; then
-    rm -f -- "$BIN_DIR/vipbot"
-  fi
+  rm -f -- "$BIN_DIR/SpeediT" "$BIN_DIR/speediT" "$BIN_DIR/vipbot" "$BIN_DIR/kara" 2>/dev/null || true
   remove_project_dir || die "The project directory was not removed."
   ok "SpeedVipBot has been uninstalled."
   if ((keep == 1)); then
-    info "Your backups are in $KEEP_DIR (reinstall, then: kara -> Backup & Restore -> Import)."
+    info "Your backups are in $KEEP_DIR (reinstall, then: SpeediT -> Backup & Restore -> Import)."
   fi
   exit "$EXIT_QUIT"
 }
@@ -3156,9 +3152,9 @@ run_action() {
   case $rc in
     "$EXIT_EOF" | "$EXIT_QUIT") exit 0 ;;
     "$EXIT_REEXEC")
-      if [[ -f $DIR/scripts/kara ]]; then
-        info "Restarting kara with the updated version ..."
-        exec bash "$DIR/scripts/kara"
+      if [[ -f $DIR/scripts/SpeediT ]]; then
+        info "Restarting SpeediT with the updated version ..."
+        exec bash "$DIR/scripts/SpeediT"
       fi
       ;;
     130) printf '\n' && warn "Interrupted." ;;
@@ -3171,7 +3167,7 @@ action_restart() {
   require_docker
   agent_setup >/dev/null 2>&1 || true  # lets the bot's troubleshooting restart services by itself
   if ! spin "Restarting the bot and the worker" compose up -d --force-recreate bot worker; then
-    err "Restarting the containers failed. See: kara logs bot"
+    err "Restarting the containers failed. See: SpeediT logs bot"
     return 1
   fi
   local i
@@ -3182,7 +3178,7 @@ action_restart() {
     fi
     sleep 1
   done
-  warn "The bot container is not running yet. Check it with: kara logs bot"
+  warn "The bot container is not running yet. Check it with: SpeediT logs bot"
   return 1
 }
 
@@ -3399,7 +3395,7 @@ web_preflight() {
   elif [[ -n $public ]] && ! printf '%s\n' "$dns" | tr ' ' '\n' | grep -qx "$public"; then
     err "$domain points to $dns, but this server is $public."
     warn "Let's Encrypt checks the domain from the internet, so the certificate cannot be issued until the A record points here."
-    warn "If the domain is behind Cloudflare's proxy (orange cloud), turn the proxy off or use: kara web cf $domain"
+    warn "If the domain is behind Cloudflare's proxy (orange cloud), turn the proxy off or use: SpeediT web cf $domain"
     fatal=1
   else
     ok "DNS: $domain -> $dns${public:+ (this server)}"
@@ -3440,9 +3436,9 @@ web_cert_wait() {
       err "Port $https_port on this server is already used by another program (its certificate is for a different domain, not $domain)."
       warn "Another panel or web server — for example an x-ui / 3x-ui panel — is answering on https, so your site's certificate cannot be installed and visitors see that other program instead."
       warn "Fix it one of these ways:"
-      warn "  1. Free port $https_port (stop/move the other panel), then run: kara web domain $domain"
-      warn "  2. Keep the site on a different HTTPS port:                 kara web port <port>"
-      warn "  3. Use the portless Cloudflare tunnel (no ports needed):   kara web tunnel <cloudflared-token>"
+      warn "  1. Free port $https_port (stop/move the other panel), then run: SpeediT web domain $domain"
+      warn "  2. Keep the site on a different HTTPS port:                 SpeediT web port <port>"
+      warn "  3. Use the portless Cloudflare tunnel (no ports needed):   SpeediT web tunnel <cloudflared-token>"
       return 1
       ;;
     internal)
@@ -3462,8 +3458,8 @@ web_cert_wait() {
   warn "The usual causes are, in order:"
   warn "  1. $domain does not point to this server (check the A record)"
   warn "  2. ports 80 and 443 are blocked by a firewall or the hosting provider"
-  warn "  3. the domain is behind Cloudflare's proxy — turn it off, or use: kara web cf $domain"
-  warn "Full log: kara web logs caddy"
+  warn "  3. the domain is behind Cloudflare's proxy — turn it off, or use: SpeediT web cf $domain"
+  warn "Full log: SpeediT web logs caddy"
   return 1
 }
 
@@ -3500,7 +3496,7 @@ web_url() {
 }
 
 # True when the website has been installed on this server (a web container exists,
-# running or stopped, or a TLS mode was chosen). Used so `kara update` can refresh it too.
+# running or stopped, or a TLS mode was chosen). Used so `SpeediT update` can refresh it too.
 web_is_installed() {
   [[ -n $(env_get WEB_TLS_MODE "") ]] && return 0
   [[ -n $(web_compose ps -aq web 2>/dev/null) ]] && return 0
@@ -3529,24 +3525,24 @@ remove_orphan_containers() {
     --format '{{.Names}}' 2>/dev/null)"
 }
 
-# Rebuild and restart the website image, without touching the bot stack. Used by `kara update`
+# Rebuild and restart the website image, without touching the bot stack. Used by `SpeediT update`
 # so site code/design changes actually take effect (the website is a separate image from the bot).
 web_refresh() {
   require_docker
   info "Rebuilding the website image so the new site changes take effect ..."
   remove_orphan_containers
   if ! web_compose build web; then
-    warn "The website image could not be rebuilt. Rebuild it later with: kara web up"
+    warn "The website image could not be rebuilt. Rebuild it later with: SpeediT web up"
     return 1
   fi
   if ! web_compose up -d web; then
-    warn "The website container did not restart. Start it later with: kara web up"
+    warn "The website container did not restart. Start it later with: SpeediT web up"
     local port
     port=$(env_get WEB_PORT 8080)
     if port_in_use "$port"; then
       warn "Port $port is already in use by another program on this server."
       warn "Find it with: ss -ltnp | grep $port"
-      warn "Free the port, or choose another one with: kara web port <number>"
+      warn "Free the port, or choose another one with: SpeediT web port <number>"
     fi
     return 1
   fi
@@ -3571,8 +3567,8 @@ web_up() {
     err "Could not start the website."
     if [[ $(env_get WEB_TLS_MODE none) == none ]]; then
       warn "Port $port may already be in use. Pick a free port and try again:"
-      warn "  kara web port <number> && kara web up"
-      warn "Or use a domain (no host port needed): kara web domain <domain>"
+      warn "  SpeediT web port <number> && SpeediT web up"
+      warn "Or use a domain (no host port needed): SpeediT web domain <domain>"
     fi
     return 1
   fi
@@ -3586,16 +3582,16 @@ web_up() {
         err "Port $https_port (HTTPS) is already in use (e.g. by a VPN panel), so standard HTTPS cannot start."
         warn "Two ways to still get a valid certificate without freeing the port:"
         warn "  • DNS-01 (Let's Encrypt via Cloudflare DNS, serves on another port):"
-        warn "      kara web dns <domain> <cloudflare-api-token> [port]"
+        warn "      SpeediT web dns <domain> <cloudflare-api-token> [port]"
         warn "  • Cloudflare tunnel (no open ports at all):"
-        warn "      kara web cf <domain> [api-token]"
+        warn "      SpeediT web cf <domain> [api-token]"
         return 1
       fi
       if port_in_use "$(env_get HTTP_PORT 80)"; then
         info "Port 80 is busy; Caddy will obtain the certificate over TLS-ALPN on 443 (that is fine)."
       fi
       if ! web_compose up -d caddy; then
-        warn "Caddy (HTTPS) did not start. Check: kara web logs caddy"
+        warn "Caddy (HTTPS) did not start. Check: SpeediT web logs caddy"
         return 1
       fi
       # Starting Caddy is not the same as having a certificate. Say which one actually happened,
@@ -3613,13 +3609,13 @@ web_up() {
     dns)
       local cf_token; cf_token=$(env_get CF_API_TOKEN "")
       if [[ -z $cf_token ]]; then
-        err "No Cloudflare API token set. Run: kara web dns <domain> <token> [port]"
+        err "No Cloudflare API token set. Run: SpeediT web dns <domain> <token> [port]"
         return 1
       fi
       info "Building the DNS-capable certificate server (first time can take a couple of minutes)..."
       web_compose build caddy-dns || { warn "Could not build the DNS certificate server."; return 1; }
       if ! web_compose up -d caddy-dns; then
-        warn "The DNS certificate server did not start. Check: kara web logs caddy-dns"
+        warn "The DNS certificate server did not start. Check: SpeediT web logs caddy-dns"
         return 1
       fi
       local dns_domain; dns_domain=$(env_get SITE_DOMAIN "")
@@ -3662,7 +3658,7 @@ web_status() {
       local reason
       reason=$(web_cert_error)
       [[ -n $reason ]] && warn "Caddy says: $reason"
-      warn "Diagnose with: kara web cert"
+      warn "Diagnose with: SpeediT web cert"
     fi
   fi
 }
@@ -3679,7 +3675,7 @@ web_cert() {
   fi
   if [[ $mode != tls || -z $domain ]]; then
     info "No domain is set, so there is no certificate to check."
-    info "Set one with: kara web domain <your-domain>"
+    info "Set one with: SpeediT web domain <your-domain>"
     return 0
   fi
   web_preflight "$domain" || true
@@ -3688,7 +3684,7 @@ web_cert() {
 
 web_set_domain() {
   local domain=${1:-} email=${2:-}
-  [[ -n $domain ]] || die "Usage: kara web domain <domain> [acme-email]"
+  [[ -n $domain ]] || die "Usage: SpeediT web domain <domain> [acme-email]"
   domain=${domain#http://}
   domain=${domain#https://}
   domain=${domain%%/*}
@@ -3708,7 +3704,7 @@ web_set_domain() {
 # a Cloudflare HTTPS port). Behind Cloudflare's proxy the public still reaches it on 443.
 web_set_dns() {
   local domain=${1:-} token=${2:-} port=${3:-2083}
-  [[ -n $domain ]] || die "Usage: kara web dns <domain> <cloudflare-api-token> [port]"
+  [[ -n $domain ]] || die "Usage: SpeediT web dns <domain> <cloudflare-api-token> [port]"
   [[ -n $token ]] || die "A Cloudflare API token (DNS edit permission for the domain) is required."
   [[ $port =~ ^[0-9]{2,5}$ ]] || die "Port must be a number (try 2083, 2053, 2087, 2096, 8443, or 443)."
   domain=${domain#http://}; domain=${domain#https://}; domain=${domain%%/*}
@@ -3720,17 +3716,17 @@ web_set_dns() {
   ok "Domain set to $domain (HTTPS via DNS-01 on port $port — works even when 80/443 are busy)."
   info "Point $domain at this server. For a public :443, put it behind Cloudflare's proxy with"
   info "port $port as the origin, or open port $port and use https://$domain:$port directly."
-  info "Then run: kara web up"
+  info "Then run: SpeediT web up"
 }
 
 web_set_tunnel() {
   local token=${1:-}
-  [[ -n $token ]] || die "Usage: kara web tunnel <cloudflare-tunnel-token>"
+  [[ -n $token ]] || die "Usage: SpeediT web tunnel <cloudflare-tunnel-token>"
   env_set CF_TUNNEL_TOKEN "$token" || die "Could not write CF_TUNNEL_TOKEN to .env"
   env_set WEB_TLS_MODE tunnel || true
   ok "Cloudflare tunnel configured (no open ports, no local certificate)."
-  info "Set the tunnel's public hostname in the Cloudflare dashboard, then run: kara web up"
-  info "Also set the site address: kara web url https://your-domain"
+  info "Set the tunnel's public hostname in the Cloudflare dashboard, then run: SpeediT web up"
+  info "Also set the site address: SpeediT web url https://your-domain"
 }
 
 # cf_api METHOD PATH [json] -- call the Cloudflare API v4 with the stored API token.
@@ -3747,7 +3743,7 @@ cf_api() {
 # the website, create the DNS record and switch the site to tunnel mode. No open ports, no dashboard steps.
 web_set_cf() {
   local domain=${1:-} token=${2:-}
-  [[ -n $domain ]] || die "Usage: kara web cf <domain> [api-token]"
+  [[ -n $domain ]] || die "Usage: SpeediT web cf <domain> [api-token]"
   domain=${domain#http://}
   domain=${domain#https://}
   domain=${domain%%/*}
@@ -3831,10 +3827,10 @@ web_set_cf() {
 
 web_set_port() {
   local port=${1:-}
-  [[ $port =~ ^[0-9]+$ ]] || die "Usage: kara web port <number>"
+  [[ $port =~ ^[0-9]+$ ]] || die "Usage: SpeediT web port <number>"
   env_set WEB_PORT "$port" || die "Could not write WEB_PORT to .env"
   env_set WEB_TLS_MODE none || true
-  ok "Website port set to $port. Apply it with: kara web up"
+  ok "Website port set to $port. Apply it with: SpeediT web up"
 }
 
 action_web() {
@@ -3916,7 +3912,7 @@ action_app() {
   case ${1:-} in
     download) want_download=1 ;;
     "") ;;
-    *) die "Usage: kara app [download]" ;;
+    *) die "Usage: SpeediT app [download]" ;;
   esac
 
   section "The KARA app"
@@ -3934,7 +3930,7 @@ action_app() {
   ok "The newest version is $latest."
 
   if ((want_download == 0)); then
-    info "Download it with: kara app download"
+    info "Download it with: SpeediT app download"
     info "Or open this link on the phone: $(app_release_url)"
     return 0
   fi
@@ -3960,7 +3956,7 @@ kara_setup() {
   section "KARA settings"
   local -a args=("$@")
   if ((${#args[@]} == 0)); then
-    die "Usage: kara setup --api-base URL [--sms-provider ...] [--sms-api-key ...] ..."
+    die "Usage: SpeediT setup --api-base URL [--sms-provider ...] [--sms-api-key ...] ..."
   fi
   info "Writing the settings ..."
   if compose run --rm --no-deps -T --entrypoint python migrate -m app.tools.kara_setup "${args[@]}" </dev/null; then
@@ -3974,7 +3970,7 @@ usage() {
   cat <<EOF
 SpeedVipBot control panel (v$(bot_version))
 
-Usage: kara [command]
+Usage: SpeediT [command]
 
 Without a command the interactive menu opens.
 
@@ -4055,13 +4051,13 @@ main() {
       case ${1:-} in
         "" | create) tool_create || exit 1 ;;
         send | --send) tool_create --send || exit 1 ;;
-        *) die "Unknown option for backup: $1 (use: kara backup [send])" ;;
+        *) die "Unknown option for backup: $1 (use: SpeediT backup [send])" ;;
       esac
       ;;
     restore)
       preflight
       if [[ -z ${1:-} ]]; then
-        die "Usage: kara restore <file> [--yes]"
+        die "Usage: SpeediT restore <file> [--yes]"
       fi
       if [[ ${2:-} == --yes || ${2:-} == -y ]]; then
         ASSUME_YES=1
@@ -4072,14 +4068,14 @@ main() {
     import)
       preflight
       if [[ -z ${1:-} ]]; then
-        die "Usage: kara import <path|url>"
+        die "Usage: SpeediT import <path|url>"
       fi
       if [[ $1 =~ ^https?:// ]]; then
         import_url "$1" || exit $?
       else
         import_path "$1" || exit $?
       fi
-      info "Restore it with: kara restore $(basename -- "$IMPORTED")"
+      info "Restore it with: SpeediT restore $(basename -- "$IMPORTED")"
       ;;
     import-bot)
       preflight
@@ -4104,7 +4100,7 @@ main() {
           agent_setup
           ok "Updater agent installed (the bot's admin panel can check and install updates)."
           ;;
-        *) die "Usage: kara agent [setup]" ;;
+        *) die "Usage: SpeediT agent [setup]" ;;
       esac
       ;;
     logs)
@@ -4140,7 +4136,7 @@ main() {
         add) managed_proxy_add "$@" ;;
         rm | remove | del) managed_proxy_rm "$@" ;;
         list | ls) managed_proxy_list ;;
-        *) die "Usage: kara proxy [add <domain> <host:port> [http|https] | rm <domain> | list]" ;;
+        *) die "Usage: SpeediT proxy [add <domain> <host:port> [http|https] | rm <domain> | list]" ;;
       esac
       ;;
     version | -v | --version)

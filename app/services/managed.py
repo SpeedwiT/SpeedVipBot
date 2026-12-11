@@ -1,7 +1,7 @@
 """Managed hosting control plane (seller side).
 
 The seller's bot can't run Docker itself (it lives in a container), so — exactly like the in-bot
-updater — it talks to the host agent (`kara agent`) through the bind-mounted control directory:
+updater — it talks to the host agent (`SpeediT agent`) through the bind-mounted control directory:
 
     control/managed/jobs/<job>.json      a request the bot wrote (provision / start / stop / …)
     control/managed/results/<job>.json   the agent's outcome for that job

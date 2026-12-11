@@ -1,4 +1,4 @@
-"""In-bot updater (section='updater'): check for a new version and install it through `kara agent` on the
+"""In-bot updater (section='updater'): check for a new version and install it through `SpeediT agent` on the
 host (see app.services.updater). Only the super admins of .env and creators may use it."""
 
 from __future__ import annotations

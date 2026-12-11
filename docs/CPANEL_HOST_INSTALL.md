@@ -25,7 +25,7 @@
 | **دیتابیس** | PostgreSQL | **SQLite** (`data/speedit.db`) یا PostgreSQL | در صورت عدم اتصال Postgres خودکار **SQLite** انتخاب می‌شود |
 | **کش و FSM** | Redis | **`DbRedis` + `DbFSMStorage`** روی فایل مجزای SQLite | در صورت نبود Redis خودکار کش دیتابیسی فعال می‌شود |
 | **کارهای پس‌زمینه** | `arq` worker | **HTTP Cron** روی `/cron/tick?key=...` | اجرا از طریق Cron یک‌دقیقه‌ای هاست |
-| **آپدیت ربات** | `speediT agent` / Docker | **آپدیت مستقیم HTTPS** از گیت‌هاب یا سرور لایسنس | بدون نیاز به `git` و بدون SSH (ریلود خودکار Passenger) |
+| **آپدیت ربات** | `SpeediT agent` / Docker | **آپدیت مستقیم HTTPS** از گیت‌هاب یا سرور لایسنس | بدون نیاز به `git` و بدون SSH (ریلود خودکار Passenger) |
 
 ---
 
