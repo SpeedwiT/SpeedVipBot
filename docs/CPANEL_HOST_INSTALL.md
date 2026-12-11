@@ -43,7 +43,7 @@
    - **Python version**: نسخه `3.11` یا `3.12`
    - **Application root**: مسیر پوشه (`speedit`)
    - **Application URL**: دامنه یا ساب‌دامنه دارای **SSL فعال (HTTPS)** (مثلاً `bot.example.com`)
-   - **Application startup file**: `passenger_wsgi.py`
+   - **Application startup file**: `app/wsgi.py` *(مهم: در Setup Python App نباید `passenger_wsgi.py` را بنویسید، چون CloudLinux خودش یک فایل wrapper می‌سازد؛ نوشتن `app/wsgi.py` از حلقه جلوگیری می‌کند!)*
    - **Application Entry point**: `application`
 4. برنامه را Create کنید، سپس در همین صفحه بخش **Configuration files** فایل `requirements.txt` را اضافه کرده و دکمه **Run Pip Install** را بزنید (نیازی به ترمینال نیست).
 5. در مرورگر آدرس زیر را باز کنید:

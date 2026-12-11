@@ -7,7 +7,8 @@ invoices, card verification, reset, trace). The logic lives in app.services.diag
 from __future__ import annotations
 
 import contextlib
-from datetime import UTC, datetime
+from datetime import datetime, timezone
+UTC = timezone.utc
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest

@@ -239,10 +239,11 @@ async def test_webhook_and_mounted_license_endpoints_over_host_application(tmp_p
 
 
 def test_passenger_wsgi_bridge_unconfigured_and_health(tmp_path, monkeypatch):
+    import app.wsgi as wsgi_mod
     import passenger_wsgi
 
-    bridge = passenger_wsgi._RuntimeBridge()
-    monkeypatch.setattr(passenger_wsgi, "ROOT", tmp_path)
+    bridge = wsgi_mod._RuntimeBridge()
+    monkeypatch.setattr(wsgi_mod, "ROOT", tmp_path)
     monkeypatch.delenv("BOT_TOKEN", raising=False)
 
     statuses: list[str] = []
@@ -250,16 +251,16 @@ def test_passenger_wsgi_bridge_unconfigured_and_health(tmp_path, monkeypatch):
     def _start_resp(status, headers):
         statuses.append(status)
 
-    orig_bridge = passenger_wsgi._BRIDGE
-    monkeypatch.setattr(passenger_wsgi, "_BRIDGE", bridge)
+    orig_bridge = wsgi_mod._BRIDGE
+    monkeypatch.setattr(wsgi_mod, "_BRIDGE", bridge)
     try:
         out = passenger_wsgi.application({"REQUEST_METHOD": "GET", "PATH_INFO": "/setup"}, _start_resp)
         assert statuses[-1].startswith("200")
         assert "نصب هوشمند" in out[0].decode("utf-8")
 
-        out_other = passenger_wsgi.application({"REQUEST_METHOD": "GET", "PATH_INFO": "/other"}, _start_resp)
+        out_other = wsgi_mod.application({"REQUEST_METHOD": "GET", "PATH_INFO": "/other"}, _start_resp)
         assert statuses[-1].startswith("503")
         assert json.loads(out_other[0])["setup_required"] is True
     finally:
         bridge.shutdown()
-        monkeypatch.setattr(passenger_wsgi, "_BRIDGE", orig_bridge)
+        monkeypatch.setattr(wsgi_mod, "_BRIDGE", orig_bridge)

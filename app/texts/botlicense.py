@@ -475,7 +475,7 @@ HOST_DELIVERY = (
     "   • <b>Python version:</b> <code>3.11</code> یا <code>3.12</code>\n"
     "   • <b>Application root:</b> <code>speedit</code> (نام همان پوشه‌ای که ساختید)\n"
     "   • <b>Application URL:</b> دامنه یا ساب‌دامنه‌ی دارای SSL (HTTPS) مثل <code>bot.domain.com</code>\n"
-    "   • <b>Application startup file:</b> <code>passenger_wsgi.py</code>\n"
+    "   • <b>Application startup file:</b> <code>app/wsgi.py</code> <i>(مهم: به جای passenger_wsgi.py بنویسید app/wsgi.py)</i>\n"
     "   • <b>Application Entry point:</b> <code>application</code>\n"
     "   • روی <b>Create</b> بزنید؛ سپس در پایین صفحه بخش <b>Configuration files</b> عبارت <code>requirements.txt</code> را اضافه کرده (<b>Add</b>) و روی <b>Run Pip Install</b> بزنید.\n\n"
     "4️⃣ در مرورگر آدرس دامنه خود را همراه <code>/setup</code> باز کنید:\n"
@@ -490,7 +490,7 @@ HOST_ZIP_CAPTION = (
     "🔑 کد لایسنس: <code>{code}</code>\n\n"
     "📁 محل قرارگیری در File Manager:\n"
     "یک پوشه کنار <code>public_html</code> (مثلاً <code>speedit</code> در <code>/home/user/speedit</code> — <b>نه داخل public_html</b>) بسازید، "
-    "این فایل ZIP را داخلش Extract کنید، سپس در <b>Setup Python App</b> (فایل <code>passenger_wsgi.py</code> و Entry point <code>application</code>) "
+    "این فایل ZIP را داخلش Extract کنید، سپس در <b>Setup Python App</b> (Startup file: <code>app/wsgi.py</code> و Entry point: <code>application</code> — یا در Application Manager مستقیم از <code>passenger_wsgi.py</code>) "
     "و <code>Run Pip Install</code> روی <code>requirements.txt</code> بزنید و در مرورگر <code>https://domain.com/setup</code> را باز کنید."
 )
 HOST_PKG_ERROR = "❌ بسته‌ی نصبی هاست روی این سرور در دسترس نیست."

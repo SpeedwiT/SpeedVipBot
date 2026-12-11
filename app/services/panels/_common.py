@@ -24,7 +24,8 @@ import string
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime, timezone
+UTC = timezone.utc
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, urlsplit
 
