@@ -366,8 +366,8 @@ MIGRATE_TO_HOST = (
     "• آدرس <code>https://your-domain/setup</code> را باز کنید.\n"
     "• نقش خودتان را انتخاب کنید: <b>سازنده/فروشنده</b> (کلید خصوصی امضا) یا <b>خریدار لایسنس</b> (کد <code>SVL-...</code>).\n"
     "• توکن ربات، آیدی ادمین و دیتابیس (حالت خودکار = SQLite) را تأیید کنید و در بخش ۴، فایل بکاپ <code>.tar.gz</code> مرحله ۱ را آپلود کرده و نصب را بزنید.\n\n"
-    "<b>۵) نهایی‌سازی:</b>\n"
-    "• دستور <b>Cron Job یک‌دقیقه‌ای</b> (<code>* * * * *</code>) نمایش‌داده‌شده را در بخش <b>Cron Jobs</b> هاست ثبت کنید.\n"
+    "<b>۵) نهایی‌سازی و ثبت Cron Job:</b>\n"
+    "• در cPanel بخش <b>Advanced ← Cron Jobs</b>، در قسمت <b>Add New Cron Job</b> گزینه <b>Common Settings</b> را روی <code>Once Per Minute (* * * * *)</code> بگذارید، دستور نمایش‌داده‌شده در ویزارد را داخل <b>Command</b> بچسبانید و <b>Add New Cron Job</b> را بزنید.\n"
     "• سرور لینوکس قبلی را خاموش کنید (<code>docker compose stop bot worker</code>)."
 )
 MIGRATE_TO_LINUX = (

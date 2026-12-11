@@ -56,8 +56,12 @@ CRON_RAN = (
 CRON_BUSY = "⏳ یک Cron در حال اجراست؛ چند ثانیه بعد دوباره امتحان کنید."
 
 CRON_CMD_SCREEN = (
-    "📋 <b>تنظیم Cron Job در cPanel / DirectAdmin</b>\n\n"
-    "در کنترل‌پنل هاست بخش <b>Cron Jobs</b>، یک زمان‌بندی <b>یک‌دقیقه‌ای</b> (<code>* * * * *</code>) با این دستور بسازید:\n\n"
+    "📋 <b>تنظیم Cron Job یک‌دقیقه‌ای در cPanel / DirectAdmin</b>\n\n"
+    "<b>مراحل دقیق در cPanel:</b>\n"
+    "۱) در صفحه اصلی cPanel (قسمت <b>Tools</b>) پایین بیایید تا بخش <b>Advanced</b> و روی <b>Cron Jobs</b> کلیک کنید.\n"
+    "۲) زیر بخش <b>Add New Cron Job</b> منوی <b>Common Settings</b> را روی <code>Once Per Minute (* * * * *)</code> بگذارید "
+    "<i>(یعنی همه ۵ کادر Minute / Hour / Day / Month / Weekday روی <code>*</code> باشد)</i>.\n"
+    "۳) در کادر <b>Command</b> دستور زیر را Paste کنید و دکمه <b>Add New Cron Job</b> را بزنید:\n\n"
     "<code>{cmd}</code>\n\n"
     "🔗 آدرس مستقیم HTTP Cron:\n"
     "<code>{url}</code>\n\n"

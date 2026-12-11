@@ -89,7 +89,16 @@
 curl -fsS --max-time 30 "https://domain.com/cron/tick?key=YOUR_CRON_SECRET" >/dev/null 2>&1
 ```
 
-در cPanel یا DirectAdmin وارد **Cron Jobs** شوید و یک کار با بازه **Once Per Minute (`* * * * *`)** و دستور بالا ایجاد کنید.
+### مراحل دقیق در cPanel
+1. در صفحه اصلی cPanel (بخش **Tools**) پایین بیایید تا قسمت **Advanced** و روی **Cron Jobs** کلیک کنید (یا در سرچ بالا `Cron Jobs` بنویسید).
+2. در بخش **Add New Cron Job**:
+   - منوی **Common Settings** را باز کنید و **`Once Per Minute (* * * * *)`** را انتخاب کنید (هر ۵ فیلد `Minute` / `Hour` / `Day` / `Month` / `Weekday` باید `*` باشد).
+   - در کادر **Command** دستور `curl ...` دریافت‌شده از صفحه `/setup` را Paste کنید.
+   - روی **Add New Cron Job** کلیک کنید.
+
+> در **DirectAdmin**: وارد **Advanced Features ← Cron Jobs ← Create Cron Job** شوید، هر ۵ فیلد زمان را روی `*` بگذارید، دستور `curl ...` را در **Command** بگذارید و **Save** کنید.
+
+> پس از ثبت می‌توانید از داخل ربات (**پنل مدیریت ← مدیریت هاست و وب‌هوک 🌐 ← اجرای دستی Cron ⏱**) بلافاصله عملکرد Cron را تست کنید.
 
 وظایفی که خودکار توسط `/cron/tick` اجرا می‌شوند:
 - بررسی یک‌دقیقه‌ای کانال‌های عضویت اجباری و قطع/وصل خودکار ربات و کانفیگ VPN کاربر

@@ -1370,6 +1370,12 @@ document.getElementById('setupForm').addEventListener('submit', async (e) => {
       '<br><br>⏱ <b>حتماً یک Cron Job یک‌دقیقه‌ای در cPanel بسازید با این دستور:</b><br>' +
       '<code id="cronCmdOut"></code> ' +
       '<button type="button" class="copy-btn" onclick="copyText(document.getElementById(\\'cronCmdOut\\').textContent, this)">📋 کپی دستور</button>' +
+      '<div style="margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(2,6,23,.55);border:1px solid rgba(56,189,248,.22);font-size:12px;line-height:1.9">' +
+      '<b>📌 آموزش دقیق ثبت Cron Job در cPanel:</b><br>' +
+      '۱) در صفحه اصلی cPanel (بخش <b>Tools</b>) پایین بیایید تا قسمت <b>Advanced</b> و روی <b>Cron Jobs</b> کلیک کنید.<br>' +
+      '۲) در کادر <b>Add New Cron Job</b> بخش <b>Common Settings</b> را روی <code>Once Per Minute (* * * * *)</code> بگذارید.<br>' +
+      '۳) در کادر <b>Command</b> دستور کپی‌شده‌ی بالا را Paste کنید و روی <b>Add New Cron Job</b> بزنید.<br>' +
+      '<i>(در DirectAdmin نیز بخش Cron Jobs ← مقدار <code>*</code> در همه فیلدها ← Paste دستور در Command ← Save)</i></div>' +
       warn + '<br><br>🔒 صفحه /setup از این لحظه به صورت خودکار قفل شد. می‌توانید وارد ربات شده و /start بزنید.</div>';
     document.getElementById('cronCmdOut').textContent = d.cron_command;
   } catch (err) {
