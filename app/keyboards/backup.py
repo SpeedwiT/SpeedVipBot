@@ -40,7 +40,8 @@ def back_to_section() -> InlineKeyboardMarkup:
 def migrate_menu(*, with_zip: bool = True) -> InlineKeyboardMarkup:
     kb = Kb()
     kb.row(green(t.BTN_MIG_BACKUP_NOW, BackupCB(action="now")))
-    kb.row(blue(t.BTN_MIG_TO_HOST, BackupCB(action="mig_host")), blue(t.BTN_MIG_TO_LINUX, BackupCB(action="mig_linux")))
+    kb.row(blue(t.BTN_MIG_TO_HOST, BackupCB(action="mig_host")))
+    kb.row(blue(t.BTN_MIG_TO_LINUX, BackupCB(action="mig_linux")))
     if with_zip:
         kb.row(blue(t.BTN_MIG_HOST_ZIP, BackupCB(action="mig_zip")))
     return kb.back(section_cb(), t.BTN_BACK_TO_BACKUP).markup()
