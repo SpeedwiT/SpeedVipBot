@@ -114,7 +114,7 @@ MANAGED_REQUESTED = "✅ درخواست به‌روزرسانی ثبت شد. ر�
 MANAGED_FAILED = "⚠️ ثبت درخواست به‌روزرسانی ناموفق بود. چند دقیقه بعد دوباره تلاش کنید."
 
 # ---- shared host direct HTTPS + GitHub private/public repo settings ----
-BTN_UP_GITHUB = "تنظیمات گیت‌هاب 🐙"
+BTN_UP_GITHUB = "🐙 تنظیمات گیت‌هاب"
 BTN_GH_REPO = "تغییر مخزن (Repo) 📦"
 BTN_GH_BRANCH = "تغییر شاخه (Branch) 🌿"
 BTN_GH_TOKEN = "ثبت توکن پرایوت (PAT) 🔑"
