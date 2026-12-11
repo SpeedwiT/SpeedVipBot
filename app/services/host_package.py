@@ -15,16 +15,16 @@ HOST_ZIP_NAME = "SpeediT-Host.zip"
 _SETUP_NOTICE = """SpeediT - Shared Hosting (cPanel / DirectAdmin) Setup Guide
 =============================================================
 
-1. Extract this archive into your Python app folder OUTSIDE public_html (e.g. /home/<user>/speedit).
-2. Open cPanel -> Setup Python App (Python 3.10 / 3.11 / 3.12):
-   - Application root: speedit  (your folder outside public_html)
-   - Application URL: your HTTPS domain/subdomain
-   - Application startup file: app/wsgi.py
+1. Create a folder OUTSIDE public_html (e.g. /home/<user>/SpeediT).
+2. Open cPanel -> Setup Python App -> Create Application BEFORE extracting (so cPanel does not overwrite app/wsgi.py with "It works!"):
+   - Python version: 3.11 or 3.12 (min 3.10)
+   - Application root: SpeediT
+   - Application URL: your HTTPS domain/subdomain (ensure valid SSL via AutoSSL)
+   - Application startup file: app/wsgi.py  (Do NOT use passenger_wsgi.py!)
    - Application Entry point: application
-   (Note: Do NOT set startup file to passenger_wsgi.py on CloudLinux cPanel; use app/wsgi.py.)
-3. Add requirements.txt under Configuration files and click "Run Pip Install".
-4. Click RESTART, then open https://<your-domain>/setup in your browser.
-   No SSH terminal is required!
+3. Upload & Extract SpeediT-Host.zip inside /home/<user>/SpeediT (overwrite existing app/wsgi.py).
+4. Back in Setup Python App: add requirements.txt -> Run Pip Install -> click RESTART.
+5. Open https://<your-domain>/setup in your browser. No SSH terminal required!
 
 Full guide: docs/CPANEL_HOST_INSTALL.md
 """

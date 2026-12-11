@@ -36,16 +36,19 @@
 2. ربات هم **فایل آمادهٔ نصب (`SpeediT-Host.zip`)** (یا لینک دانلود مستقیم از سرور فروشنده) و هم **کد لایسنس (`SVL-...`)** و راهنما را برای او ارسال می‌کند. فایل `bootstrap.json` داخل ZIP به‌صورت خودکار کد لایسنس و آدرس سرور فروشنده را همراه خود دارد.
 
 ### مراحل آپلود و نصب در cPanel (بدون ترمینال)
-1. وارد **File Manager** در cPanel شوید و در **ریشه اکانت هاست** (یعنی کنار پوشه `public_html` مثلاً `/home/username/speedit` — **نه داخل `public_html`!**) روی `+ Folder` کلیک کرده و پوشه‌ای به نام `speedit` بسازید.
-   > ⚠️ **نکته امنیتی:** هرگز سورس ربات را داخل `public_html` نگذارید تا فایل `.env` و دیتابیس از طریق مرورگر قابل دسترسی نباشند؛ Passenger در مرحله بعد خودکار دامنه را به این پوشه متصل می‌کند.
-2. وارد پوشه `speedit` شوید، فایل **`SpeediT-Host.zip`** را Upload و **Extract** کنید تا فایل‌های `passenger_wsgi.py`، `requirements.txt` و `app/` مستقیماً داخل `speedit` قرار بگیرند.
-3. وارد بخش **Setup Python App** در cPanel شوید:
-   - **Python version**: نسخه `3.11` یا `3.12`
-   - **Application root**: مسیر پوشه (`speedit`)
-   - **Application URL**: دامنه یا ساب‌دامنه دارای **SSL فعال (HTTPS)** (مثلاً `bot.example.com`)
-   - **Application startup file**: `app/wsgi.py` *(مهم: در Setup Python App نباید `passenger_wsgi.py` را بنویسید، چون CloudLinux خودش یک فایل wrapper می‌سازد؛ نوشتن `app/wsgi.py` از حلقه جلوگیری می‌کند!)*
+> 💡 **نکته مهم ترتیب مراحل:** روی cPanel (سیستم CloudLinux) ابتدا **Python App** را بسازید و **بعد** فایل `SpeediT-Host.zip` را داخل پوشه Extract کنید تا فایل پیش‌فرض `"It works!"` سی‌پنل جای فایل اصلی `app/wsgi.py` ربات نماند.
+
+1. وارد **File Manager** در cPanel شوید و در **ریشه اکانت هاست** (کنار پوشه `public_html` مثلاً `/home/username/SpeediT` — **نه داخل `public_html`!**) روی `+ Folder` کلیک کرده و پوشه‌ای به نام `SpeediT` بسازید.
+   > ⚠️ **نکته امنیتی:** هرگز سورس ربات را داخل `public_html` نگذارید تا فایل `.env` و دیتابیس از طریق مرورگر قابل دسترسی نباشند.
+2. وارد بخش **Setup Python App** ← **Create Application** در cPanel شوید:
+   - **Python version**: نسخه `3.11` یا `3.12` (حداقل `3.10`)
+   - **Application root**: `SpeediT` (دقیقاً هم‌نام پوشه‌ای که ساختید، بدون فاصله)
+   - **Application URL**: دامنه یا ساب‌دامنه دارای **SSL سبز و معتبر** (از *SSL/TLS Status ← Run AutoSSL* یا Cloudflare)
+   - **Application startup file**: `app/wsgi.py` *(مهم: به جای `passenger_wsgi.py` حتماً بنویسید `app/wsgi.py` تا حلقه ایجاد نشود)*
    - **Application Entry point**: `application`
-4. برنامه را Create کنید، سپس در همین صفحه بخش **Configuration files** فایل `requirements.txt` را اضافه کرده و دکمه **Run Pip Install** را بزنید (نیازی به ترمینال نیست).
+   - روی **CREATE** کلیک کنید.
+3. حالا به **File Manager** داخل `/home/username/SpeediT` برگردید و فایل **`SpeediT-Host.zip`** را Upload و **Extract** کنید تا `app/wsgi.py` اصلی جایگزین فایل تست `"It works!"` شود.
+4. برگردید به **Setup Python App**؛ پایین صفحه در بخش **Configuration files** فایل `requirements.txt` را اضافه (**Add**) کرده، دکمه **Run Pip Install** را بزنید و در پایان **RESTART** کنید.
 5. در مرورگر آدرس زیر را باز کنید:
    ```text
    https://bot.example.com/setup
