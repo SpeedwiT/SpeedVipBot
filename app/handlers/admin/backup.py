@@ -194,8 +194,9 @@ async def cb_migrate(call: CallbackQuery, state: FSMContext, app: App, bot: Bot)
 @router.callback_query(BackupCB.filter(F.action.in_({"mig_host", "mig_linux"})))
 async def cb_migrate_guide(call: CallbackQuery, callback_data: BackupCB, state: FSMContext, app: App) -> None:
     await state.clear()
-    text = t.MIGRATE_TO_HOST if callback_data.action == "mig_host" else t.MIGRATE_TO_LINUX
-    await render(call, app, text, kb.migrate_detail())
+    is_host = callback_data.action == "mig_host"
+    text = t.MIGRATE_TO_HOST if is_host else t.MIGRATE_TO_LINUX
+    await render(call, app, text, kb.migrate_detail(with_zip=is_host))
 
 
 @router.callback_query(BackupCB.filter(F.action == "mig_zip"))

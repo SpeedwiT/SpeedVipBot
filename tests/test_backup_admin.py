@@ -264,6 +264,21 @@ async def test_migration_guide_screen(admin, app, bdir):
     await open_section(admin)
     await admin.click(t.BTN_MIGRATE)
     text = admin.screen().text
+    labels = admin.screen().labels()
     assert "انتقال کامل ربات" in text and "SpeediT restore" in text and "همان توکن ربات" in text
-    assert t.BTN_BACKUP_NOW not in admin.screen().labels() or True  # guide screen has a back button
-    assert t.BTN_BACK_TO_BACKUP in admin.screen().labels()
+    assert t.BTN_MIG_HOST_ZIP not in labels
+    assert t.BTN_BACK_TO_BACKUP in labels
+
+    # Host migration view has the Host ZIP package button
+    await admin.click(t.BTN_MIG_TO_HOST)
+    host_labels = admin.screen().labels()
+    assert t.BTN_MIG_HOST_ZIP in host_labels
+    assert t.BTN_MIG_BACKUP_NOW in host_labels
+
+    # Linux migration view has Linux instructions and MUST NOT show the Host ZIP button
+    await admin.click(t.BTN_MIGRATE)
+    await admin.click(t.BTN_MIG_TO_LINUX)
+    linux_labels = admin.screen().labels()
+    assert t.BTN_MIG_HOST_ZIP not in linux_labels
+    assert t.BTN_MIG_BACKUP_NOW in linux_labels
+    assert "SpeediT restore" in admin.screen().text and "حذف وب‌هوک" in admin.screen().text

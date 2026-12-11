@@ -37,6 +37,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
+from app.services.panels._common import from_ms, limit_or_none, path_quote, to_int
 from app.services.panels.base import (
     AdminAccount,
     AdminUsage,
@@ -47,7 +48,13 @@ from app.services.panels.base import (
     VpnUserSpec,
     register,
 )
-from app.services.panels.xui import XuiClient
+from app.services.panels.xui import (
+    MODERN_CLIENT_FIELDS,
+    XuiClient,
+    XuiFailure,
+    _client_status,
+    _is_not_found,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +65,11 @@ The delivery handler reads this and sends the config as a Telegram document."""
 OVPN_PANEL_REF_PREFIX = "ovpn:"
 """Prefix stored on ``VpnAccount.panel_ref`` to mark a client that lives in Nova's OpenVPN plugin
 instead of (or in addition to) an xray inbound."""
+
+OVPN_INBOUND_PANEL_REF_PREFIX = "ovpn:inb:"
+"""Prefix stored on ``VpnAccount.panel_ref`` for Nova v3.0+ OpenVPN clients provisioned in
+``VpnScopeInbound`` (unified Inbounds/Clients surface, whose ``/sub/<subId>`` and
+``/sub/<subId>/openvpn.ovpn`` both resolve cleanly)."""
 
 OPENVPN_CREATE_TIMEOUT = 180.0
 """The OpenVPN plugin shells out to easy-rsa for every ``client/add``, which routinely takes
@@ -119,6 +131,10 @@ def unpack_wireguard_file(link: str) -> tuple[str, bytes] | None:
 
 def _is_openvpn_ref(panel_ref: str | None) -> bool:
     return bool(panel_ref) and str(panel_ref).startswith(OVPN_PANEL_REF_PREFIX)
+
+
+def _is_inbound_openvpn_ref(panel_ref: str | None) -> bool:
+    return bool(panel_ref) and str(panel_ref).startswith(OVPN_INBOUND_PANEL_REF_PREFIX)
 
 
 def format_openvpn_sub_url(
@@ -518,6 +534,204 @@ class NovaClient(XuiClient):
             panel_ref=f"{OVPN_PANEL_REF_PREFIX}{username}",
         )
 
+    # ----- OpenVPN unified inbound scope (Nova v3.0+) --------------------------
+
+    async def _openvpn_inbound_ids(self) -> list[int]:
+        """IDs of enabled ``inbound``-scope OpenVPN inbounds on Nova v3.0+ (empty on legacy panels)."""
+        obj = await self._obj(
+            "GET", "/panel/api/openvpn/inbounds?scope=inbound",
+            "list openvpn inbounds", missing_ok=True,
+        )
+        if isinstance(obj, dict):
+            rows = obj.get("inbounds") or obj.get("items") or obj.get("list") or []
+        elif isinstance(obj, list):
+            rows = obj
+        else:
+            return []
+        ids: list[int] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            scope = str(row.get("scope") or "").strip().lower()
+            if scope == "module":
+                continue
+            if not row.get("enable", False):
+                continue
+            ib_id = row.get("id")
+            if isinstance(ib_id, bool) or ib_id is None:
+                continue
+            try:
+                ids.append(int(ib_id))
+            except (TypeError, ValueError):
+                continue
+        return ids
+
+    async def _resolve_inbound_openvpn_sub_url(self, sub_id: str | None, raw_sub_url: str | None = None) -> str | None:
+        if self.panel.sub_url and self.panel.sub_url.strip() and sub_id:
+            return await self._sub_url(sub_id)
+        raw = (raw_sub_url or "").strip()
+        if raw.startswith(("http://", "https://")):
+            return raw
+        if raw.startswith("/"):
+            return f"{self.panel.base_url.rstrip('/')}{raw}"
+        if sub_id:
+            return await self._sub_url(sub_id)
+        return None
+
+    async def _clients_get_raw(self, username: str) -> dict[str, Any] | None:
+        try:
+            payload = await self._obj(
+                "GET", f"/panel/api/clients/get/{path_quote(username)}",
+                "get openvpn client", missing_ok=True,
+            )
+        except XuiFailure as exc:
+            if _is_not_found(exc):
+                return None
+            raise
+        if isinstance(payload, dict) and isinstance(payload.get("client"), dict):
+            return payload
+        return None
+
+    async def _unified_openvpn_get(self, username: str) -> VpnUserInfo | None:
+        payload = await self._clients_get_raw(username)
+        if payload is None:
+            return None
+        record = payload["client"]
+        used = max(0, to_int(payload.get("usedTraffic"), 0))
+        total = to_int(record.get("totalGB"))
+        expiry = to_int(record.get("expiryTime"))
+        enable = bool(record.get("enable", True))
+        sub_id = str(record.get("subId") or "").strip() or None
+        raw_sub_url = str(payload.get("subUrl") or "").strip() or None
+        sub_url = await self._resolve_inbound_openvpn_sub_url(sub_id, raw_sub_url)
+        return VpnUserInfo(
+            username=username,
+            status=_client_status(enable, used, total, expiry),
+            used_bytes=used,
+            data_limit_bytes=limit_or_none(total),
+            expire_at=from_ms(expiry),
+            sub_url=sub_url,
+            links=[],
+            panel_ref=f"{OVPN_INBOUND_PANEL_REF_PREFIX}{username}",
+        )
+
+    @staticmethod
+    def _is_user_exists_error(exc: Exception) -> bool:
+        msg = str(exc).lower()
+        return any(tok in msg for tok in ("already", "exists", "duplicate", "in use"))
+
+    @staticmethod
+    def _is_endpoint_unavailable(exc: PanelError) -> bool:
+        msg = str(exc).lower()
+        return any(tok in msg for tok in ("http 404", "http 403", "forbidden", "at least one inbound"))
+
+    async def _unified_openvpn_create(
+        self, spec: VpnUserSpec, *, password: str, inbound_ids: list[int],
+    ) -> VpnUserInfo | None:
+        """Create an ``inbound``-scope OpenVPN user on Nova v3.0+ (so ``/sub/<subId>`` works).
+
+        Returns ``None`` if neither ``unified-clients/add`` nor ``clients/add`` accepts OpenVPN-only
+        creation (e.g. pre-v3 Nova panel), letting the caller fall back to ``/openvpn/client/add``."""
+        expiry_ms = self._expiry_ms(spec.expire_at)
+        limit_ip = int(spec.user_limit or 0)
+        obj: Any = None
+        unified_body = {
+            "name": spec.username,
+            "password": password,
+            "totalGB": self._total_gb(spec.data_limit_bytes),
+            "expiryTime": expiry_ms,
+            "limitIp": limit_ip,
+            "openvpnInboundIds": inbound_ids,
+        }
+        try:
+            obj = await self._obj(
+                "POST", "/panel/api/unified-clients/add", "add unified openvpn client",
+                json_body=unified_body, timeout_s=OPENVPN_CREATE_TIMEOUT,
+            )
+        except PanelError as exc:
+            if self._is_user_exists_error(exc):
+                raise UserExists(spec.username) from exc
+            if not self._is_endpoint_unavailable(exc):
+                raise
+            # Non-owner RBAC tokens get 403 on unified-clients/add; try /clients/add with empty Xray inbounds.
+            clients_body = {
+                "client": {
+                    "email": spec.username,
+                    "enable": True,
+                    "totalGB": int(spec.data_limit_bytes or 0),
+                    "expiryTime": expiry_ms,
+                    "limitIp": limit_ip,
+                },
+                "inboundIds": [],
+                "vpnInboundIds": {"openvpn": inbound_ids},
+                "vpnPassword": password,
+                "vpnCredentials": {"openvpn": {"username": spec.username, "password": password}},
+            }
+            try:
+                obj = await self._obj(
+                    "POST", "/panel/api/clients/add", "add openvpn client",
+                    json_body=clients_body, timeout_s=OPENVPN_CREATE_TIMEOUT,
+                )
+            except PanelError as exc2:
+                if self._is_user_exists_error(exc2):
+                    raise UserExists(spec.username) from exc2
+                if self._is_endpoint_unavailable(exc2):
+                    return None
+                raise
+
+        info = await self._unified_openvpn_get(spec.username)
+        if info is None:
+            data = obj if isinstance(obj, dict) else {}
+            sub_id = str(data.get("subId") or "").strip() or None
+            raw_sub_url = str(data.get("subUrl") or "").strip() or None
+            info = VpnUserInfo(
+                username=spec.username,
+                status="active",
+                used_bytes=0,
+                data_limit_bytes=spec.data_limit_bytes or None,
+                expire_at=spec.expire_at,
+                sub_url=await self._resolve_inbound_openvpn_sub_url(sub_id, raw_sub_url),
+                links=[],
+                panel_ref=f"{OVPN_INBOUND_PANEL_REF_PREFIX}{spec.username}",
+            )
+        elif not info.sub_url and isinstance(obj, dict):
+            sub_id = str(obj.get("subId") or "").strip() or None
+            raw_sub_url = str(obj.get("subUrl") or "").strip() or None
+            info.sub_url = await self._resolve_inbound_openvpn_sub_url(sub_id, raw_sub_url)
+        return await self._attach_openvpn_file(info, password=password)
+
+    async def _unified_openvpn_update(
+        self, username: str, *, data_limit_bytes: int | None, expire_at: datetime | None,
+        enable: bool | None = None,
+    ) -> bool:
+        """Update an inbound-scope OpenVPN user via ``/clients/update``. Returns False if missing."""
+        payload = await self._clients_get_raw(username)
+        if payload is None:
+            return False
+        record = payload["client"]
+        is_module_only = bool(payload.get("moduleOnly"))
+        client = {key: record[key] for key in MODERN_CLIENT_FIELDS if key in record and record[key] is not None}
+        if record.get("uuid"):
+            client["id"] = record["uuid"]
+        client["email"] = username
+        if data_limit_bytes is not None:
+            client["totalGB"] = int(data_limit_bytes)
+        if expire_at is not None:
+            client["expiryTime"] = self._expiry_ms(expire_at)
+        if enable is not None:
+            client["enable"] = bool(enable)
+        await self._obj(
+            "POST", f"/panel/api/clients/update/{path_quote(username)}", "update client",
+            json_body=client, timeout_s=OPENVPN_CREATE_TIMEOUT,
+        )
+        if not is_module_only and (data_limit_bytes is not None or expire_at is not None):
+            # Record-backed clients only sync `enable` from /clients/update; push quota/expiry to OpenVPNUser too.
+            with contextlib.suppress(PanelError):
+                await self._openvpn_update(
+                    username, data_limit_bytes=data_limit_bytes, expire_at=expire_at, enable=enable,
+                )
+        return True
+
     # ----- public panel-client API (routes by delivery mode) ----------------------
 
     async def _wireguard_inbound_ids(self) -> list[int]:
@@ -538,15 +752,21 @@ class NovaClient(XuiClient):
     async def create_user(self, spec: VpnUserSpec) -> VpnUserInfo:
         mode = self._delivery(spec)
         if mode == NOVA_DELIVERY_OPENVPN:
-            # Pure OpenVPN order: no xray client at all. Create on the plugin, read back usage,
-            # attach the .ovpn file (with credentials in its header) to info.links so the delivery
-            # handler ships it to the buyer as a Telegram document.
+            # Pure OpenVPN order: prefer Nova v3.0+ inbound-scope provisioning so `/sub/<subId>`
+            # and `/sub/<subId>/openvpn.ovpn` both resolve cleanly; fall back to legacy module
+            # `/panel/api/openvpn/client/add` only when no enabled inbound-scope inbound exists.
             password = self._password_for(spec)
+            inbound_ids = await self._openvpn_inbound_ids()
+            if inbound_ids:
+                unified_info = await self._unified_openvpn_create(
+                    spec, password=password, inbound_ids=inbound_ids,
+                )
+                if unified_info is not None:
+                    return unified_info
             try:
                 await self._openvpn_add(spec, password=password)
             except PanelError as exc:
-                msg = str(exc).lower()
-                if "already" in msg or "exists" in msg or "duplicate" in msg:
+                if self._is_user_exists_error(exc):
                     raise UserExists(spec.username) from exc
                 raise
             row = await self._openvpn_find(spec.username)
@@ -603,11 +823,21 @@ class NovaClient(XuiClient):
 
     async def get_user(self, username: str, panel_ref: str | None = None) -> VpnUserInfo:
         if self._delivery(None, panel_ref) == NOVA_DELIVERY_OPENVPN:
+            if _is_inbound_openvpn_ref(panel_ref):
+                info = await self._unified_openvpn_get(username)
+                if info is not None:
+                    return await self._attach_openvpn_file(info)
+                row = await self._openvpn_find(username)
+                if row is None:
+                    raise UserNotFound(username)
+                return await self._attach_openvpn_file(self._openvpn_info(username, row))
             row = await self._openvpn_find(username)
-            if row is None:
-                raise UserNotFound(username)
-            info = self._openvpn_info(username, row)
-            return await self._attach_openvpn_file(info)
+            if row is not None:
+                return await self._attach_openvpn_file(self._openvpn_info(username, row))
+            info = await self._unified_openvpn_get(username)
+            if info is not None:
+                return await self._attach_openvpn_file(info)
+            raise UserNotFound(username)
         info = await super().get_user(username, panel_ref)
         if (panel_ref or "").startswith(WG_PANEL_REF_PREFIX):
             # Keep the `wg:` marker on the ref so the mode stays detected after sync overwrites it,
@@ -625,17 +855,45 @@ class NovaClient(XuiClient):
         reset_usage: bool, panel_ref: str | None = None,
     ) -> VpnUserInfo:
         if self._delivery(None, panel_ref) == NOVA_DELIVERY_OPENVPN:
-            await self._openvpn_update(
-                username, data_limit_bytes=data_limit_bytes, expire_at=expire_at, enable=True,
-            )
-            if reset_usage:
-                await self._openvpn_reset(username)
-            row = await self._openvpn_find(username)
+            if _is_inbound_openvpn_ref(panel_ref):
+                updated = await self._unified_openvpn_update(
+                    username, data_limit_bytes=data_limit_bytes, expire_at=expire_at, enable=True,
+                )
+                if not updated:
+                    await self._openvpn_update(
+                        username, data_limit_bytes=data_limit_bytes, expire_at=expire_at, enable=True,
+                    )
+                if reset_usage:
+                    try:
+                        await self._obj(
+                            "POST", f"/panel/api/clients/resetTraffic/{path_quote(username)}",
+                            "reset client traffic",
+                        )
+                    except PanelError:
+                        await self._openvpn_reset(username)
+                info = await self._unified_openvpn_get(username)
+                if info is not None:
+                    return await self._attach_openvpn_file(info)
+            else:
+                await self._openvpn_update(
+                    username, data_limit_bytes=data_limit_bytes, expire_at=expire_at, enable=True,
+                )
+                if reset_usage:
+                    await self._openvpn_reset(username)
+                row = await self._openvpn_find(username)
+                if row is not None:
+                    info = self._openvpn_info(
+                        username, row, fallback_expire=expire_at, fallback_limit=data_limit_bytes,
+                    )
+                    return await self._attach_openvpn_file(info)
+                unified = await self._unified_openvpn_get(username)
+                if unified is not None:
+                    return await self._attach_openvpn_file(unified)
             info = self._openvpn_info(
-                username, row, fallback_expire=expire_at, fallback_limit=data_limit_bytes,
+                username, None, fallback_expire=expire_at, fallback_limit=data_limit_bytes,
             )
-            # On renewal we don't know the original password; keep the .ovpn file (the panel ships
-            # it with its own stored credentials each time) so the buyer sees a fresh working file.
+            if _is_inbound_openvpn_ref(panel_ref):
+                info.panel_ref = f"{OVPN_INBOUND_PANEL_REF_PREFIX}{username}"
             return await self._attach_openvpn_file(info)
         info = await super().renew_user(
             username, data_limit_bytes=data_limit_bytes, expire_at=expire_at,
@@ -654,6 +912,12 @@ class NovaClient(XuiClient):
 
     async def delete_user(self, username: str, panel_ref: str | None = None) -> None:
         if self._delivery(None, panel_ref) == NOVA_DELIVERY_OPENVPN:
+            if _is_inbound_openvpn_ref(panel_ref):
+                with contextlib.suppress(PanelError, UserNotFound):
+                    await self._obj(
+                        "POST", f"/panel/api/clients/del/{path_quote(username)}",
+                        "delete client", missing_ok=True,
+                    )
             await self._openvpn_del(username)
             return
         try:
@@ -664,6 +928,12 @@ class NovaClient(XuiClient):
 
     async def set_user_enabled(self, username: str, enabled: bool, *, panel_ref: str | None = None) -> None:
         if self._delivery(None, panel_ref) == NOVA_DELIVERY_OPENVPN:
+            if _is_inbound_openvpn_ref(panel_ref):
+                updated = await self._unified_openvpn_update(
+                    username, data_limit_bytes=None, expire_at=None, enable=bool(enabled),
+                )
+                if updated:
+                    return
             await self._openvpn_update(username, data_limit_bytes=None, expire_at=None, enable=bool(enabled))
             return
         await super().set_user_enabled(username, enabled, panel_ref=panel_ref)
@@ -752,6 +1022,6 @@ class NovaClient(XuiClient):
 
 __all__ = [
     "NOVA_DELIVERY_OPENVPN", "NOVA_DELIVERY_WIREGUARD", "NOVA_DELIVERY_XRAY",
-    "NovaClient", "OPENVPN_FILE_PREFIX", "OVPN_PANEL_REF_PREFIX",
-    "pack_openvpn_file", "unpack_openvpn_file",
+    "NovaClient", "OPENVPN_FILE_PREFIX", "OVPN_INBOUND_PANEL_REF_PREFIX", "OVPN_PANEL_REF_PREFIX",
+    "format_openvpn_sub_url", "pack_openvpn_file", "unpack_openvpn_file",
 ]

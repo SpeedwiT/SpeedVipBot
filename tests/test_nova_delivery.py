@@ -328,7 +328,180 @@ def test_nova_openvpn_sub_url_normalized_for_v3_split() -> None:
     ovpn_acc.sub_url = "https://panel.example.com:2096/sub/legacy123"
     assert vpn_service.service_link(ovpn_acc) == "https://panel.example.com:2096/sub/legacy123/openvpn.ovpn"
 
+    # Nova v3.0+ inbound-scope OpenVPN accounts keep their clean `/sub/<id>` URL (both `/sub/<id>` HTML page and `/openvpn.ovpn` work)
+    from app.services.panels.nova import OVPN_INBOUND_PANEL_REF_PREFIX
+
+    ovpn_inb = _Account(panel_ref=f"{OVPN_INBOUND_PANEL_REF_PREFIX}u1", links=[])
+    ovpn_inb.sub_url = "https://panel.example.com:2096/sub/inb123"
+    assert vpn_service.service_link(ovpn_inb) == "https://panel.example.com:2096/sub/inb123"
+
     # Non-OpenVPN accounts keep their exact sub_url unchanged
     xray_acc = _Account(panel_ref="xray-uuid", links=[])
     xray_acc.sub_url = "https://panel.example.com:2096/sub/xray123"
     assert vpn_service.service_link(xray_acc) == "https://panel.example.com:2096/sub/xray123"
+
+
+def _mock_nova_client(handler):
+    from datetime import timedelta
+    from types import SimpleNamespace
+    from app.services.panels import nova
+
+    client = object.__new__(nova.NovaClient)
+    client.panel = SimpleNamespace(id=1, base_url="https://panel.example.com:2053", sub_url="")
+    client.options = {}
+
+    async def _obj(method, path, action, *, json_body=None, missing_ok=False, timeout_s=None):
+        return await handler(method, path, action, json_body=json_body, missing_ok=missing_ok)
+
+    client._obj = _obj  # type: ignore[assignment]
+    return client
+
+
+async def test_nova_v3_inbound_scope_openvpn_lifecycle() -> None:
+    """Nova v3.0+ splits OpenVPN into module vs inbound scopes and auto-disables the module default.
+    When an enabled `inbound`-scope inbound exists, NovaClient provisions via `/unified-clients/add`
+    so `/sub/<subId>` and `/sub/<subId>/openvpn.ovpn` both work, then uses `/clients/*` for sync/renew/toggle/del."""
+    from datetime import datetime, timedelta, timezone
+    from app.services.panels.base import VpnUserSpec
+    from app.services.panels.nova import NOVA_DELIVERY_OPENVPN, OVPN_INBOUND_PANEL_REF_PREFIX
+
+    calls: list[tuple[str, str, dict | None]] = []
+
+    async def _handler(method, path, action, *, json_body=None, missing_ok=False):
+        calls.append((method, path, json_body))
+        if path == "/panel/api/openvpn/inbounds?scope=inbound":
+            return [{"id": 19, "name": "server", "enable": True, "scope": "inbound"}]
+        if path == "/panel/api/unified-clients/add":
+            return {
+                "name": json_body["name"],
+                "password": json_body["password"],
+                "subId": "90b205765fabcb60",
+                "subUrl": "https://nova.example.com:2096/sub/90b205765fabcb60",
+                "openvpn": True,
+            }
+        if path == "/panel/api/clients/get/ovpn_user":
+            return {
+                "client": {
+                    "email": "ovpn_user",
+                    "subId": "90b205765fabcb60",
+                    "enable": True,
+                    "totalGB": 10 * (1024 ** 3),
+                    "expiryTime": 1900000000000,
+                    "limitIp": 1,
+                },
+                "usedTraffic": 512,
+                "subUrl": "https://nova.example.com:2096/sub/90b205765fabcb60",
+                "moduleOnly": True,
+            }
+        if path.startswith("/panel/api/openvpn/client/config"):
+            return {"config": "client\ndev tun\nproto tcp\nremote 1.2.3.4 1194\n", "filename": "ovpn_user.ovpn"}
+        if path in (
+            "/panel/api/clients/update/ovpn_user",
+            "/panel/api/clients/resetTraffic/ovpn_user",
+            "/panel/api/clients/del/ovpn_user",
+            "/panel/api/openvpn/client/del",
+        ):
+            return {"ok": True}
+        return None
+
+    client = _mock_nova_client(_handler)
+    expire = datetime.now(timezone.utc) + timedelta(days=30)
+    spec = VpnUserSpec(
+        username="ovpn_user",
+        data_limit_bytes=10 * (1024 ** 3),
+        expire_at=expire,
+        user_limit=1,
+        extras={"nova_delivery": NOVA_DELIVERY_OPENVPN, "ovpn_password": "secret123"},
+    )
+
+    info = await client.create_user(spec)
+    assert info.panel_ref == f"{OVPN_INBOUND_PANEL_REF_PREFIX}ovpn_user"
+    assert info.sub_url == "https://nova.example.com:2096/sub/90b205765fabcb60"
+    assert any(unpack_openvpn_file(l) is not None for l in info.links)
+    unified_req = next(body for m, p, body in calls if p == "/panel/api/unified-clients/add")
+    assert unified_req["openvpnInboundIds"] == [19]
+
+    # get_user uses /clients/get and preserves ovpn:inb:
+    got = await client.get_user("ovpn_user", panel_ref=info.panel_ref)
+    assert got.used_bytes == 512
+    assert got.sub_url == "https://nova.example.com:2096/sub/90b205765fabcb60"
+    assert got.panel_ref == info.panel_ref
+
+    # set_user_enabled updates via /clients/update
+    calls.clear()
+    await client.set_user_enabled("ovpn_user", False, panel_ref=info.panel_ref)
+    upd = next(body for m, p, body in calls if p == "/panel/api/clients/update/ovpn_user")
+    assert upd["enable"] is False
+    assert upd["totalGB"] == 10 * (1024 ** 3)
+
+    # renew_user updates limits via /clients/update and resets via /clients/resetTraffic
+    calls.clear()
+    await client.renew_user(
+        "ovpn_user", data_limit_bytes=20 * (1024 ** 3), expire_at=expire, reset_usage=True, panel_ref=info.panel_ref,
+    )
+    upd2 = next(body for m, p, body in calls if p == "/panel/api/clients/update/ovpn_user")
+    assert upd2["totalGB"] == 20 * (1024 ** 3)
+    assert any(p == "/panel/api/clients/resetTraffic/ovpn_user" for _, p, _ in calls)
+
+    # delete_user calls /clients/del
+    calls.clear()
+    await client.delete_user("ovpn_user", panel_ref=info.panel_ref)
+    assert any(p == "/panel/api/clients/del/ovpn_user" for _, p, _ in calls)
+
+
+async def test_nova_openvpn_rbac_and_legacy_fallbacks() -> None:
+    """Non-owner RBAC tokens fall back from unified-clients/add -> clients/add with vpnInboundIds;
+    legacy Nova panels without enabled inbound-scope inbounds fall back to /openvpn/client/add."""
+    from app.services.panels.base import PanelError, VpnUserSpec
+    from app.services.panels.nova import NOVA_DELIVERY_OPENVPN, OVPN_INBOUND_PANEL_REF_PREFIX, OVPN_PANEL_REF_PREFIX
+
+    calls: list[tuple[str, str, dict | None]] = []
+
+    async def _rbac_handler(method, path, action, *, json_body=None, missing_ok=False):
+        calls.append((method, path, json_body))
+        if path == "/panel/api/openvpn/inbounds?scope=inbound":
+            return [{"id": 7, "name": "server", "enable": True, "scope": "inbound"}]
+        if path == "/panel/api/unified-clients/add":
+            raise PanelError("add unified openvpn client: forbidden (HTTP 403)")
+        if path == "/panel/api/clients/add":
+            return {"email": "rbac_user", "subId": "subrbac1", "subUrl": "https://nova.example.com:2096/sub/subrbac1"}
+        if path.startswith("/panel/api/clients/get/"):
+            return None
+        return None
+
+    client = _mock_nova_client(_rbac_handler)
+    info = await client.create_user(VpnUserSpec(
+        username="rbac_user",
+        data_limit_bytes=5 * (1024 ** 3),
+        expire_at=None,
+        extras={"nova_delivery": NOVA_DELIVERY_OPENVPN, "ovpn_password": "pw1"},
+    ))
+    assert info.panel_ref == f"{OVPN_INBOUND_PANEL_REF_PREFIX}rbac_user"
+    assert info.sub_url == "https://nova.example.com:2096/sub/subrbac1"
+    clients_add = next(body for _, p, body in calls if p == "/panel/api/clients/add")
+    assert clients_add["inboundIds"] == []
+    assert clients_add["vpnInboundIds"] == {"openvpn": [7]}
+    assert clients_add["vpnCredentials"] == {"openvpn": {"username": "rbac_user", "password": "pw1"}}
+
+    # Legacy fallback when inbound scope has no enabled inbounds
+    async def _legacy_handler(method, path, action, *, json_body=None, missing_ok=False):
+        calls.append((method, path, json_body))
+        if path == "/panel/api/openvpn/inbounds?scope=inbound":
+            return []
+        if path == "/panel/api/openvpn/client/add":
+            return {"ok": True}
+        if path == "/panel/api/openvpn/status":
+            return {"clients": [{"name": "leg_user", "sub_id": "leg123", "sub_url": "https://nova.example.com:2096/sub/leg123", "enable": True}]}
+        return None
+
+    calls.clear()
+    legacy_client = _mock_nova_client(_legacy_handler)
+    leg_info = await legacy_client.create_user(VpnUserSpec(
+        username="leg_user",
+        data_limit_bytes=None,
+        expire_at=None,
+        extras={"nova_delivery": NOVA_DELIVERY_OPENVPN, "ovpn_password": "pw2"},
+    ))
+    assert leg_info.panel_ref == f"{OVPN_PANEL_REF_PREFIX}leg_user"
+    assert leg_info.sub_url == "https://nova.example.com:2096/sub/leg123/openvpn.ovpn"
+    assert any(p == "/panel/api/openvpn/client/add" for _, p, _ in calls)
