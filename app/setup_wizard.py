@@ -486,87 +486,698 @@ async def _handle_install(
     }
 
 
-def _render_wizard_html(root: Path, scheme: str, host: str) -> str:
-    env = inspect_environment(root)
-    boot = env["bootstrap"]
-    base_url = html.escape(f"{scheme or 'https'}://{host}" if host else "")
-    lic_code = html.escape(boot.get("license_code", ""))
-    lic_server = html.escape(boot.get("license_server", ""))
-    missing_pkgs = ", ".join(env["missing_required"]) or "همه پکیج‌های ضروری نصب هستند ✅"
-    writable_txt = "مجاز ✅" if env["writable"] else "غیرقابل نوشتن ❌ (دسترسی پوشه را بررسی کنید)"
-    py_badge = f"{html.escape(env['python'])} {'✅' if env['python_ok'] else '⚠️ (حداقل 3.11 توصیه می‌شود)'}"
-    return f"""<!DOCTYPE html>
+_WIZARD_HTML = """<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>نصب هوشمند SpeediT روی هاست</title>
+<title>SpeediT — نصب هوشمند روی هاست</title>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Vazirmatn:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 <style>
-  body {{ font-family: Tahoma, -apple-system, BlinkMacSystemFont, sans-serif; background:#0f172a; color:#e2e8f0; margin:0; padding:24px; }}
-  .wrap {{ max-width:760px; margin:0 auto; background:#1e293b; border-radius:16px; padding:24px; box-shadow:0 20px 50px rgba(0,0,0,.4); }}
-  h1 {{ margin:0 0 8px; font-size:22px; color:#38bdf8; }}
-  .sub {{ color:#94a3b8; font-size:13px; margin-bottom:20px; }}
-  .card {{ background:#0f172a; border:1px solid #334155; border-radius:12px; padding:16px; margin-bottom:16px; }}
-  .card h3 {{ margin:0 0 10px; font-size:15px; color:#7dd3fc; }}
-  label {{ display:block; font-size:13px; margin:10px 0 4px; color:#cbd5e1; }}
-  input, select, textarea {{ width:100%; box-sizing:border-box; padding:10px 12px; border-radius:8px; border:1px solid #475569; background:#1e293b; color:#f8fafc; font-size:13px; }}
-  .row {{ display:grid; grid-template-columns:1fr 1fr; gap:12px; }}
-  .tabs {{ display:flex; gap:10px; margin-bottom:12px; }}
-  .tab {{ flex:1; text-align:center; padding:10px; border-radius:8px; border:1px solid #475569; cursor:pointer; background:#1e293b; }}
-  .tab.active {{ background:#0284c7; border-color:#38bdf8; color:#fff; font-weight:bold; }}
-  .btn {{ background:#16a34a; color:#fff; border:none; border-radius:10px; padding:12px 20px; font-size:15px; font-weight:bold; cursor:pointer; width:100%; margin-top:8px; }}
-  .btn.sec {{ background:#334155; font-size:13px; padding:8px 12px; width:auto; margin-top:8px; }}
-  .hidden {{ display:none; }}
-  .msg {{ padding:12px; border-radius:8px; margin-top:12px; font-size:13px; white-space:pre-wrap; }}
-  .ok {{ background:#064e3b; border:1px solid #10b981; color:#d1fae5; }}
-  .err {{ background:#7f1d1d; border:1px solid #ef4444; color:#fee2e2; }}
-  code {{ background:#020617; padding:3px 6px; border-radius:6px; direction:ltr; display:inline-block; }}
+  :root {
+    --bg: #050814;
+    --surface: rgba(15, 23, 42, 0.72);
+    --card: rgba(12, 18, 34, 0.78);
+    --border: rgba(148, 163, 184, 0.16);
+    --border-bright: rgba(56, 189, 248, 0.45);
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --accent2: #818cf8;
+    --accent3: #34d399;
+    --danger: #fb7185;
+    --warn: #fbbf24;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    padding: 36px 16px 64px;
+    font-family: 'Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', Tahoma, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "ss01";
+  }
+
+  /* Ambient Aurora & Grid */
+  .bg-canvas {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    overflow: hidden;
+  }
+  .bg-grid {
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(to right, rgba(148, 163, 184, 0.045) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(148, 163, 184, 0.045) 1px, transparent 1px);
+    background-size: 42px 42px;
+    mask-image: radial-gradient(ellipse 80% 70% at 50% 25%, #000 35%, transparent 100%);
+  }
+  .orb {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(95px);
+    opacity: 0.42;
+    will-change: transform;
+  }
+  .orb-1 {
+    width: 520px; height: 520px;
+    top: -160px; right: -120px;
+    background: radial-gradient(circle, #0284c7, transparent 70%);
+    animation: floatOrb1 16s ease-in-out infinite alternate;
+  }
+  .orb-2 {
+    width: 480px; height: 480px;
+    bottom: -140px; left: -120px;
+    background: radial-gradient(circle, #6366f1, transparent 70%);
+    animation: floatOrb2 20s ease-in-out infinite alternate;
+  }
+  .orb-3 {
+    width: 340px; height: 340px;
+    top: 42%; left: 38%;
+    background: radial-gradient(circle, rgba(16, 185, 129, 0.5), transparent 72%);
+    animation: floatOrb3 14s ease-in-out infinite alternate;
+  }
+  @keyframes floatOrb1 {
+    0% { transform: translate(0, 0) scale(1); }
+    100% { transform: translate(-70px, 60px) scale(1.12); }
+  }
+  @keyframes floatOrb2 {
+    0% { transform: translate(0, 0) scale(1); }
+    100% { transform: translate(80px, -65px) scale(1.15); }
+  }
+  @keyframes floatOrb3 {
+    0% { transform: translate(-40px, 20px) scale(0.95); }
+    100% { transform: translate(50px, -40px) scale(1.1); }
+  }
+
+  /* Main Shell */
+  .shell {
+    position: relative;
+    z-index: 1;
+    max-width: 840px;
+    margin: 0 auto;
+    background: var(--surface);
+    backdrop-filter: blur(24px) saturate(165%);
+    -webkit-backdrop-filter: blur(24px) saturate(165%);
+    border: 1px solid var(--border);
+    border-radius: 26px;
+    padding: 32px;
+    box-shadow:
+      0 30px 90px rgba(0, 0, 0, 0.58),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    animation: shellEnter 0.7s cubic-bezier(.16, 1, .3, 1) both;
+  }
+  @keyframes shellEnter {
+    from { opacity: 0; transform: translateY(22px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  /* Header & Brand */
+  .hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding-bottom: 24px;
+    margin-bottom: 24px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+  }
+  .brand-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 16px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(99, 102, 241, 0.16));
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    font-size: 12px;
+    font-weight: 700;
+    color: #bae6fd;
+    margin-bottom: 14px;
+    letter-spacing: 0.2px;
+    box-shadow: 0 0 28px rgba(56, 189, 248, 0.16);
+  }
+  .pulse-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--accent3);
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.7);
+    animation: pulseRing 2s infinite;
+  }
+  @keyframes pulseRing {
+    0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.7); }
+    70% { box-shadow: 0 0 0 8px rgba(52, 211, 153, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+  }
+  h1 {
+    margin: 0;
+    font-size: clamp(22px, 3.6vw, 31px);
+    font-weight: 900;
+    line-height: 1.35;
+    background: linear-gradient(110deg, #f8fafc 15%, #38bdf8 50%, #a5b4fc 85%);
+    background-size: 200% auto;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: shimmerText 6s linear infinite;
+  }
+  @keyframes shimmerText {
+    0% { background-position: 0% center; }
+    100% { background-position: 200% center; }
+  }
+  .sub {
+    margin-top: 8px;
+    color: var(--muted);
+    font-size: 13.5px;
+    font-weight: 400;
+    max-width: 560px;
+    line-height: 1.8;
+  }
+
+  /* Interactive Stepper */
+  .stepper {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    margin-bottom: 22px;
+  }
+  .step-chip {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 9px 10px;
+    border-radius: 12px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.12);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    transition: all 0.3s cubic-bezier(.16, 1, .3, 1);
+    text-decoration: none;
+  }
+  .step-chip span.num {
+    width: 22px; height: 22px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 7px;
+    background: rgba(56, 189, 248, 0.14);
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 800;
+  }
+  .step-chip:hover, .step-chip.active {
+    border-color: rgba(56, 189, 248, 0.45);
+    color: #e0f2fe;
+    background: rgba(14, 116, 144, 0.22);
+    transform: translateY(-2px);
+  }
+
+  /* SSL Warning Banner */
+  .ssl-alert {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    margin-bottom: 18px;
+    border-radius: 14px;
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(251, 191, 36, 0.4);
+    color: #fde68a;
+    font-size: 12.5px;
+    animation: fadeSlideUp 0.4s ease both;
+  }
+  .ssl-alert button {
+    border: none;
+    border-radius: 9px;
+    padding: 7px 12px;
+    background: #f59e0b;
+    color: #0f172a;
+    font-family: inherit;
+    font-weight: 700;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  /* Diagnostic Bento Grid */
+  .diag-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    margin-bottom: 22px;
+  }
+  .diag-item {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px 16px;
+    transition: transform 0.25s ease, border-color 0.25s ease;
+    animation: fadeSlideUp 0.55s cubic-bezier(.16, 1, .3, 1) both;
+  }
+  .diag-item:hover {
+    transform: translateY(-2px);
+    border-color: rgba(56, 189, 248, 0.35);
+  }
+  .diag-label {
+    font-size: 11.5px;
+    color: var(--muted);
+    margin-bottom: 6px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .diag-val {
+    font-size: 13px;
+    font-weight: 700;
+    color: #f8fafc;
+    line-height: 1.5;
+  }
+
+  /* Glass Cards */
+  .card {
+    position: relative;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 22px;
+    margin-bottom: 18px;
+    transition: border-color 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease;
+    animation: fadeSlideUp 0.6s cubic-bezier(.16, 1, .3, 1) both;
+  }
+  .card:nth-of-type(1) { animation-delay: 0.06s; }
+  .card:nth-of-type(2) { animation-delay: 0.12s; }
+  .card:nth-of-type(3) { animation-delay: 0.18s; }
+  .card:nth-of-type(4) { animation-delay: 0.24s; }
+  .card:focus-within {
+    border-color: rgba(56, 189, 248, 0.42);
+    box-shadow: 0 12px 38px rgba(2, 132, 199, 0.14);
+  }
+  @keyframes fadeSlideUp {
+    from { opacity: 0; transform: translateY(18px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .card-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .card-badge {
+    width: 30px; height: 30px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(99, 102, 241, 0.22));
+    border: 1px solid rgba(56, 189, 248, 0.32);
+    color: #7dd3fc;
+    font-weight: 800;
+    font-size: 13px;
+    flex-shrink: 0;
+  }
+  .card h3 {
+    margin: 0;
+    font-size: 15.5px;
+    font-weight: 800;
+    color: #e0f2fe;
+  }
+
+  /* Segmented Tabs */
+  .tabs {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding: 6px;
+    border-radius: 14px;
+    background: rgba(5, 8, 20, 0.72);
+    border: 1px solid var(--border);
+    margin-bottom: 16px;
+  }
+  .tab {
+    position: relative;
+    z-index: 1;
+    text-align: center;
+    padding: 12px 14px;
+    border-radius: 10px;
+    cursor: pointer;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--muted);
+    transition: all 0.28s cubic-bezier(.16, 1, .3, 1);
+    user-select: none;
+  }
+  .tab:hover { color: #e2e8f0; }
+  .tab.active {
+    background: linear-gradient(135deg, #0284c7, #4f46e5);
+    color: #fff;
+    box-shadow: 0 8px 24px rgba(14, 165, 233, 0.32);
+    transform: translateY(-1px);
+  }
+
+  /* Inputs & Labels */
+  label {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 600;
+    margin: 13px 0 6px;
+    color: #cbd5e1;
+  }
+  .input-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  input, select, textarea {
+    width: 100%;
+    padding: 11px 14px;
+    border-radius: 12px;
+    border: 1px solid rgba(71, 85, 105, 0.65);
+    background: rgba(15, 23, 42, 0.85);
+    color: #f8fafc;
+    font-family: 'Vazirmatn', sans-serif;
+    font-size: 13px;
+    outline: none;
+    transition: border-color 0.22s ease, box-shadow 0.22s ease, background 0.22s ease;
+  }
+  input[dir="ltr"], textarea[dir="ltr"] {
+    font-family: 'JetBrains Mono', 'Vazirmatn', monospace;
+    font-size: 12.5px;
+  }
+  input::placeholder, textarea::placeholder {
+    color: #64748b;
+  }
+  input:focus, select:focus, textarea:focus {
+    border-color: var(--accent);
+    background: rgba(15, 23, 42, 1);
+    box-shadow: 0 0 0 3.5px rgba(56, 189, 248, 0.16);
+  }
+  .eye-btn {
+    position: absolute;
+    right: 10px;
+    background: rgba(51, 65, 85, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    color: #cbd5e1;
+    border-radius: 8px;
+    padding: 4px 8px;
+    font-size: 11px;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  .eye-btn:hover { background: rgba(71, 85, 105, 0.9); }
+  .input-wrap input[dir="ltr"] { padding-right: 48px; }
+
+  /* File Upload Styling */
+  input[type="file"] {
+    padding: 10px 12px;
+    border: 1.5px dashed rgba(56, 189, 248, 0.35);
+    background: rgba(15, 23, 42, 0.55);
+    cursor: pointer;
+    transition: border-color 0.25s, background 0.25s;
+  }
+  input[type="file"]:hover {
+    border-color: var(--accent);
+    background: rgba(14, 116, 144, 0.12);
+  }
+  input[type="file"]::file-selector-button {
+    margin-left: 12px;
+    padding: 7px 14px;
+    border: none;
+    border-radius: 8px;
+    background: linear-gradient(135deg, #0ea5e9, #6366f1);
+    color: #fff;
+    font-family: 'Vazirmatn', sans-serif;
+    font-weight: 700;
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+  }
+
+  /* Details / Collapsible */
+  details {
+    margin-top: 14px;
+    border-radius: 14px;
+    border: 1px solid rgba(148, 163, 184, 0.14);
+    background: rgba(5, 8, 20, 0.45);
+    padding: 10px 14px;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  summary {
+    cursor: pointer;
+    font-weight: 700;
+    color: #bae6fd;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  summary::-webkit-details-marker { display: none; }
+  summary::after {
+    content: "▾";
+    font-size: 14px;
+    transition: transform 0.25s ease;
+  }
+  details[open] summary::after { transform: rotate(180deg); }
+
+  /* Buttons */
+  .btn {
+    position: relative;
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    width: 100%;
+    margin-top: 10px;
+    padding: 15px 24px;
+    border: none;
+    border-radius: 15px;
+    background: linear-gradient(135deg, #10b981 0%, #059669 45%, #0284c7 100%);
+    background-size: 200% auto;
+    color: #fff;
+    font-family: 'Vazirmatn', sans-serif;
+    font-size: 15.5px;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: 0 14px 36px rgba(16, 185, 129, 0.32);
+    transition: transform 0.22s ease, box-shadow 0.25s ease, background-position 0.4s ease;
+  }
+  .btn::before {
+    content: "";
+    position: absolute;
+    top: 0; left: -120%;
+    width: 60%; height: 100%;
+    background: linear-gradient(110deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+    transition: left 0.65s ease;
+  }
+  .btn:hover:not(:disabled) {
+    transform: translateY(-2px);
+    background-position: right center;
+    box-shadow: 0 18px 44px rgba(16, 185, 129, 0.45);
+  }
+  .btn:hover:not(:disabled)::before { left: 140%; }
+  .btn:active:not(:disabled) { transform: scale(0.99); }
+  .btn:disabled { opacity: 0.72; cursor: wait; }
+
+  .btn.sec {
+    width: auto;
+    margin-top: 12px;
+    padding: 10px 16px;
+    border-radius: 11px;
+    background: linear-gradient(135deg, rgba(51, 65, 85, 0.9), rgba(30, 41, 59, 0.95));
+    border: 1px solid rgba(148, 163, 184, 0.24);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+  .btn.sec:hover:not(:disabled) {
+    border-color: rgba(56, 189, 248, 0.5);
+    box-shadow: 0 8px 24px rgba(56, 189, 248, 0.16);
+  }
+
+  .spinner {
+    width: 17px; height: 17px;
+    border: 2.5px solid rgba(255, 255, 255, 0.32);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: spin 0.75s linear infinite;
+    display: inline-block;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .hidden { display: none !important; }
+  .panel-anim { animation: fadeSlideUp 0.32s cubic-bezier(.16, 1, .3, 1) both; }
+
+  /* Result & Probe Messages */
+  .msg {
+    padding: 15px 18px;
+    border-radius: 14px;
+    margin-top: 14px;
+    font-size: 13px;
+    line-height: 1.9;
+    white-space: pre-wrap;
+    animation: fadeSlideUp 0.35s cubic-bezier(.16, 1, .3, 1) both;
+  }
+  .ok {
+    background: rgba(6, 78, 59, 0.62);
+    border: 1px solid rgba(16, 185, 129, 0.52);
+    color: #d1fae5;
+    box-shadow: 0 10px 28px rgba(16, 185, 129, 0.14);
+  }
+  .err {
+    background: rgba(127, 29, 29, 0.65);
+    border: 1px solid rgba(251, 113, 133, 0.55);
+    color: #ffe4e6;
+  }
+  code {
+    background: rgba(2, 6, 23, 0.85);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    padding: 4px 8px;
+    border-radius: 8px;
+    direction: ltr;
+    display: inline-block;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    color: #7dd3fc;
+    word-break: break-all;
+  }
+  .copy-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-right: 6px;
+    padding: 4px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(56, 189, 248, 0.4);
+    background: rgba(2, 132, 199, 0.25);
+    color: #e0f2fe;
+    font-family: 'Vazirmatn', sans-serif;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .copy-btn:hover { background: rgba(2, 132, 199, 0.45); }
+
+  .footer-note {
+    text-align: center;
+    margin-top: 18px;
+    font-size: 11.5px;
+    color: #64748b;
+  }
+
+  @media (max-width: 720px) {
+    .shell { padding: 20px 16px; border-radius: 20px; }
+    .diag-grid, .row, .stepper { grid-template-columns: 1fr; }
+    .stepper { grid-template-columns: 1fr 1fr; }
+  }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <h1>🚀 نصب هوشمند SpeediT روی هاست</h1>
-  <div class="sub">بدون نیاز به ترمینال — تشخیص خودکار دیتابیس و کش، اتصال خودکار به تلگرام و لایسنس</div>
+<div class="bg-canvas">
+  <div class="bg-grid"></div>
+  <div class="orb orb-1"></div>
+  <div class="orb orb-2"></div>
+  <div class="orb orb-3"></div>
+</div>
 
-  <div class="card">
-    <h3>🔍 بررسی خودکار محیط هاست</h3>
-    <div style="font-size:13px;line-height:1.9">
-      • نسخه پایتون: <b>{py_badge}</b><br>
-      • دسترسی نوشتن پوشه: <b>{writable_txt}</b><br>
-      • وضعیت پکیج‌ها: <b>{html.escape(missing_pkgs)}</b>
+<div class="shell">
+  <header class="hero">
+    <div class="brand-pill">
+      <span class="pulse-dot"></span>
+      <span>SpeediT Smart Installer · cPanel / DirectAdmin</span>
     </div>
+    <h1>نصب هوشمند و بدون ترمینال SpeediT روی هاست</h1>
+    <div class="sub">تشخیص خودکار دیتابیس و کش، اتصال امن Webhook تلگرام، راه‌اندازی لایسنس و بازیابی فوری بکاپ در چند ثانیه</div>
+  </header>
+
+  <nav class="stepper" aria-label="مراحل نصب">
+    <a class="step-chip active" href="#sec-role"><span class="num">۱</span>نقش ربات</a>
+    <a class="step-chip" href="#sec-tg"><span class="num">۲</span>اطلاعات تلگرام</a>
+    <a class="step-chip" href="#sec-db"><span class="num">۳</span>دیتابیس و کش</a>
+    <a class="step-chip" href="#sec-mig"><span class="num">۴</span>بکاپ و نصب</a>
+  </nav>
+
+  <div id="sslAlert" class="ssl-alert">
+    <span>⚠️ صفحه با آدرس ناامن <code>http://</code> باز شده است؛ برای تایید Webhook تلگرام بهتر است با <b>HTTPS</b> باز کنید.</span>
+    <button type="button" onclick="location.href=location.href.replace(/^http:/,'https:')">ورود با HTTPS</button>
   </div>
 
+  <section class="diag-grid" aria-label="بررسی محیط هاست">
+    <div class="diag-item">
+      <div class="diag-label">🐍 نسخه پایتون سرور</div>
+      <div class="diag-val">__PY_BADGE__</div>
+    </div>
+    <div class="diag-item">
+      <div class="diag-label">📁 دسترسی نوشتن فایل</div>
+      <div class="diag-val">__WRITABLE_TXT__</div>
+    </div>
+    <div class="diag-item">
+      <div class="diag-label">📦 وضعیت پکیج‌ها</div>
+      <div class="diag-val">__MISSING_PKGS__</div>
+    </div>
+  </section>
+
   <form id="setupForm">
-    <div class="card">
-      <h3>۱) نقش نصب ربات</h3>
+    <div class="card" id="sec-role">
+      <div class="card-head">
+        <span class="card-badge">۱</span>
+        <h3>نقش نصب ربات روی هاست</h3>
+      </div>
       <input type="hidden" name="role" id="roleInput" value="customer">
       <div class="tabs">
         <div class="tab active" onclick="setRole('customer', this)">🛒 خریدار لایسنس</div>
         <div class="tab" onclick="setRole('vendor', this)">👑 سازنده / فروشنده</div>
       </div>
 
-      <div id="customerBox">
+      <div id="customerBox" class="panel-anim">
         <label>کد لایسنس (SVL-...)</label>
-        <input name="license_code" id="license_code" value="{lic_code}" placeholder="SVL-..." dir="ltr">
+        <input name="license_code" id="license_code" value="__LIC_CODE__" placeholder="SVL-..." dir="ltr">
         <label>آدرس سرور لایسنس فروشنده</label>
-        <input name="license_server" id="license_server" value="{lic_server}" placeholder="https://domain.com/license" dir="ltr">
+        <input name="license_server" id="license_server" value="__LIC_SERVER__" placeholder="https://domain.com/license" dir="ltr">
       </div>
 
-      <div id="vendorBox" class="hidden">
+      <div id="vendorBox" class="hidden panel-anim">
         <label>کلید خصوصی امضای سازنده (LICENSE_SIGNING_KEY)</label>
         <textarea name="license_signing_key" id="license_signing_key" rows="2" placeholder="متن کلید خصوصی را بچسبانید یا فایل کلید را آپلود کنید" dir="ltr"></textarea>
         <label>یا آپلود فایل کلید خصوصی (.key / .txt / .json)</label>
         <input type="file" name="signing_key_file">
         <button type="button" class="btn sec" onclick="genKeys()">🔑 ساخت جفت‌کلید جدید امضا</button>
-        <div id="genKeyResult" style="font-size:12px;margin-top:8px;color:#fbbf24"></div>
+        <div id="genKeyResult" style="font-size:12.5px;margin-top:10px;color:#fbbf24"></div>
       </div>
     </div>
 
-    <div class="card">
-      <h3>۲) اطلاعات ربات تلگرام</h3>
+    <div class="card" id="sec-tg">
+      <div class="card-head">
+        <span class="card-badge">۲</span>
+        <h3>اطلاعات ربات تلگرام و دامنه</h3>
+      </div>
       <label>توکن ربات (@BotFather)</label>
-      <input name="bot_token" id="bot_token" required placeholder="123456789:AAE..." dir="ltr">
+      <div class="input-wrap">
+        <input name="bot_token" id="bot_token" type="password" required placeholder="123456789:AAE..." dir="ltr">
+        <button type="button" class="eye-btn" onclick="toggleSecret('bot_token', this)">نمایش</button>
+      </div>
       <div class="row">
         <div>
           <label>آیدی عددی ادمین اصلی (@userinfobot)</label>
@@ -574,21 +1185,27 @@ def _render_wizard_html(root: Path, scheme: str, host: str) -> str:
         </div>
         <div>
           <label>آدرس HTTPS دامنه برای Webhook</label>
-          <input name="webhook_base_url" id="webhook_base_url" value="{base_url}" dir="ltr">
+          <input name="webhook_base_url" id="webhook_base_url" value="__BASE_URL__" placeholder="https://yourdomain.com" dir="ltr">
         </div>
       </div>
       <label>کلید هوش مصنوعی OpenRouter (اختیاری)</label>
-      <input name="openrouter_api_key" placeholder="اختیاری" dir="ltr">
+      <div class="input-wrap">
+        <input name="openrouter_api_key" id="openrouter_api_key" type="password" placeholder="sk-or-v1-... (اختیاری)" dir="ltr">
+        <button type="button" class="eye-btn" onclick="toggleSecret('openrouter_api_key', this)">نمایش</button>
+      </div>
     </div>
 
-    <div class="card">
-      <h3>۳) دیتابیس و کش (تشخیص خودکار)</h3>
+    <div class="card" id="sec-db">
+      <div class="card-head">
+        <span class="card-badge">۳</span>
+        <h3>دیتابیس و کش (تشخیص خودکار)</h3>
+      </div>
       <div class="row">
         <div>
           <label>حالت دیتابیس</label>
           <select name="db_mode">
             <option value="auto" selected>خودکار (PostgreSQL در صورت اتصال، وگرنه SQLite)</option>
-            <option value="sqlite">فقط SQLite محلی (مناسب cPanel بدون Postgres)</option>
+            <option value="sqlite">فقط SQLite محلی (پیشنهادی برای cPanel بدون Postgres)</option>
             <option value="postgres">PostgreSQL</option>
           </select>
         </div>
@@ -601,94 +1218,189 @@ def _render_wizard_html(root: Path, scheme: str, host: str) -> str:
           </select>
         </div>
       </div>
-      <details style="margin-top:10px;font-size:12px;color:#94a3b8">
-        <summary style="cursor:pointer">تنظیمات اختیاری PostgreSQL / Redis (اگر هاست شما دارد یا ریموت است)</summary>
-        <div class="row">
+      <details>
+        <summary>⚙️ تنظیمات اختیاری PostgreSQL / Redis (اگر هاست شما دارد یا ریموت است)</summary>
+        <div class="row" style="margin-top:8px">
           <div><label>Postgres Host</label><input name="postgres_host" value="127.0.0.1" dir="ltr"></div>
           <div><label>Postgres Port</label><input name="postgres_port" value="5432" dir="ltr"></div>
           <div><label>Postgres DB</label><input name="postgres_db" value="speedit" dir="ltr"></div>
           <div><label>Postgres User</label><input name="postgres_user" value="speedit" dir="ltr"></div>
         </div>
         <label>Postgres Password (در صورت خالی بودن خودکار SQLite استفاده می‌شود)</label>
-        <input name="postgres_password" type="password" dir="ltr">
+        <div class="input-wrap">
+          <input name="postgres_password" id="postgres_password" type="password" dir="ltr">
+          <button type="button" class="eye-btn" onclick="toggleSecret('postgres_password', this)">نمایش</button>
+        </div>
         <div class="row">
           <div><label>Redis Host</label><input name="redis_host" placeholder="خالی = خودکار DbRedis" dir="ltr"></div>
           <div><label>Redis Port</label><input name="redis_port" value="6379" dir="ltr"></div>
         </div>
         <label>Redis Password</label>
-        <input name="redis_password" type="password" dir="ltr">
+        <div class="input-wrap">
+          <input name="redis_password" id="redis_password" type="password" dir="ltr">
+          <button type="button" class="eye-btn" onclick="toggleSecret('redis_password', this)">نمایش</button>
+        </div>
       </details>
-      <button type="button" class="btn sec" onclick="runProbe()">🧪 تست زنده اتصال‌ها قبل از نصب</button>
+      <button type="button" id="probeBtn" class="btn sec" onclick="runProbe()">🧪 تست زنده اتصال‌ها قبل از نصب</button>
       <div id="probeOut"></div>
     </div>
 
-    <div class="card">
-      <h3>۴) انتقال فوری از سرور/هاست قبلی و آپدیت گیت‌هاب (اختیاری)</h3>
+    <div class="card" id="sec-mig">
+      <div class="card-head">
+        <span class="card-badge">۴</span>
+        <h3>انتقال فوری از سرور/هاست قبلی و آپدیت گیت‌هاب (اختیاری)</h3>
+      </div>
       <label>اگر از سرور لینوکس یا هاست قبلی فایل بکاپ (<code>speedvipbot-backup-*.tar.gz</code>) دارید انتخاب کنید تا همه اطلاعات یکجا منتقل شود:</label>
       <input type="file" name="backup_file" accept=".tar.gz,.gz">
-      <details style="margin-top:10px;font-size:12px;color:#94a3b8">
-        <summary style="cursor:pointer">تنظیمات اتصال مستقیم به گیت‌هاب (اختیاری — پرایوت یا پابلیک)</summary>
-        <div class="row">
+      <details>
+        <summary>🐙 تنظیمات اتصال مستقیم به گیت‌هاب (اختیاری — پرایوت یا پابلیک)</summary>
+        <div class="row" style="margin-top:8px">
           <div><label>مخزن گیت‌هاب (owner/repo)</label><input name="github_repo" placeholder="owner/SpeedVipBot" dir="ltr"></div>
           <div><label>شاخه (Branch)</label><input name="github_branch" value="main" dir="ltr"></div>
         </div>
         <label>توکن دسترسی پرایوت (GitHub PAT — فقط برای ریپوی Private)</label>
-        <input name="github_token" type="password" placeholder="ghp_... / github_pat_..." dir="ltr">
+        <div class="input-wrap">
+          <input name="github_token" id="github_token" type="password" placeholder="ghp_... / github_pat_..." dir="ltr">
+          <button type="button" class="eye-btn" onclick="toggleSecret('github_token', this)">نمایش</button>
+        </div>
       </details>
     </div>
 
-    <button type="submit" class="btn">✅ شروع نصب و راه‌اندازی کامل</button>
+    <button type="submit" id="installBtn" class="btn">🚀 شروع نصب و راه‌اندازی کامل SpeediT</button>
     <div id="result"></div>
   </form>
+
+  <div class="footer-note">🔒 پس از تکمیل نصب، مسیر /setup به‌صورت خودکار قفل می‌شود و تنظیمات به صورت رمزنگاری‌شده ذخیره می‌گردند.</div>
 </div>
+
 <script>
-function setRole(role, el) {{
+if (location.protocol === 'http:' && location.hostname !== '127.0.0.1' && location.hostname !== 'localhost') {
+  const el = document.getElementById('sslAlert');
+  if (el) el.style.display = 'flex';
+}
+
+document.querySelectorAll('.step-chip').forEach((chip) => {
+  chip.addEventListener('click', () => {
+    document.querySelectorAll('.step-chip').forEach(c => c.classList.remove('active'));
+    chip.classList.add('active');
+  });
+});
+
+function toggleSecret(id, btn) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const show = el.type === 'password';
+  el.type = show ? 'text' : 'password';
+  btn.textContent = show ? 'مخفی' : 'نمایش';
+}
+
+function copyText(text, btn) {
+  if (!navigator.clipboard) return;
+  navigator.clipboard.writeText(text).then(() => {
+    const prev = btn.textContent;
+    btn.textContent = '✅ کپی شد';
+    setTimeout(() => { btn.textContent = prev; }, 1600);
+  });
+}
+
+function setRole(role, el) {
   document.getElementById('roleInput').value = role;
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
   el.classList.add('active');
-  document.getElementById('customerBox').classList.toggle('hidden', role !== 'customer');
-  document.getElementById('vendorBox').classList.toggle('hidden', role !== 'vendor');
-}}
-async function genKeys() {{
-  const r = await fetch('/setup/gen-keys', {{method:'POST'}});
+  const cb = document.getElementById('customerBox');
+  const vb = document.getElementById('vendorBox');
+  cb.classList.toggle('hidden', role !== 'customer');
+  vb.classList.toggle('hidden', role !== 'vendor');
+}
+
+async function genKeys() {
+  const r = await fetch('/setup/gen-keys', {method:'POST'});
   const d = await r.json();
-  if (d.private_key) {{
+  if (d.private_key) {
     document.getElementById('license_signing_key').value = d.private_key;
-    document.getElementById('genKeyResult').innerHTML = 'کلید عمومی (برای ثبت در سورس فروش): <br><code>' + d.public_key + '</code>';
-  }}
-}}
-async function runProbe() {{
-  const fd = new FormData(document.getElementById('setupForm'));
-  const obj = {{}};
-  fd.forEach((v, k) => {{ if (typeof v === 'string') obj[k] = v; }});
-  const r = await fetch('/setup/probe', {{method:'POST', headers:{{'Content-Type':'application/json'}}, body: JSON.stringify(obj)}});
-  const d = await r.json();
-  const lines = [];
-  for (const k of ['telegram','postgres','redis','license']) if (d[k]) lines.push('• ' + d[k].message);
-  document.getElementById('probeOut').innerHTML = '<div class="msg ok">' + lines.join('<br>') + '</div>';
-}}
-document.getElementById('setupForm').addEventListener('submit', async (e) => {{
+    const res = document.getElementById('genKeyResult');
+    res.innerHTML = 'کلید عمومی (برای ثبت در سورس فروش): <br><code id="pubKeyCode"></code> ' +
+      '<button type="button" class="copy-btn" onclick="copyText(document.getElementById(\\'pubKeyCode\\').textContent, this)">📋 کپی</button>';
+    document.getElementById('pubKeyCode').textContent = d.public_key;
+  }
+}
+
+async function runProbe() {
+  const btn = document.getElementById('probeBtn');
+  const out = document.getElementById('probeOut');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> در حال تست اتصال‌ها...';
+  try {
+    const fd = new FormData(document.getElementById('setupForm'));
+    const obj = {};
+    fd.forEach((v, k) => { if (typeof v === 'string') obj[k] = v; });
+    const r = await fetch('/setup/probe', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(obj)});
+    const d = await r.json();
+    const lines = [];
+    for (const k of ['telegram','postgres','redis','license']) if (d[k]) lines.push('• ' + d[k].message);
+    out.innerHTML = '<div class="msg ok">' + lines.join('<br>') + '</div>';
+  } catch (err) {
+    out.innerHTML = '<div class="msg err">❌ خطا در ارتباط با سرور تست</div>';
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '🧪 تست زنده اتصال‌ها قبل از نصب';
+  }
+}
+
+document.getElementById('setupForm').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const btn = document.getElementById('installBtn');
   const resEl = document.getElementById('result');
-  resEl.innerHTML = '<div class="msg ok">⏳ در حال نصب، ساخت دیتابیس و تنظیم وب‌هوک… لطفاً صبر کنید.</div>';
-  const r = await fetch('/setup/install', {{method:'POST', body: new FormData(e.target)}});
-  const d = await r.json();
-  if (!d.ok) {{
-    resEl.innerHTML = '<div class="msg err">❌ ' + (d.error || 'خطا در نصب') + '</div>';
-    return;
-  }}
-  let warn = (d.warnings && d.warnings.length) ? '<br><br>⚠️ ' + d.warnings.join('<br>⚠️ ') : '';
-  let lic = d.license_url ? '<br>🔑 آدرس سرور لایسنس: <code>' + d.license_url + '</code>' : '';
-  let bk = d.restored_rows ? '<br>📦 ردیف‌های بازگردانی‌شده از بکاپ: <b>' + d.restored_rows + '</b>' : '';
-  resEl.innerHTML = '<div class="msg ok"><b>✅ ربات با موفقیت نصب و راه‌اندازی شد!</b><br>' +
-    '🤖 ربات: <b>@' + (d.bot_username || '—') + '</b><br>' +
-    '💾 دیتابیس: <b>' + d.db_backend + '</b> · کش: <b>' + d.redis_backend + '</b>' + bk + lic +
-    '<br><br>⏱ <b>حتماً یک Cron Job یک‌دقیقه‌ای در cPanel بسازید با این دستور:</b><br><code>' + d.cron_command + '</code>' +
-    warn + '<br><br>🔒 صفحه /setup از این لحظه به صورت خودکار قفل شد. می‌توانید وارد ربات شده و /start بزنید.</div>';
-}});
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> در حال نصب، ساخت دیتابیس و تنظیم وب‌هوک…';
+  resEl.innerHTML = '<div class="msg ok">⏳ در حال نصب، پیکربندی دیتابیس و اتصال ربات به تلگرام… لطفاً صفحه را نبندید.</div>';
+  try {
+    const r = await fetch('/setup/install', {method:'POST', body: new FormData(e.target)});
+    const d = await r.json();
+    if (!d.ok) {
+      resEl.innerHTML = '<div class="msg err">❌ ' + (d.error || 'خطا در نصب') + '</div>';
+      return;
+    }
+    let warn = (d.warnings && d.warnings.length) ? '<br><br>⚠️ ' + d.warnings.join('<br>⚠️ ') : '';
+    let lic = d.license_url ? '<br>🔑 آدرس سرور لایسنس: <code>' + d.license_url + '</code>' : '';
+    let bk = d.restored_rows ? '<br>📦 ردیف‌های بازگردانی‌شده از بکاپ: <b>' + d.restored_rows + '</b>' : '';
+    resEl.innerHTML = '<div class="msg ok"><b>✅ ربات با موفقیت نصب و راه‌اندازی شد!</b><br>' +
+      '🤖 ربات: <b>@' + (d.bot_username || '—') + '</b><br>' +
+      '💾 دیتابیس: <b>' + d.db_backend + '</b> · کش: <b>' + d.redis_backend + '</b>' + bk + lic +
+      '<br><br>⏱ <b>حتماً یک Cron Job یک‌دقیقه‌ای در cPanel بسازید با این دستور:</b><br>' +
+      '<code id="cronCmdOut"></code> ' +
+      '<button type="button" class="copy-btn" onclick="copyText(document.getElementById(\\'cronCmdOut\\').textContent, this)">📋 کپی دستور</button>' +
+      warn + '<br><br>🔒 صفحه /setup از این لحظه به صورت خودکار قفل شد. می‌توانید وارد ربات شده و /start بزنید.</div>';
+    document.getElementById('cronCmdOut').textContent = d.cron_command;
+  } catch (err) {
+    resEl.innerHTML = '<div class="msg err">❌ خطای ارتباط با سرور حین نصب</div>';
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '🚀 شروع نصب و راه‌اندازی کامل SpeediT';
+  }
+});
 </script>
 </body>
 </html>"""
+
+
+def _render_wizard_html(root: Path, scheme: str, host: str) -> str:
+    env = inspect_environment(root)
+    boot = env["bootstrap"]
+    base_url = html.escape(f"{scheme or 'https'}://{host}" if host else "")
+    lic_code = html.escape(boot.get("license_code", ""))
+    lic_server = html.escape(boot.get("license_server", ""))
+    missing_pkgs = ", ".join(env["missing_required"]) or "همه پکیج‌های ضروری نصب هستند ✅"
+    writable_txt = "مجاز ✅" if env["writable"] else "غیرقابل نوشتن ❌ (دسترسی پوشه را بررسی کنید)"
+    py_badge = f"{html.escape(env['python'])} {'✅' if env['python_ok'] else '⚠️ (حداقل 3.11 توصیه می‌شود)'}"
+    return (
+        _WIZARD_HTML.replace("__BASE_URL__", base_url)
+        .replace("__LIC_CODE__", lic_code)
+        .replace("__LIC_SERVER__", lic_server)
+        .replace("__MISSING_PKGS__", html.escape(missing_pkgs))
+        .replace("__WRITABLE_TXT__", writable_txt)
+        .replace("__PY_BADGE__", py_badge)
+    )
 
 
 async def handle_setup_http(
@@ -714,8 +1426,9 @@ async def handle_setup_http(
             return _json_resp({"ok": False, "error": "setup_locked"}, 403)
         return _json_resp({"ok": False, "error": "setup_locked", "message": "نصب قبلاً انجام شده و قفل است."}, 403)
 
-    if m == "GET" and norm in ("/", "/setup"):
-        return _html_resp(_render_wizard_html(root, scheme, host))
+    if m in ("GET", "HEAD") and norm in ("/", "/setup"):
+        st, hdrs, body_bytes = _html_resp(_render_wizard_html(root, scheme, host))
+        return (st, hdrs, b"" if m == "HEAD" else body_bytes)
 
     if m == "POST" and norm == "/setup/gen-keys":
         priv, pub = generate_vendor_keypair()
