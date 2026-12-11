@@ -27,7 +27,13 @@ from app.handlers.admin.home import claim_once, new_token
 from app.keyboards import admin as kb
 from app.keyboards.admin import ForceJoinAdminCB
 from app.keyboards.common import AdminCB
-from app.services.force_join import run_force_join_audit
+from app.services.force_join import (
+    FORCE_JOIN_MODE_BOT_AND_VPN,
+    FORCE_JOIN_MODE_BOT_ONLY,
+    leave_mode,
+    restore_all_suspended_vpns,
+    run_force_join_audit,
+)
 from app.services.settings import K
 from app.states.admin import AdminShell
 from app.texts import admin as t
@@ -74,11 +80,14 @@ async def bot_is_admin(bot: Bot, chat_id: int) -> bool | None:
 async def show_list(event: Message | CallbackQuery, app: App, session: AsyncSession, note: str = "") -> None:
     channels = (await session.execute(select(ForceJoinChannel).order_by(ForceJoinChannel.id))).scalars().all()
     enabled = bool(await app.settings.get(K.FORCE_JOIN_ENABLED))
+    mode = await leave_mode(app)
+    mode_label = t.FJ_MODE_BOT_ONLY if mode == FORCE_JOIN_MODE_BOT_ONLY else t.FJ_MODE_BOT_AND_VPN
     suspended = int(
         await session.scalar(select(func.count()).select_from(User).where(User.force_join_suspended.is_(True))) or 0
     )
     text = t.FJ_HOME.format(
         status=t.ON if enabled else t.OFF,
+        mode=mode_label,
         count=len(channels),
         active=sum(1 for c in channels if c.is_active),
         suspended=f"{suspended:,}",
@@ -93,6 +102,7 @@ async def show_list(event: Message | CallbackQuery, app: App, session: AsyncSess
         markup.row(blue(label, _cb("view", channel.id)))
     markup.row(green(t.BTN_FJ_ADD, _cb("add")))
     markup.row(green(t.BTN_FJ_ON if enabled else t.BTN_FJ_OFF, _cb("toggle_all")))
+    markup.row(blue(t.BTN_FJ_LEAVE_MODE, _cb("mode")))
     if channels:
         markup.row(blue(t.BTN_FJ_AUDIT_NOW, _cb("audit")))
     markup.back(AdminCB(section="home"))
@@ -126,6 +136,20 @@ async def fj_toggle_all(call: CallbackQuery, app: App, session: AsyncSession, bo
     if not value:
         await run_force_join_audit(app, bot)
     await call.answer(t.FJ_ON_TOAST if value else t.FJ_OFF_TOAST)
+    await show_list(call, app, session)
+
+
+@router.callback_query(ForceJoinAdminCB.filter(F.action == "mode"))
+async def fj_toggle_mode(call: CallbackQuery, app: App, session: AsyncSession) -> None:
+    current = await leave_mode(app)
+    new_mode = FORCE_JOIN_MODE_BOT_ONLY if current == FORCE_JOIN_MODE_BOT_AND_VPN else FORCE_JOIN_MODE_BOT_AND_VPN
+    await app.settings.set(K.FORCE_JOIN_LEAVE_MODE, new_mode)
+    await session.commit()
+    if new_mode == FORCE_JOIN_MODE_BOT_ONLY:
+        await restore_all_suspended_vpns(app)
+    else:
+        await app.enqueue("check_force_join")
+    await call.answer(t.FJ_MODE_BOT_ONLY_TOAST if new_mode == FORCE_JOIN_MODE_BOT_ONLY else t.FJ_MODE_BOT_AND_VPN_TOAST)
     await show_list(call, app, session)
 
 

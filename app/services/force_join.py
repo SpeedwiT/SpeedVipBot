@@ -46,6 +46,8 @@ AUDIT_BATCH = 200
 AUDIT_CONCURRENCY = 8
 AUDIT_LOCK_KEY = "vipbot:force_join:audit_lock"
 AUDIT_LOCK_TTL = 300
+FORCE_JOIN_MODE_BOT_ONLY = "bot_only"
+FORCE_JOIN_MODE_BOT_AND_VPN = "bot_and_vpn"
 _JOINED_STATUSES = {
     ChatMemberStatus.CREATOR,
     ChatMemberStatus.ADMINISTRATOR,
@@ -203,18 +205,13 @@ async def _set_vpn_panel_enabled(app: App, session: AsyncSession, service: Servi
         return False
 
 
-async def suspend_user_for_force_join(
-    app: App,
-    session: AsyncSession,
-    user: User,
-    *,
-    channel_ids: Iterable[int] = (),
-) -> int:
-    """Temporarily deactivate a user's bot account and active VPN services after leaving sponsor channels."""
-    user.is_joined = False
-    user.force_join_suspended = True
-    await clear_join_cache(app, user.id, channel_ids)
+async def leave_mode(app: App) -> str:
+    value = str(await app.settings.get(K.FORCE_JOIN_LEAVE_MODE) or FORCE_JOIN_MODE_BOT_AND_VPN).strip().lower()
+    return FORCE_JOIN_MODE_BOT_ONLY if value == FORCE_JOIN_MODE_BOT_ONLY else FORCE_JOIN_MODE_BOT_AND_VPN
 
+
+async def disable_user_active_vpns(app: App, session: AsyncSession, user: User) -> int:
+    """Disable all ACTIVE VPN services of `user` on their panels and mark them force-join suspended."""
     services = (
         await session.execute(
             select(Service).where(
@@ -234,15 +231,8 @@ async def suspend_user_for_force_join(
     return disabled
 
 
-async def restore_user_from_force_join(
-    app: App,
-    session: AsyncSession,
-    user: User,
-) -> int:
-    """Re-activate a user's bot account and any VPN services previously suspended by force-join."""
-    user.is_joined = True
-    user.force_join_suspended = False
-
+async def restore_user_suspended_vpns(app: App, session: AsyncSession, user: User) -> int:
+    """Re-enable VPN services of `user` that were previously suspended by force-join."""
     services = (
         await session.execute(
             select(Service).where(
@@ -267,6 +257,62 @@ async def restore_user_from_force_join(
             service.status = ServiceStatus.ACTIVE.value
             service.force_join_suspended = False
             restored += 1
+    await session.flush()
+    return restored
+
+
+async def restore_all_suspended_vpns(app: App) -> int:
+    """Re-enable all VPN services suspended by force-join (used when switching to bot_only mode)."""
+    restored = 0
+    async with app.session_factory() as session:
+        services = (
+            await session.execute(select(Service).where(Service.force_join_suspended.is_(True)))
+        ).scalars().all()
+        now = _utcnow()
+        for service in services:
+            if service.expires_at is not None and service.expires_at <= now:
+                service.status = ServiceStatus.EXPIRED.value
+                service.force_join_suspended = False
+                continue
+            if service.kind == ProductKind.VPN.value:
+                if await _set_vpn_panel_enabled(app, session, service, True):
+                    service.status = ServiceStatus.ACTIVE.value
+                    service.force_join_suspended = False
+                    restored += 1
+            else:
+                service.status = ServiceStatus.ACTIVE.value
+                service.force_join_suspended = False
+                restored += 1
+        await session.commit()
+    return restored
+
+
+async def suspend_user_for_force_join(
+    app: App,
+    session: AsyncSession,
+    user: User,
+    *,
+    channel_ids: Iterable[int] = (),
+    disable_vpn: bool = True,
+) -> int:
+    """Temporarily deactivate a user's bot account (and active VPN services when `disable_vpn` is True)."""
+    user.is_joined = False
+    user.force_join_suspended = True
+    await clear_join_cache(app, user.id, channel_ids)
+    disabled = await disable_user_active_vpns(app, session, user) if disable_vpn else 0
+    await session.flush()
+    return disabled
+
+
+async def restore_user_from_force_join(
+    app: App,
+    session: AsyncSession,
+    user: User,
+) -> int:
+    """Re-activate a user's bot account and any VPN services previously suspended by force-join."""
+    user.is_joined = True
+    user.force_join_suspended = False
+    restored = await restore_user_suspended_vpns(app, session, user)
     await session.flush()
     return restored
 
@@ -379,6 +425,8 @@ async def _run_force_join_audit_inner(app: App, bot: Bot, *, notify: bool = True
     if not channels:
         return await _restore_all_suspended(app, bot, notify=notify)
 
+    mode = await leave_mode(app)
+    disable_vpn = mode == FORCE_JOIN_MODE_BOT_AND_VPN
     admin_ids = await app.admin_ids()
     stats: Counter[str] = Counter()
     broken_channels: set[int] = set()
@@ -433,12 +481,33 @@ async def _run_force_join_audit_inner(app: App, bot: Bot, *, notify: bool = True
                 stats["checked"] += 1
                 if missing:
                     if not user.force_join_suspended:
-                        disabled = await suspend_user_for_force_join(app, session, user, channel_ids=channel_ids)
+                        disabled = await suspend_user_for_force_join(
+                            app, session, user, channel_ids=channel_ids, disable_vpn=disable_vpn
+                        )
                         stats["suspended"] += 1
                         stats["services_disabled"] += disabled
-                        to_send.append((user.id, common.FORCE_JOIN_LEFT_SUSPENDED, force_join_keyboard(missing)))
+                        msg_text = (
+                            common.FORCE_JOIN_LEFT_SUSPENDED_VPN.format(count=disabled)
+                            if disable_vpn and disabled > 0
+                            else common.FORCE_JOIN_LEFT_SUSPENDED
+                        )
+                        to_send.append((user.id, msg_text, force_join_keyboard(missing)))
                     else:
                         stats["still_missing"] += 1
+                        if disable_vpn:
+                            newly_disabled = await disable_user_active_vpns(app, session, user)
+                            if newly_disabled > 0:
+                                stats["services_disabled"] += newly_disabled
+                                to_send.append(
+                                    (
+                                        user.id,
+                                        common.FORCE_JOIN_LEFT_SUSPENDED_VPN.format(count=newly_disabled),
+                                        force_join_keyboard(missing),
+                                    )
+                                )
+                        else:
+                            restored_vpns = await restore_user_suspended_vpns(app, session, user)
+                            stats["services_restored"] += restored_vpns
                 else:
                     if user.force_join_suspended:
                         restored = await restore_user_from_force_join(app, session, user)

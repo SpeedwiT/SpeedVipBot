@@ -29,6 +29,7 @@ from app.core.context import App
 from app.db.enums import InvoiceKind, ProductKind, ServiceStatus
 from app.db.models import Category, Panel, Product, Service, User, VpnAccount
 from app.filters import IsPrivate
+from app.handlers.admin.home import find_user, parse_user_ref
 from app.keyboards import common as common_kb
 from app.keyboards import vpn as keyboards
 from app.keyboards.common import MenuCB, ServiceCB
@@ -357,6 +358,110 @@ async def cb_plan_buy(
     await _ask_username(call, app, order)
 
 
+async def _ask_gift_recipient(
+    event: Message | CallbackQuery, app: App, order: vpn.Order, back_cb: CallbackData, error: str = ""
+) -> None:
+    text = texts.GIFT_ASK_RECIPIENT.format(plan=esc(order.plan_label))
+    if error:
+        text = f"{error}\n\n{text}"
+    await render(event, app, text, keyboards.cancel(back_cb))
+
+
+@router.callback_query(VPlanCB.filter(F.action == "gift"))
+async def cb_plan_gift(
+    call: CallbackQuery, callback_data: VPlanCB, state: FSMContext, app: App, session: AsyncSession
+) -> None:
+    try:
+        order = await vpn.order_for_product(app, session, callback_data.id)
+    except vpn.OrderError as exc:
+        await _alert(call, exc.message)
+        return
+    data = await state.get_data()
+    code_for = f"p{order.product_id}"
+    code = data.get("code") if data.get("code_for") == code_for else None
+    await state.set_data(
+        {"flow": "buy", "pid": order.product_id, "code": code, "code_for": code_for if code else None, "gift_back": "details"}
+    )
+    await state.set_state(VpnStates.gift_recipient)
+    await _ask_gift_recipient(call, app, order, VPlanCB(id=order.product_id or 0))
+
+
+@router.callback_query(VFlowCB.filter(F.action == "gift"))
+async def cb_flow_gift(
+    call: CallbackQuery, state: FSMContext, app: App, session: AsyncSession, user: User
+) -> None:
+    data = await state.get_data()
+    if await state.get_state() != VpnStates.confirm.state or data.get("flow") not in ("buy", "custom"):
+        await _alert(call, texts.ORDER_EXPIRED)
+        return
+    try:
+        order = await vpn.load_order(app, session, user.id, data)
+    except vpn.OrderError as exc:
+        await state.clear()
+        await _alert(call, exc.message)
+        return
+    await state.update_data(gift_back="confirm")
+    await state.set_state(VpnStates.gift_recipient)
+    await _ask_gift_recipient(call, app, order, VFlowCB(action="confirm"))
+
+
+@router.callback_query(VFlowCB.filter(F.action == "ungift"))
+async def cb_flow_ungift(
+    call: CallbackQuery, state: FSMContext, app: App, session: AsyncSession, user: User
+) -> None:
+    data = await state.get_data()
+    if await state.get_state() != VpnStates.confirm.state or data.get("flow") not in ("buy", "custom"):
+        await _alert(call, texts.ORDER_EXPIRED)
+        return
+    data.pop("gift_to", None)
+    data.pop("gift_name", None)
+    await state.set_data(data)
+    await _show_confirm(call, app, session, state, user)
+
+
+@router.message(VpnStates.gift_recipient)
+async def msg_gift_recipient(
+    message: Message, state: FSMContext, app: App, session: AsyncSession, user: User
+) -> None:
+    data = await state.get_data()
+    to_confirm = data.get("gift_back") == "confirm"
+    back_cb: CallbackData = (
+        VFlowCB(action="confirm") if to_confirm else VPlanCB(id=int(data.get("pid") or 0))
+    )
+    try:
+        order = await vpn.load_order(app, session, user.id, {**data, "username": data.get("username")})
+    except vpn.OrderError as exc:
+        await state.clear()
+        await render(message, app, exc.message, keyboards.back_only(MenuCB(action="buy")))
+        return
+
+    ref = parse_user_ref(message)
+    error = None
+    recipient: User | None = None
+    if ref.kind == "hidden":
+        error = texts.GIFT_RECIPIENT_HIDDEN
+    elif ref.kind == "invalid":
+        error = texts.GIFT_RECIPIENT_INVALID
+    else:
+        recipient = await find_user(session, ref)
+        if recipient is None:
+            error = texts.GIFT_RECIPIENT_NOT_FOUND
+        elif recipient.id == user.id:
+            error = texts.GIFT_SELF_NOT_ALLOWED
+        elif recipient.is_banned:
+            error = texts.GIFT_BANNED_RECIPIENT
+    if error or recipient is None:
+        await _ask_gift_recipient(message, app, order, back_cb, error=error or texts.GIFT_RECIPIENT_INVALID)
+        return
+
+    await state.update_data(gift_to=recipient.id, gift_name=vpn.user_display(recipient, recipient.id))
+    if to_confirm and data.get("username"):
+        await _show_confirm(message, app, session, state, user)
+        return
+    await state.set_state(VpnStates.username)
+    await _ask_username(message, app, order)
+
+
 @router.message(VpnStates.username)
 async def msg_username(
     message: Message, state: FSMContext, app: App, session: AsyncSession, user: User, bot: Bot
@@ -453,6 +558,11 @@ async def _show_confirm(
     if order.flow == "renew":
         lines.append(texts.LINE_SERVICE.format(username=esc(order.username or "")))
     lines.append(texts.LINE_PLAN.format(plan=esc(order.plan_label)))
+    recipient: User | None = None
+    if order.gift_to:
+        recipient = await session.get(User, order.gift_to)
+        recipient_label = vpn.user_display(recipient, order.gift_to) if recipient else str(data.get("gift_name") or order.gift_to)
+        lines.append(texts.LINE_GIFT_TO.format(recipient=esc(recipient_label), user_id=order.gift_to))
     if order.flow != "renew":
         lines.append(texts.LINE_USERNAME.format(username=esc(order.username or "")))
     lines.append(texts.LINE_VOLUME.format(volume=vpn.fmt_volume(order.gb)))
@@ -468,12 +578,17 @@ async def _show_confirm(
         cfg = await vpn.custom_config(app)
         body = f"{body}\n\n{vpn.custom_breakdown(cfg, order.gb, order.days)}"
     missing = quote.final_price - user.balance
+    note = (
+        texts.CONFIRM_NOTE_RENEW
+        if order.flow == "renew"
+        else (texts.CONFIRM_NOTE_GIFT if order.gift_to else texts.CONFIRM_NOTE)
+    )
     text = texts.CONFIRM.format(
         title=texts.RENEW_TITLE if order.flow == "renew" else texts.CONFIRM_TITLE,
         lines=body,
         balance=money(user.balance),
         low=texts.CONFIRM_LOW_BALANCE.format(missing=money(missing)) if missing > 0 else "",
-        note=texts.CONFIRM_NOTE_RENEW if order.flow == "renew" else texts.CONFIRM_NOTE,
+        note=note,
     )
     if notice:
         text = f"{notice}\n\n{text}"
@@ -486,7 +601,13 @@ async def _show_confirm(
             int(order.service_id or 0), nonce, allow_discount=allow_discount, other_plans=other_plans
         )
     else:
-        markup = keyboards.confirm(nonce, allow_discount=allow_discount, cancel_cb=_cancel_target(order.flow, data))
+        markup = keyboards.confirm(
+            nonce,
+            allow_discount=allow_discount,
+            cancel_cb=_cancel_target(order.flow, data),
+            is_gift=bool(order.gift_to),
+            allow_gift=order.flow in ("buy", "custom"),
+        )
     await render(event, app, text, markup)
 
 
@@ -556,8 +677,13 @@ async def _pay_purchase(
     data: dict[str, Any],
 ) -> None:
     order: vpn.Order | None = None
+    recipient: User | None = None
     try:
         order = await vpn.load_order(app, session, user.id, data)
+        if order.gift_to:
+            recipient = await session.get(User, order.gift_to)
+            if recipient is None or recipient.id == user.id or recipient.is_banned:
+                raise vpn.OrderError(texts.GIFT_BANNED_RECIPIENT if (recipient and recipient.is_banned) else texts.GIFT_RECIPIENT_NOT_FOUND)
         quote = await purchase.quote_price(
             session, user_id=user.id, kind=ProductKind.VPN, base_price=order.base_price, code=order.code
         )
@@ -587,6 +713,7 @@ async def _pay_purchase(
     outcome = await vpn.provision(app, session, placed.service)
     if outcome.ok:
         await session.commit()
+        gift_from = vpn.user_display(user, user.id) if order.gift_to else None
         delivery = await vpn.build_delivery(
             app,
             bot,
@@ -595,8 +722,25 @@ async def _pay_purchase(
             category=order.category_title,
             renamed_from=outcome.renamed_from,
             invoice_code=invoice_code,
+            gift_from=gift_from,
         )
-        if delivery.document is not None:
+        if order.gift_to:
+            delivered_ok = await vpn.send_delivery_to(bot, order.gift_to, delivery)
+            if delivered_ok and delivery.document is None:
+                await vpn.send_attachments(bot, order.gift_to, placed.account)
+            buyer_text = texts.GIFT_SENT_BUYER.format(
+                recipient=esc(vpn.user_display(recipient, order.gift_to)),
+                recipient_id=order.gift_to,
+                plan=esc(order.plan_label),
+                username=esc(placed.account.username),
+                volume=vpn.fmt_volume(order.gb),
+                duration=vpn.fmt_duration(order.days),
+                code=esc(invoice_code),
+            )
+            if not delivered_ok:
+                buyer_text += texts.GIFT_SENT_BLOCKED_NOTE
+            await render(call, app, buyer_text, keyboards.after_order())
+        elif delivery.document is not None:
             # Nova OpenVPN / WireGuard: ship the config file with the service card as its caption
             # so the buyer sees one atomic message instead of a message + a separately-attached file.
             await vpn.send_delivery_to(bot, user.id, delivery)
@@ -606,7 +750,15 @@ async def _pay_purchase(
         status = texts.ADMIN_STATUS_OK
     elif outcome.status == "no_panel":
         await session.commit()
-        text = texts.DELIVERY_MANUAL.format(username=esc(placed.account.username), code=invoice_code)
+        if order.gift_to:
+            text = texts.GIFT_MANUAL_BUYER.format(
+                recipient=esc(vpn.user_display(recipient, order.gift_to)),
+                recipient_id=order.gift_to,
+                username=esc(placed.account.username),
+                code=esc(invoice_code),
+            )
+        else:
+            text = texts.DELIVERY_MANUAL.format(username=esc(placed.account.username), code=invoice_code)
         await render(call, app, text, keyboards.after_order())
         status = texts.ADMIN_STATUS_MANUAL
     elif outcome.status == "name_taken":
@@ -624,7 +776,15 @@ async def _pay_purchase(
         return
     elif await vpn.enqueue_retry(app, placed.service.id, 1):
         await session.commit()
-        text = texts.DELIVERY_QUEUED.format(username=esc(placed.account.username), code=invoice_code)
+        if order.gift_to:
+            text = texts.GIFT_QUEUED_BUYER.format(
+                recipient=esc(vpn.user_display(recipient, order.gift_to)),
+                recipient_id=order.gift_to,
+                username=esc(placed.account.username),
+                code=esc(invoice_code),
+            )
+        else:
+            text = texts.DELIVERY_QUEUED.format(username=esc(placed.account.username), code=invoice_code)
         await render(call, app, text, keyboards.after_order())
         status = texts.ADMIN_STATUS_RETRY.format(error=esc(outcome.error))
     else:  # no job queue: refund right away instead of leaving the order hanging
@@ -645,7 +805,9 @@ async def _pay_purchase(
             ),
         )
         return
-    await vpn.notify_sale(bot, app, user, order, placed, status, manual=status == texts.ADMIN_STATUS_MANUAL)
+    await vpn.notify_sale(
+        bot, app, user, order, placed, status, manual=status == texts.ADMIN_STATUS_MANUAL, recipient=recipient
+    )
 
 
 async def _pay_renewal(

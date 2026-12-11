@@ -8,6 +8,9 @@ from __future__ import annotations
 # ---------------------------------------------------------------- buttons
 BTN_CUSTOM_PLAN = "پلن دلخواه ⚙️"
 BTN_BUY = "خرید 🛒"
+BTN_GIFT = "هدیه به دیگری 🎁"
+BTN_GIFT_CHANGE = "تغییر گیرنده هدیه 🎁"
+BTN_GIFT_SELF = "خرید برای خودم 👤"
 BTN_RANDOM_NAME = "اسم رندوم 🎲"
 BTN_PAY = "تایید و پرداخت ✅"
 BTN_VIEW_SERVICE = "مشاهده سرویس 🔍"
@@ -139,9 +142,11 @@ CONFIRM_NOTE_RENEW = (
     "⚠️ با تمدید، حجم مصرفی صفر می‌شود و مدت سرویس از همین امروز محاسبه می‌شود.\n"
     "با تایید، مبلغ از کیف پول شما کسر می‌شود."
 )
+CONFIRM_NOTE_GIFT = "با تایید، مبلغ از کیف پول شما کسر شده و سرویس بلافاصله ساخته و برای گیرنده هدیه ارسال می‌شود."
 CONFIRM_LOW_BALANCE = "\n⚠️ موجودی کافی نیست؛ کسری: <b>{missing}</b>"
 CONFIRM_USE_BUTTONS = "👇 برای ادامه از دکمه‌های زیر استفاده کنید."
 LINE_PLAN = "پلن: {plan}"
+LINE_GIFT_TO = "🎁 گیرنده هدیه: <b>{recipient}</b> (<code>{user_id}</code>)"
 LINE_CATEGORY = "دسته‌بندی: {category}"
 LINE_SERVICE = "سرویس: <code>{username}</code>"
 LINE_USERNAME = "نام کاربری: <code>{username}</code>"
@@ -178,6 +183,53 @@ DELIVERY_LINK = "\n🔗 لینک اشتراک (برای کپی لمس کنید):
 DELIVERY_NO_LINK = "\n🔗 لینک اتصال به‌زودی از بخش «سرویس‌های من» در دسترس خواهد بود.\n\n"
 DELIVERY_OPENVPN_FILE = "📎 فایل اتصال OpenVPN سرویس شما."
 DELIVERY_WIREGUARD_FILE = "📎 فایل اتصال WireGuard سرویس شما."
+
+# ---- gift flow
+GIFT_ASK_RECIPIENT = (
+    "🎁 <b>خرید هدیه اشتراک VPN</b>\n\n"
+    "پلن: <b>{plan}</b>\n\n"
+    "شناسه عددی تلگرام، <code>@username</code> یا یک پیام فورواردی از شخصی که می‌خواهید سرویس به او هدیه داده شود را بفرستید:\n\n"
+    "<i>ℹ️ گیرنده باید قبلاً حداقل یک بار ربات را /start کرده باشد تا اطلاعات سرویس برایش ارسال شود.</i>"
+)
+GIFT_RECIPIENT_INVALID = "❗️ ورودی نامعتبر است. لطفاً شناسه عددی، @username یا یک پیام فورواردشده از کاربر را ارسال کنید."
+GIFT_RECIPIENT_HIDDEN = "❗️ این پیام از کاربری با حریم خصوصی بسته فوروارد شده است؛ لطفاً شناسه عددی یا @username او را بفرستید."
+GIFT_RECIPIENT_NOT_FOUND = (
+    "❗️ این کاربر در ربات یافت نشد (هنوز ربات را /start نکرده است).\n"
+    "از او بخواهید یک بار ربات را /start کند و سپس دوباره شناسه یا @username او را ارسال کنید."
+)
+GIFT_SELF_NOT_ALLOWED = "❗️ نمی‌توانید برای خودتان هدیه ارسال کنید؛ برای خرید عادی از «خرید 🛒» استفاده کنید."
+GIFT_BANNED_RECIPIENT = "⛔️ حساب کاربر گیرنده در ربات مسدود است و امکان ارسال هدیه به او وجود ندارد."
+GIFT_BANNER = "🎁 <b>یک اشتراک VPN به شما هدیه داده شد!</b>\n👤 فرستنده هدیه: <b>{sender}</b>\n\n"
+GIFT_SENT_BUYER = (
+    "🎁 <b>هدیه شما با موفقیت ارسال شد!</b>\n\n"
+    "👤 گیرنده: <b>{recipient}</b> (<code>{recipient_id}</code>)\n"
+    "📦 پلن: {plan}\n"
+    "🔐 نام سرویس: <code>{username}</code>\n"
+    "📊 حجم: {volume} · ⏳ مدت: {duration}\n"
+    "🧾 کد پیگیری: <code>{code}</code>\n\n"
+    "✅ مشخصات کامل و لینک اتصال سرویس به‌طور خودکار برای گیرنده ارسال شد."
+)
+GIFT_SENT_BLOCKED_NOTE = (
+    "\n\n⚠️ سرویس در پنل ساخته و در حساب گیرنده ثبت شد، اما ارسال پیام به او ممکن نشد (احتمالاً ربات را مسدود کرده است)."
+)
+GIFT_QUEUED_BUYER = (
+    "⏳ <b>سفارش هدیه ثبت شد</b>\n\n"
+    "👤 گیرنده: <b>{recipient}</b> (<code>{recipient_id}</code>)\n"
+    "🔐 سرویس: <code>{username}</code>\n"
+    "🧾 کد پیگیری: <code>{code}</code>\n\n"
+    "سرور در این لحظه پاسخ نداد؛ تلاش مجدد خودکار در صف است و به محض آماده شدن برای گیرنده ارسال می‌شود."
+)
+GIFT_MANUAL_BUYER = (
+    "✅ <b>سفارش هدیه ثبت شد</b>\n\n"
+    "👤 گیرنده: <b>{recipient}</b> (<code>{recipient_id}</code>)\n"
+    "🔐 سرویس: <code>{username}</code>\n"
+    "🧾 کد پیگیری: <code>{code}</code>\n\n"
+    "سفارش برای آماده‌سازی به پشتیبانی ارسال شد و پس از تحویل در حساب گیرنده قرار می‌گیرد."
+)
+GIFT_RETRY_DELIVERED_BUYER = (
+    "🎁 سرویس هدیه <code>{username}</code> آماده شد و برای گیرنده ارسال گردید."
+)
+ADMIN_SALE_GIFT = "\n🎁 هدیه به: {recipient} (<code>{recipient_id}</code>)"
 
 # ---- Nova OpenVPN rich delivery ---------------------------------------------------
 # Kept short enough to ride as the caption of the .ovpn file (Telegram caption limit: 1024 chars).

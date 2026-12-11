@@ -363,6 +363,7 @@ class Order:
     service_id: int | None = None
     username: str | None = None
     code: str | None = None
+    gift_to: int | None = None
 
     @property
     def is_test(self) -> bool:
@@ -574,6 +575,8 @@ async def load_order(app: App, session: AsyncSession, user_id: int, data: dict[s
         raise OrderError(texts.ORDER_EXPIRED) from exc
     if flow != "renew":
         order.username = data.get("username")
+    if flow in ("buy", "custom"):
+        order.gift_to = _int(data.get("gift_to")) or None
     order.code = data.get("code") or None
     return order
 
@@ -624,17 +627,22 @@ async def place_order(
                     title=title,
                     product_id=order.product_id,
                 )
+            owner_id = order.gift_to or user_id
             service = await purchase.create_service(
                 session,
-                user_id=user_id,
+                user_id=owner_id,
                 kind=ProductKind.VPN,
                 title=title,
                 price=result.invoice.amount if result else 0,
                 product_id=order.product_id,
                 status=ServiceStatus.PENDING,
             )
+            if order.gift_to:
+                service.admin_note = f"هدیه از طرف کاربر {user_id}"
             if result is not None:
                 result.invoice.service_id = service.id
+                if order.gift_to:
+                    result.invoice.gateway_data = {**(result.invoice.gateway_data or {}), "gift_to": order.gift_to}
             account = VpnAccount(
                 service_id=service.id,
                 panel_id=order.panel_id,
@@ -1098,6 +1106,16 @@ def _openvpn_file_body(account: VpnAccount) -> str | None:
     return None
 
 
+def user_display(user: User | None, fallback_id: int) -> str:
+    if user is None:
+        return str(fallback_id)
+    if user.full_name and user.username:
+        return f"{user.full_name} (@{user.username})"
+    if user.username:
+        return f"@{user.username}"
+    return user.full_name or str(user.id)
+
+
 async def build_delivery(
     app: App,
     bot: Bot,
@@ -1107,6 +1125,7 @@ async def build_delivery(
     category: str | None = None,
     renamed_from: str | None = None,
     invoice_code: str | None = None,
+    gift_from: str | None = None,
 ) -> Delivery:
     """The "your service is ready" screen: details + subscription link + the designed QR card.
 
@@ -1124,6 +1143,7 @@ async def build_delivery(
     if invoice_code:
         extra += texts.DELIVERY_PAID.format(code=esc(invoice_code))
 
+    gift_banner = texts.GIFT_BANNER.format(sender=esc(gift_from)) if gift_from else ""
     mode = _nova_mode_of(account)
     if mode in ("openvpn", "wireguard"):
         from app.services.panels.nova import unpack_openvpn_file, unpack_wireguard_file
@@ -1142,7 +1162,7 @@ async def build_delivery(
         location_text = f"{category or ''}".strip() or texts.NONE
         if mode == "openvpn":
             fields = _parse_ovpn_fields(_openvpn_file_body(account) or "")
-            text = texts.DELIVERY_NOVA_OVPN.format(
+            text = gift_banner + texts.DELIVERY_NOVA_OVPN.format(
                 username=esc(account.username),
                 plan=esc(plan_label(plan, category)),
                 location=esc(location_text),
@@ -1158,7 +1178,7 @@ async def build_delivery(
                 link_block=f"\n{texts.DELIVERY_LINK.format(link=esc(link))}" if link else "",
             )
         else:
-            text = texts.DELIVERY_NOVA_WG.format(
+            text = gift_banner + texts.DELIVERY_NOVA_WG.format(
                 username=esc(account.username),
                 plan=esc(plan_label(plan, category)),
                 location=esc(location_text),
@@ -1187,9 +1207,9 @@ async def build_delivery(
         "link_block": texts.DELIVERY_LINK.format(link=esc(link)) if link else texts.DELIVERY_NO_LINK,
         "apps": texts.APPS_HINT,
     }
-    text = texts.DELIVERY.format(**values)
+    text = gift_banner + texts.DELIVERY.format(**values)
     if len(text) > CAPTION_LIMIT:
-        text = texts.DELIVERY.format(**{**values, "apps": ""}).rstrip()
+        text = gift_banner + texts.DELIVERY.format(**{**values, "apps": ""}).rstrip()
     photo: bytes | None = None
     if link and len(text) <= CAPTION_LIMIT:
         try:
@@ -1229,10 +1249,8 @@ async def send_attachments(bot: Bot, chat_id: int, account: VpnAccount) -> None:
             )
 
 
-async def send_delivery_to(bot: Bot, chat_id: int, delivery: Delivery) -> None:
-    """Send a prepared Delivery to a chat. Nova OpenVPN/WireGuard deliveries ride on a document
-    (the .ovpn or .conf) with the full service card as its caption, so the buyer sees one atomic
-    message. Everything else falls through to the generic safe_send."""
+async def send_delivery_to(bot: Bot, chat_id: int, delivery: Delivery) -> bool:
+    """Send a prepared Delivery to a chat. Returns True if delivered, False if chat unreachable."""
     from aiogram.types import BufferedInputFile
 
     from app.services.notify import safe_send
@@ -1247,20 +1265,44 @@ async def send_delivery_to(bot: Bot, chat_id: int, delivery: Delivery) -> None:
                 reply_markup=delivery.markup,
                 parse_mode="HTML",
             )
-            return
+            return True
         # Falls back to a plain message on any Telegram-side failure (caption too long, file size, …)
-    await safe_send(bot, chat_id, delivery.text, delivery.markup, photo=delivery.photo)
+    return (await safe_send(bot, chat_id, delivery.text, delivery.markup, photo=delivery.photo)) is not None
 
 
-async def send_delivery(app: App, bot: Bot, session: AsyncSession, service: Service) -> None:
-    """Deliver from a background job (no screen to edit): a new message with the QR card, or the
-    config file with the service card as its caption for Nova OpenVPN / WireGuard orders."""
-    delivery = await build_delivery(app, bot, session, service, invoice_code=await purchase_code(session, service))
-    await send_delivery_to(bot, service.user_id, delivery)
-    if delivery.document is None:
+async def purchase_invoice(session: AsyncSession, service: Service) -> Invoice | None:
+    row = await session.execute(
+        select(Invoice)
+        .where(Invoice.service_id == service.id, Invoice.kind == InvoiceKind.PURCHASE.value)
+        .order_by(Invoice.id)
+        .limit(1)
+    )
+    return row.scalar_one_or_none()
+
+
+async def send_delivery(app: App, bot: Bot, session: AsyncSession, service: Service) -> int | None:
+    """Deliver from a background job (no screen to edit). Returns payer_id if this was a gift."""
+    invoice = await purchase_invoice(session, service)
+    gift_from: str | None = None
+    payer_id: int | None = None
+    if invoice is not None and invoice.user_id != service.user_id:
+        payer_id = invoice.user_id
+        buyer = await session.get(User, payer_id)
+        gift_from = user_display(buyer, payer_id)
+    delivery = await build_delivery(
+        app,
+        bot,
+        session,
+        service,
+        invoice_code=invoice.code if invoice else None,
+        gift_from=gift_from,
+    )
+    delivered = await send_delivery_to(bot, service.user_id, delivery)
+    if delivered and delivery.document is None:
         account = await session.get(VpnAccount, service.id)
         if account is not None:
             await send_attachments(bot, service.user_id, account)
+    return payer_id
 
 
 async def purchase_code(session: AsyncSession, service: Service) -> str | None:
@@ -1291,11 +1333,24 @@ async def deliver_manual(session: AsyncSession, service: Service, account: VpnAc
 
 
 async def notify_sale(
-    bot: Bot, app: App, user: User, order: Order, placed: PlacedOrder, status_line: str, *, manual: bool = False
+    bot: Bot,
+    app: App,
+    user: User,
+    order: Order,
+    placed: PlacedOrder,
+    status_line: str,
+    *,
+    manual: bool = False,
+    recipient: User | None = None,
 ) -> None:
     from app.keyboards.admin_vpn import deliver_kb
 
     invoice = placed.invoice
+    if order.gift_to:
+        status_line += texts.ADMIN_SALE_GIFT.format(
+            recipient=esc(user_display(recipient, order.gift_to)),
+            recipient_id=order.gift_to,
+        )
     await notify_admins(
         bot,
         app,

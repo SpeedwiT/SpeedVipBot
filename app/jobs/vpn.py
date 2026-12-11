@@ -46,7 +46,9 @@ async def retry_delivery(app: App, bot: Bot, service_id: int, attempt: int) -> s
         result = await vpn.provision(app, session, service, adopt_existing=True)
         if result.ok:
             await session.commit()
-            await vpn.send_delivery(app, bot, session, service)
+            payer_id = await vpn.send_delivery(app, bot, session, service)
+            if payer_id is not None:
+                await safe_send(bot, payer_id, texts.GIFT_RETRY_DELIVERED_BUYER.format(username=esc(account.username)))
             await notify_admins(
                 bot, app, texts.ADMIN_RETRY_OK.format(username=esc(account.username), service_id=service.id)
             )
@@ -67,11 +69,13 @@ async def retry_delivery(app: App, bot: Bot, service_id: int, attempt: int) -> s
             return "retry"
         username = account.username
         panel = await vpn.panel_name(session, account.panel_id)
+        invoice = await vpn.purchase_invoice(session, service)
+        notify_user_id = invoice.user_id if invoice is not None else service.user_id
         amount = await vpn.fail_and_refund(session, service, reason="خطای ساخت سرویس روی پنل")
         await session.commit()
     await safe_send(
         bot,
-        service.user_id,
+        notify_user_id,
         texts.DELIVERY_FAILED_REFUNDED.format(username=esc(username), amount=money(amount)),
         keyboards.failed_order(),
     )
@@ -79,7 +83,7 @@ async def retry_delivery(app: App, bot: Bot, service_id: int, attempt: int) -> s
         bot,
         app,
         texts.ADMIN_DELIVERY_FAILED.format(
-            user_id=service.user_id,
+            user_id=notify_user_id,
             username=esc(username),
             service_id=service.id,
             panel=esc(panel),

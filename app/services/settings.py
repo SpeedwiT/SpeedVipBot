@@ -40,6 +40,7 @@ class K:
     SUPPORT_CHAT_ID = "support_chat_id"  # group that receives tickets/receipts; None = admins' PMs
     SUPPORT_USERNAME = "support_username"  # shown to users, e.g. "@SpeedSupport"
     FORCE_JOIN_ENABLED = "force_join_enabled"
+    FORCE_JOIN_LEAVE_MODE = "force_join_leave_mode"  # bot_only | bot_and_vpn
     TUTORIAL_CHANNEL = "tutorial_channel"  # e.g. "@speed_teach"; shown on the tutorials screen
 
     # ---- wallet / payments ----
@@ -243,6 +244,7 @@ DEFAULTS: dict[str, Any] = {
     K.SUPPORT_CHAT_ID: None,
     K.SUPPORT_USERNAME: None,
     K.FORCE_JOIN_ENABLED: True,
+    K.FORCE_JOIN_LEAVE_MODE: "bot_and_vpn",
     K.TUTORIAL_CHANNEL: None,
     K.TOPUP_MIN: 50_000,
     K.TOPUP_MAX: 10_000_000,

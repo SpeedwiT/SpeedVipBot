@@ -123,7 +123,7 @@ async def test_audit_suspends_leaver_notifies_once_and_restores_on_rejoin_click(
     assert service.force_join_suspended is True
 
     sent_msgs = [m for m in tg.sent(SendMessage) if int(m.chat_id) == tg.user_id]
-    assert sent_msgs and common.FORCE_JOIN_LEFT_SUSPENDED in sent_msgs[-1].text
+    assert sent_msgs and common.FORCE_JOIN_LEFT_SUSPENDED_VPN.format(count=1) in sent_msgs[-1].text
 
     # Second hourly run while still left must NOT spam the user again
     before_count = len(tg.sent(SendMessage))
@@ -266,3 +266,50 @@ async def test_panel_set_user_enabled_marzban_pasarguard_xui(session, app):
                 await server.close()
     finally:
         panel_common.clear_cache()
+
+
+async def test_two_leave_modes_and_admin_toggle(admin, tg, session, app, bot, mock_session, monkeypatch):
+    panel_calls: list[tuple[str, bool, str | None]] = []
+    monkeypatch.setattr(vpn_service, "get_client", lambda p, a: FakeToggleClient(p, a, panel_calls))
+
+    _, user, service, _ = await _setup_channel_and_vpn(session, app, user_id=tg.user_id)
+    mock_session.member_status[(CHANNEL_ID, tg.user_id)] = "left"
+
+    # Admin switches to bot_only mode
+    await admin.send("/admin")
+    await admin.click(admin_texts.BTN_FORCE_JOIN)
+    assert admin_texts.FJ_MODE_BOT_AND_VPN in admin.screen().text
+    await admin.click(admin_texts.BTN_FJ_LEAVE_MODE)
+    assert await app.settings.get(K.FORCE_JOIN_LEAVE_MODE) == "bot_only"
+    assert admin_texts.FJ_MODE_BOT_ONLY in admin.screen().text
+
+    # In bot_only mode, leaving suspends bot access but leaves the VPN service active
+    stats = await run_force_join_audit(app, bot)
+    assert stats["suspended"] == 1
+    assert stats.get("services_disabled", 0) == 0
+    assert panel_calls == []
+    await session.refresh(user)
+    await session.refresh(service)
+    assert user.force_join_suspended is True
+    assert service.status == ServiceStatus.ACTIVE.value
+    assert common.FORCE_JOIN_LEFT_SUSPENDED in tg.sent(SendMessage)[-1].text
+
+    # Switching to bot_and_vpn mode disables the active VPN on the next audit and notifies
+    await admin.click(admin_texts.BTN_FJ_LEAVE_MODE)
+    assert await app.settings.get(K.FORCE_JOIN_LEAVE_MODE) == "bot_and_vpn"
+    stats2 = await run_force_join_audit(app, bot)
+    assert stats2["services_disabled"] == 1
+    assert panel_calls == [("vpn_u1", False, "ref1")]
+    await session.refresh(service)
+    assert service.status == ServiceStatus.SUSPENDED.value
+    assert service.force_join_suspended is True
+    assert common.FORCE_JOIN_LEFT_SUSPENDED_VPN.format(count=1) in tg.sent(SendMessage)[-1].text
+
+    # Switching back to bot_only immediately restores the VPN service while keeping the bot locked
+    await admin.click(admin_texts.BTN_FJ_LEAVE_MODE)
+    assert panel_calls[-1] == ("vpn_u1", True, "ref1")
+    await session.refresh(user)
+    await session.refresh(service)
+    assert user.force_join_suspended is True
+    assert service.status == ServiceStatus.ACTIVE.value
+    assert service.force_join_suspended is False

@@ -34,7 +34,7 @@ BTN_DEPT_BOTLIC = "خرید و لایسنس ربات 🤖"
 BTN_DEPT_WALLET = "کیف پول و مالی 💳"
 BTN_DEPT_REFERRAL = "زیرمجموعه‌گیری 👥"
 BTN_DEPT_SITE = "وب‌سایت 🌐"
-BTN_DEPT_GENERAL = "سایر / پشتیبانی عمومی 💬"
+BTN_DEPT_GENERAL = "سایر 💬"
 
 # =====================================================================================
 # Buttons: AI support (user)

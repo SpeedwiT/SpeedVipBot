@@ -33,11 +33,11 @@ class VCatCB(CallbackData, prefix="vc"):
 
 class VPlanCB(CallbackData, prefix="vp"):
     id: int
-    action: str = "view"  # view | buy | disc
+    action: str = "view"  # view | buy | gift | disc
 
 
 class VFlowCB(CallbackData, prefix="vf"):
-    action: str  # custom | gb | days | rnd | disc | confirm | pay
+    action: str  # custom | gb | days | rnd | gift | ungift | disc | confirm | pay
     v: int = 0
     n: str = ""  # confirm-screen nonce (pay)
 
@@ -101,7 +101,10 @@ def other_kind(kind: str) -> InlineKeyboardMarkup:
 
 
 def product_details(product: Product, *, discount_applied: bool) -> InlineKeyboardMarkup:
-    kb = Kb().row(green(texts.BTN_BUY, VPlanCB(id=product.id, action="buy")))
+    kb = Kb().row(
+        green(texts.BTN_BUY, VPlanCB(id=product.id, action="buy")),
+        green(texts.BTN_GIFT, VPlanCB(id=product.id, action="gift")),
+    )
     if not discount_applied:
         kb.row(blue(common.BTN_DISCOUNT, VPlanCB(id=product.id, action="disc")))
     back = VCatCB(id=product.category_id) if product.category_id else MenuCB(action="buy")
@@ -127,10 +130,24 @@ def presets(action: str, values: Sequence[int], unit: str) -> InlineKeyboardMark
     return kb.cancel(MenuCB(action="buy"), texts.BTN_CANCEL).markup()
 
 
-def confirm(nonce: str, *, allow_discount: bool, cancel_cb: CallbackData) -> InlineKeyboardMarkup:
+def confirm(
+    nonce: str,
+    *,
+    allow_discount: bool,
+    cancel_cb: CallbackData,
+    is_gift: bool = False,
+    allow_gift: bool = True,
+) -> InlineKeyboardMarkup:
     kb = Kb().row(green(texts.BTN_PAY, VFlowCB(action="pay", n=nonce)))
     if allow_discount:
         kb.row(blue(common.BTN_DISCOUNT, VFlowCB(action="disc")))
+    if is_gift:
+        kb.row(
+            blue(texts.BTN_GIFT_CHANGE, VFlowCB(action="gift")),
+            blue(texts.BTN_GIFT_SELF, VFlowCB(action="ungift")),
+        )
+    elif allow_gift:
+        kb.row(blue(texts.BTN_GIFT, VFlowCB(action="gift")))
     return kb.cancel(cancel_cb, texts.BTN_CANCEL).markup()
 
 

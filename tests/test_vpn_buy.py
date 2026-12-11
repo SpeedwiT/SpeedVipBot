@@ -473,6 +473,99 @@ async def test_custom_without_panel_is_manual(tg, session, app, panel_state):
     assert service.status == ServiceStatus.PENDING.value and service.price == 45_000
 
 
+# ---------------------------------------------------------------- gift purchase
+
+
+async def test_gift_vpn_plan_end_to_end_and_recipient_delivery(tg, session, app, panel_state):
+    shop = await setup_shop(session, app)
+    await make_user(session, tg.user_id, balance=200_000, full_name="سارا", username="sara")
+    recipient = await make_user(session, 5002, balance=0, full_name="رضا", username="reza")
+    await session.commit()
+
+    sara_tg = tg.as_user(tg.user_id, first_name="سارا", username="sara")
+    await sara_tg.send("/start")
+    await sara_tg.click(common.BTN_BUY_VPN)
+    await sara_tg.click("ویژه تانل")
+    await sara_tg.click("20 گیگ")
+    assert texts.BTN_GIFT in sara_tg.screen().labels()
+    await sara_tg.click(texts.BTN_GIFT)
+    assert "خرید هدیه اشتراک VPN" in sara_tg.screen().text
+
+    # Validation: unknown user & self-gift rejected
+    await sara_tg.send("@unknown_person")
+    assert "یافت نشد" in sara_tg.screen().text
+    await sara_tg.send("@sara")
+    assert texts.GIFT_SELF_NOT_ALLOWED in sara_tg.screen().text
+
+    # Valid recipient by @username
+    await sara_tg.send("@Reza")
+    assert "نام کاربری" in sara_tg.screen().text
+    await sara_tg.send("gift_reza1")
+
+    confirm_text = sara_tg.screen().text
+    assert "گیرنده هدیه" in confirm_text and "5002" in confirm_text and "80,000 تومان" in confirm_text
+    await sara_tg.click(texts.BTN_PAY)
+
+    # Buyer paid and sees gift confirmation; recipient did not lose balance
+    buyer = await fresh(session, User, tg.user_id)
+    rec_after = await fresh(session, User, recipient.id)
+    assert buyer.balance == 120_000 and rec_after.balance == 0
+    assert "هدیه شما با موفقیت ارسال شد" in sara_tg.screen().text
+
+    # Service belongs to the recipient and is active on the panel
+    service = (await session.execute(select(Service))).scalar_one()
+    assert service.user_id == recipient.id and service.status == ServiceStatus.ACTIVE.value
+    assert "gift_reza1" in panel_state.users
+
+    # Recipient received full VPN config + gift banner naming the sender
+    rec_photos = tg.sent(SendPhoto, chat_id=recipient.id)
+    assert len(rec_photos) == 1
+    assert "هدیه داده شد" in rec_photos[0].caption
+    assert "سارا" in rec_photos[0].caption and "@sara" in rec_photos[0].caption
+    assert "gift_reza1" in rec_photos[0].caption
+    assert "https://sub.example.com/sub/gift_reza1-tok" in rec_photos[0].caption
+
+    # Recipient can also open their gifted service under "سرویس‌های من"
+    rec_tg = tg.as_user(recipient.id, first_name="رضا", username="reza")
+    await rec_tg.send("/start")
+    await rec_tg.click(common.BTN_MY_SERVICES)
+    await rec_tg.click("gift_reza1")
+    assert "gift_reza1" in rec_tg.screen().text
+
+
+async def test_custom_plan_gift_toggle_and_failure_refunds_buyer(tg, session, app, panel_state):
+    await make_user(session, tg.user_id, balance=200_000, full_name="سارا")
+    recipient = await make_user(session, 5002, balance=0, full_name="رضا")
+    panel = await make_panel(session, app, name="Custom")
+    await app.settings.set(K.VPN_CUSTOM_PANEL_ID, panel.id)
+    await session.commit()
+
+    await tg.send("/start")
+    await tg.click(common.BTN_BUY_VPN)
+    await tg.click(texts.BTN_CUSTOM_PLAN)
+    await tg.click("10 گیگ")
+    await tg.click("30 روز")
+    await tg.send("gift_c1")
+    assert texts.BTN_GIFT in tg.screen().labels()
+
+    # Switch to gift by numeric ID, then back to self, then gift again
+    await tg.click(texts.BTN_GIFT)
+    await tg.send(str(recipient.id))
+    assert "5002" in tg.screen().text
+    await tg.click(texts.BTN_GIFT_SELF)
+    assert "5002" not in tg.screen().text
+    await tg.click(texts.BTN_GIFT)
+    await tg.send(str(recipient.id))
+
+    # Simulate panel provisioning failure (no job queue -> immediate refund to buyer!)
+    app.queue = None
+    panel_state.down = True
+    await tg.click(texts.BTN_PAY)
+    assert (await fresh(session, User, tg.user_id)).balance == 200_000
+    assert (await fresh(session, User, recipient.id)).balance == 0
+    assert (await session.execute(select(Service))).scalar_one().status == ServiceStatus.FAILED.value
+
+
 # ---------------------------------------------------------------- static checks
 
 

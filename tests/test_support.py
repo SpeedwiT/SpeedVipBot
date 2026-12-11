@@ -86,6 +86,7 @@ async def test_support_menu(tg, app):
 
 
 def test_button_labels_fit():
+    assert texts.BTN_DEPT_GENERAL == "سایر 💬"
     for name in dir(texts):
         if name.startswith("BTN_"):
             assert len(getattr(texts, name)) <= MAX_LABEL, name
