@@ -59,8 +59,7 @@ def section(auto_enabled: bool, can_restore: bool) -> InlineKeyboardMarkup:
     kb.row(green(t.BTN_BACKUP_NOW, BackupCB(action="now")))
     kb.row(blue(t.BTN_AUTO_ON if auto_enabled else t.BTN_AUTO_OFF, BackupCB(action="auto")))
     kb.row(blue(t.BTN_INTERVAL, BackupCB(action="interval")), blue(t.BTN_KEEP, BackupCB(action="keep")))
-    kb.row(blue(t.BTN_DESTINATION, BackupCB(action="dest")))
-    kb.row(blue(t.BTN_FILES, BackupCB(action="files")))
+    kb.row(blue(t.BTN_DESTINATION, BackupCB(action="dest")), blue(t.BTN_FILES, BackupCB(action="files")))
     kb.row(green(t.BTN_CONFIG, BackupCB(action="cfg")))
     kb.row(blue(t.BTN_MIGRATE, BackupCB(action="migrate")))
     if can_restore:

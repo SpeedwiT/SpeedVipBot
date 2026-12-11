@@ -181,11 +181,10 @@ def admin_home(*, vendor: bool = False, creator: bool = False, host_mode: bool =
     kb = Kb()
     if vendor:
         from app.texts import managed as managed_texts
-        kb.row(red(bl.BTN_CR_PANEL, AdminCB(section="vendor")))
-        kb.row(red(managed_texts.BTN_MANAGED, AdminCB(section="managed")))
+        kb.row(red(bl.BTN_CR_PANEL, AdminCB(section="vendor")), red(managed_texts.BTN_MANAGED, AdminCB(section="managed")))
     elif creator:
         kb.row(red(bl.BTN_CR_PANEL, BlCB(action="creator")))
-    return (
+    kb = (
         kb
         .row(b(t.BTN_STATS, "stats"), b(t.BTN_USERS, "users"))
         .row(b(t.BTN_DATA, "data"), b(t.BTN_BACKUP, "backup"))
@@ -195,19 +194,21 @@ def admin_home(*, vendor: bool = False, creator: bool = False, host_mode: bool =
         .row(b(t.BTN_PANELS, "panels"), b(t.BTN_VPN, "vpn"))
         .row(b(t.BTN_VPS, "vps"), b(t.BTN_HOST_ADMIN, "host"))
         .row(b(t.BTN_DOMAINS, "domains"), b(t.BTN_RESELLER, "reseller"))
-        .row(b(common.BTN_VIRTUAL, "virtual"))
-        .row(b(t.BTN_REFERRAL, "referral"))
+        .row(b(common.BTN_VIRTUAL, "virtual"), b(t.BTN_REFERRAL, "referral"))
         .row(b(t.BTN_TICKETS, "tickets"), b(t.BTN_AI, "ai"))
         .row(b(t.BTN_TUTORIALS, "tutorials"), b(t.BTN_BROADCAST, "broadcast"))
         .row(b(channel_post_texts.BTN_CHANNEL_POST, "channelpost"))
         .row(b(t.BTN_FORCE_JOIN, "force_join"), b(t.BTN_EMOJI, "emoji"))
         .row(b(t.BTN_THEME, "theme"), b(t.BTN_SETTINGS, "settings"))
         .row(b(t.BTN_ADMINS, "admins"), b(bl.BTN_BL_STATUS, "botlicense"))
-        .row(b(t.BTN_WEBSITE, "website"))
-        .row(b(t.BTN_MENU_TOGGLE, "menu"), b(t.BTN_HOST_PANEL, "host_panel") if host_mode else b(t.BTN_RESTART, "restart"))
-        .row(red(t.BTN_BOT_MENU, MenuCB(action="home")))
-        .markup()
     )
+    if host_mode:
+        kb.row(b(t.BTN_WEBSITE, "website"), b(t.BTN_HOST_PANEL, "host_panel"))
+    else:
+        kb.row(b(t.BTN_WEBSITE, "website"))
+        kb.row(b(t.BTN_RESTART, "restart"))
+    kb.row(b(t.BTN_MENU_TOGGLE, "menu"))
+    return kb.row(red(t.BTN_BOT_MENU, MenuCB(action="home"))).markup()
 
 
 PERIODS = (("today", t.BTN_PERIOD_TODAY), ("week", t.BTN_PERIOD_WEEK), ("month", t.BTN_PERIOD_MONTH), ("all", t.BTN_PERIOD_ALL))
