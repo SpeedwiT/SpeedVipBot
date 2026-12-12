@@ -24,6 +24,7 @@ from tests.test_payments_helpers import (  # noqa: F401  (fixtures)
     make_invoice,
     reload,
 )
+from tests.tg import TEXT_METHODS, msg_text
 
 
 async def _start_zarinpal(tg, amount_label: str = "100,000 تومان") -> None:
@@ -62,7 +63,7 @@ async def test_zarinpal_paid_via_deep_link(tg, session, fake_zarinpal):
     assert "پرداخت موفق" in tg.screen().text
     assert await balance(session, tg.user_id) == 100_000
     assert (await reload(session, Invoice, invoice.id)).gateway_data["ref_id"] == "201"
-    admin_notes = [r.text for r in tg.sent(SendMessage, chat_id=1000)]
+    admin_notes = [msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=1000)]
     assert sum("شارژ آنلاین موفق" in t for t in admin_notes) == 1
 
 
@@ -99,7 +100,7 @@ async def test_zarinpal_paid_via_job(tg, app, bot, session, fake_zarinpal):
     assert await jobs.check_gateway_payments({"app": app, "bot": bot}) == 1
     assert await jobs.check_gateway_payments({"app": app, "bot": bot}) == 0
     assert await balance(session, tg.user_id) == 100_000
-    notes = [r.text for r in tg.sent(SendMessage, chat_id=tg.user_id)]
+    notes = [msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=tg.user_id)]
     assert sum("پرداخت شما تایید شد" in t for t in notes) == 1
 
 
@@ -236,8 +237,8 @@ async def test_nowpayments_partially_paid(tg, app, bot, session, fake_nowpayment
     await jobs.check_gateway_payments({"app": app, "bot": bot})
     await jobs.check_gateway_payments({"app": app, "bot": bot})  # notified only once
     assert await balance(session, tg.user_id) == 0
-    user_notes = [r.text for r in tg.sent(SendMessage, chat_id=tg.user_id) if "پرداخت ناقص" in r.text]
-    admin_notes = [r.text for r in tg.sent(SendMessage, chat_id=1000) if "پرداخت ناقص" in r.text]
+    user_notes = [msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=tg.user_id) if "پرداخت ناقص" in msg_text(r)]
+    admin_notes = [msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=1000) if "پرداخت ناقص" in msg_text(r)]
     assert len(user_notes) == 1 and len(admin_notes) == 1 and "0.9" in user_notes[0]
     (invoice,) = await invoices(session)
     assert invoice.status == InvoiceStatus.PENDING
@@ -334,8 +335,8 @@ async def test_nowpayments_unknown_error_shows_code_and_alerts_admins(tg, app, s
     fake_nowpayments.create_error = (400, "PAYOUT_WALLET_NOT_SET")
     await _crypto_invoice(tg, app)
     assert "PAYOUT_WALLET_NOT_SET" in tg.screen().text and await invoices(session) == []
-    alerts = [r for r in mock_session.requests if isinstance(r, SendMessage) and int(r.chat_id) == 1000]
-    assert alerts and "خطای درگاه NowPayments" in alerts[-1].text
+    alerts = [r for r in mock_session.requests if isinstance(r, TEXT_METHODS) and int(r.chat_id) == 1000]
+    assert alerts and "خطای درگاه NowPayments" in msg_text(alerts[-1])
 
 
 def test_usd_conversion_rounds_up():

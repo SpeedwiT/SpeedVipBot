@@ -23,6 +23,7 @@ from app.jobs import backup as jobs
 from app.services import backup as svc
 from app.services.settings import K
 from app.texts import backup as t
+from tests.tg import TEXT_METHODS, msg_text
 from app.texts import common
 from tests.factories import make_panel, make_product, make_service, make_user
 
@@ -360,8 +361,8 @@ async def test_auto_backup_failure_notifies_once(app, bot, bdir, mock_session, m
     monkeypatch.setattr(svc, "create_backup", boom)
     assert await jobs.run_auto_backup(app, bot) == "failed"
     assert await jobs.run_auto_backup(app, bot) == "failed"
-    alerts = [r for r in mock_session.requests if isinstance(r, SendMessage) and "بکاپ خودکار ناموفق" in r.text]
-    assert len(alerts) == 1 and "دیسک پر است" in alerts[0].text
+    alerts = [r for r in mock_session.requests if isinstance(r, TEXT_METHODS) and "بکاپ خودکار ناموفق" in msg_text(r)]
+    assert len(alerts) == 1 and "دیسک پر است" in msg_text(alerts[0])
 
 
 async def test_send_size_guard(app, bot, bdir, mock_session, monkeypatch):
@@ -370,4 +371,4 @@ async def test_send_size_guard(app, bot, bdir, mock_session, monkeypatch):
     result = await jobs.deliver(app, bot, info, [1000])
     assert result.too_big and not result.sent_to
     assert not [r for r in mock_session.requests if isinstance(r, SendDocument)]
-    assert any("سقف ارسال" in r.text for r in mock_session.requests if isinstance(r, SendMessage))
+    assert any("سقف ارسال" in msg_text(r) for r in mock_session.requests if isinstance(r, TEXT_METHODS))

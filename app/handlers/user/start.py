@@ -109,18 +109,59 @@ async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> I
     return kb.markup()
 
 
-async def main_menu_text(app: App) -> str:
+async def main_menu_text(app: App, user: User | None = None, *, active_services: int | None = None) -> str:
     welcome, shop = await app.settings.get(K.WELCOME_TEXT), await app.settings.get(K.SHOP_NAME)
+    if user is not None and await app.settings.get(K.RICH_UI_ENABLED):
+        base = common.MAIN_MENU_RICH.format(
+            shop=esc(shop),
+            name=esc(user.full_name or "کاربر"),
+            welcome=welcome,
+            balance=money(user.balance),
+            active=int(active_services or 0),
+            user_id=user.id,
+            version=__version__,
+        )
+        if "👇" not in welcome:
+            base += common.MAIN_MENU_PROMPT
+        return base
     return welcome + common.MAIN_MENU_FOOTER.format(shop=esc(shop), version=__version__)
 
 
+async def _resolve_user_and_active(
+    event: Message | CallbackQuery, session: AsyncSession, user: User | None
+) -> tuple[User | None, int]:
+    resolved = user
+    if resolved is None and getattr(event, "from_user", None) is not None:
+        resolved = await session.get(User, event.from_user.id)
+    if resolved is None:
+        return None, 0
+    active = (
+        await session.execute(
+            select(func.count(Service.id)).where(
+                Service.user_id == resolved.id,
+                Service.status == ServiceStatus.ACTIVE.value,
+            )
+        )
+    ).scalar_one()
+    return resolved, int(active or 0)
+
+
 async def show_main_menu(
-    event: Message | CallbackQuery, app: App, session: AsyncSession, is_admin: bool
+    event: Message | CallbackQuery,
+    app: App,
+    session: AsyncSession,
+    is_admin: bool,
+    user: User | None = None,
 ) -> None:
     from app.handlers.user import keyboard_mode
 
     markup = await main_menu_markup(app, session, is_admin)
-    text = await main_menu_text(app)
+    resolved_user, active_count = (
+        await _resolve_user_and_active(event, session, user)
+        if await app.settings.get(K.RICH_UI_ENABLED)
+        else (user, 0)
+    )
+    text = await main_menu_text(app, resolved_user, active_services=active_count)
     if await keyboard_mode.is_reply_mode(app):
         await keyboard_mode.show_home_reply(event, app, text, keyboard_mode.entries_from_markup(markup))
     else:
@@ -252,7 +293,20 @@ async def show_services(event, app: App, session: AsyncSession, user: User, page
         blue(common.BTN_NEXT, MenuCB(action="services", arg=page + 1)) if len(services) > SERVICES_PAGE else None,
     )
     kb.back(MenuCB(action="home"))
-    await render(event, app, common.MY_SERVICES_TITLE, kb.markup())
+    if await app.settings.get(K.RICH_UI_ENABLED):
+        total, active, pending = (
+            await session.execute(
+                select(
+                    func.count(Service.id),
+                    func.count(Service.id).filter(Service.status == ServiceStatus.ACTIVE.value),
+                    func.count(Service.id).filter(Service.status == ServiceStatus.PENDING.value),
+                ).where(Service.user_id == user.id, Service.status != ServiceStatus.CANCELLED.value)
+            )
+        ).one()
+        title = common.MY_SERVICES_SUMMARY.format(active=active, pending=pending, total=total)
+    else:
+        title = common.MY_SERVICES_TITLE
+    await render(event, app, title, kb.markup())
 
 
 @router.callback_query(MenuCB.filter(F.action == "services"))

@@ -16,6 +16,7 @@ from app.services.settings import K
 from app.texts import common
 from app.texts import reseller as texts
 from tests.factories import make_product, make_user
+from tests.tg import TEXT_METHODS, msg_text
 from tests.test_reseller_fixtures import (  # noqa: F401  (fake_panel is a fixture)
     ADMIN_ID,
     PRODUCT_TITLE,
@@ -331,7 +332,7 @@ async def test_manual_product_purchase_with_discount_and_referral(tg, app, sessi
     assert "اطلاعات پنل به‌زودی توسط پشتیبانی ارسال می‌شود" in tg.screen().text
     assert await balance_of(session) == 370_000
     assert await balance_of(session, 4242) == 63_000  # 10% referral commission
-    assert any(int(r.chat_id) == 4242 and "پورسانت" in r.text for r in tg.sent(SendMessage))
+    assert any(int(r.chat_id) == 4242 and "پورسانت" in msg_text(r) for r in tg.sent(TEXT_METHODS))
 
     notification = tg.session.chat_messages(ADMIN_ID)[-1]
     assert texts.REASON_MANUAL in notification.text

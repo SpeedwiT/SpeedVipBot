@@ -23,6 +23,7 @@ from app.texts import botlicense as t
 from app.texts import common
 from tests.conftest import TEST_SIGNING_KEY
 from tests.factories import make_user
+from tests.tg import TEXT_METHODS, msg_text
 from tests.tg import MockSession, TgClient
 
 ADMIN_ID, USER_ID, CREATOR_ID = 1000, 5001, 4242
@@ -376,7 +377,7 @@ async def test_shop_sells_license_and_lists_it_in_my_services(tg, admin, session
     assert balance == 100_000
     invoice = await session.get(Invoice, issued.invoice_id)
     assert invoice.kind == "bot_license" and invoice.amount == 500_000 and invoice.service_id == service.id
-    sale = [r.text for r in tg.sent(chat_id=ADMIN_ID) if "فروش ربات" in (r.text or "")]
+    sale = [msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=ADMIN_ID) if "فروش ربات" in msg_text(r)]
     assert sale and "زمان:" in sale[0] and invoice.code in sale[0]
     # «سرویس‌های من»
     await tg.click_data(MenuCB(action="services"))
@@ -421,7 +422,7 @@ async def test_activation_and_renewal_update_the_service(tg, session, app):
     assert (renewal.bot_id, renewal.service_id) == (777, service.id)
     service = await session.get(Service, service.id, populate_existing=True)
     assert service.expires_at == first_end + timedelta(days=30)
-    assert any("تمدید لایسنس ربات" in (r.text or "") for r in tg.sent(chat_id=ADMIN_ID))
+    assert any("تمدید لایسنس ربات" in msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=ADMIN_ID))
 
 
 async def test_admin_revoke_and_extend_from_issued_card(admin, session, app):
@@ -591,7 +592,7 @@ async def test_revoke_notifies_buyer_and_suspends_service(admin, tg, session, ap
     await admin.click_data(VdCB(action="revoke", id=item.id))
     await admin.send("نقض قوانین استفاده")
 
-    sent = [r for r in admin.sent(SendMessage) if int(getattr(r, "chat_id", 0)) == USER_ID]
-    assert sent and "غیرفعال شد" in sent[-1].text and "نقض قوانین استفاده" in sent[-1].text
+    sent = [r for r in admin.sent(TEXT_METHODS) if int(getattr(r, "chat_id", 0)) == USER_ID]
+    assert sent and "غیرفعال شد" in msg_text(sent[-1]) and "نقض قوانین استفاده" in msg_text(sent[-1])
     await session.refresh(svc)
     assert svc.status == ServiceStatus.SUSPENDED.value

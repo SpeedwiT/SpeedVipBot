@@ -9,6 +9,7 @@ from aiogram.methods import SendMessage
 from app.handlers.admin import updater as uh
 from app.services import updater
 from app.services.settings import K
+from tests.tg import TEXT_METHODS, msg_text
 
 ADMIN_ID = 1000
 
@@ -27,10 +28,10 @@ async def test_notify_on_startup_success(app, bot, mock_session, monkeypatch):
 
     await uh.notify_finished(app, bot, "mybot")
 
-    sent = [r for r in mock_session.requests if isinstance(r, SendMessage) and int(r.chat_id) == ADMIN_ID]
+    sent = [r for r in mock_session.requests if isinstance(r, TEXT_METHODS) and int(r.chat_id) == ADMIN_ID]
     assert sent, "the requesting admin was notified"
-    assert "به‌روزرسانی شد" in sent[-1].text
-    assert "feature A" in sent[-1].text  # the changelog is included
+    assert "به‌روزرسانی شد" in msg_text(sent[-1])
+    assert "feature A" in msg_text(sent[-1])  # the changelog is included
     # the pending flag is cleared so it won't notify again
     assert await app.settings.get(K.UPDATE_PENDING) is None
 
@@ -40,12 +41,12 @@ async def test_notify_on_startup_failure(app, bot, mock_session, monkeypatch):
                                               "at": datetime.now(timezone.utc).isoformat()})
     monkeypatch.setattr(updater, "read_status", lambda _app: _status("failed"))
     await uh.notify_finished(app, bot, "mybot")
-    sent = [r for r in mock_session.requests if isinstance(r, SendMessage) and int(r.chat_id) == ADMIN_ID]
-    assert sent and "ناموفق" in sent[-1].text
+    sent = [r for r in mock_session.requests if isinstance(r, TEXT_METHODS) and int(r.chat_id) == ADMIN_ID]
+    assert sent and "ناموفق" in msg_text(sent[-1])
 
 
 async def test_no_notify_when_nothing_pending(app, bot, mock_session, monkeypatch):
     await app.settings.set(K.UPDATE_PENDING, None)
     monkeypatch.setattr(updater, "read_status", lambda _app: _status("done"))
     await uh.notify_finished(app, bot, "mybot")
-    assert not [r for r in mock_session.requests if isinstance(r, SendMessage)]
+    assert not [r for r in mock_session.requests if isinstance(r, TEXT_METHODS)]

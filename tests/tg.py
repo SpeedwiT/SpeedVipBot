@@ -40,6 +40,7 @@ from aiogram.methods import (
     SendMediaGroup,
     SendMessage,
     SendPhoto,
+    SendRichMessage,
     SendVideo,
     TelegramMethod,
 )
@@ -55,9 +56,12 @@ from aiogram.types import (
     Message,
     MessageId,
     PhotoSize,
+    RichMessage,
     Update,
     User,
 )
+
+from app.ui.rich import rich_html_to_plain_preview
 
 BOT_ID = 777000
 
@@ -74,8 +78,9 @@ class Sent:
     message_id: int
     text: str | None
     markup: Any
-    kind: str = "text"  # text | photo | document | ...
+    kind: str = "text"  # text | rich | photo | document | ...
     deleted: bool = False
+    rich_html: str | None = None
 
     def buttons(self) -> list[Any]:
         if not isinstance(self.markup, InlineKeyboardMarkup):
@@ -130,6 +135,8 @@ class MockSession(BaseSession):
         }
         if sent.kind == "text":
             kwargs["text"] = sent.text or ""
+        elif sent.kind == "rich":
+            kwargs["rich_message"] = RichMessage(blocks=[], is_rtl=True)
         else:
             kwargs["caption"] = sent.text
             if sent.kind == "photo":
@@ -159,6 +166,15 @@ class MockSession(BaseSession):
             ]
         if isinstance(method, SendMessage):
             return self._message(self._store(int(method.chat_id), method.text, method.reply_markup))
+        if isinstance(method, SendRichMessage):
+            sent = self._store(
+                int(method.chat_id),
+                rich_html_to_plain_preview(method.rich_message),
+                method.reply_markup,
+                "rich",
+            )
+            sent.rich_html = method.rich_message.html if method.rich_message else None
+            return self._message(sent)
         if isinstance(method, SendPhoto):
             return self._message(self._store(int(method.chat_id), method.caption, method.reply_markup, "photo"))
         if isinstance(method, (SendDocument, SendVideo, SendAnimation)):
@@ -174,8 +190,14 @@ class MockSession(BaseSession):
             if sent is None:
                 sent = self._store(key[0], None, None)
             if isinstance(method, EditMessageText):
-                sent.text = method.text
-                sent.kind = "text"
+                if getattr(method, "rich_message", None) is not None:
+                    sent.text = rich_html_to_plain_preview(method.rich_message)
+                    sent.rich_html = method.rich_message.html
+                    sent.kind = "rich"
+                else:
+                    sent.text = method.text
+                    sent.rich_html = None
+                    sent.kind = "text"
             elif isinstance(method, EditMessageCaption):
                 sent.text = method.caption
             sent.markup = method.reply_markup
@@ -215,6 +237,19 @@ class MockSession(BaseSession):
 
     def chat_messages(self, chat_id: int) -> list[Sent]:
         return [self.messages[k] for k in self.order if k[0] == chat_id and not self.messages[k].deleted]
+
+
+TEXT_METHODS = (SendMessage, SendRichMessage)
+
+
+def msg_text(method: Any) -> str:
+    """Extract readable HTML/plain text from a recorded SendMessage or SendRichMessage."""
+    if isinstance(method, SendRichMessage):
+        return rich_html_to_plain_preview(method.rich_message)
+    rich = getattr(method, "rich_message", None)
+    if rich is not None:
+        return rich_html_to_plain_preview(rich)
+    return getattr(method, "text", None) or ""
 
 
 class TgClient:

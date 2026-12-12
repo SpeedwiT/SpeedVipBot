@@ -15,10 +15,11 @@ from app.services import theme
 from app.services.settings import DEFAULT_WELCOME, DEFAULTS, K
 from app.texts import admin as t
 from app.texts import common
+from tests.tg import TEXT_METHODS
 
 
 def _menu_button(tg, label: str):
-    sent = tg.sent(SendMessage)[-1]
+    sent = tg.sent(TEXT_METHODS)[-1]
     return [b for row in sent.reply_markup.inline_keyboard for b in row if label in b.text or b.text == label]
 
 
@@ -71,9 +72,10 @@ async def test_welcome_text_keeps_formatting_and_reset(admin, app, tg):
     await admin.send_message_object(text="سلام دوستان", entities=[MessageEntity(type="bold", offset=0, length=4)])
     assert "<b>سلام</b> دوستان" in admin.screen().text
     await admin.click(common.BTN_CONFIRM)
+    await app.settings.get(K.WELCOME_TEXT) == "<b>سلام</b> دوستان"
     assert await app.settings.get(K.WELCOME_TEXT) == "<b>سلام</b> دوستان"
     await tg.send("/start")
-    assert tg.screen().text.startswith("<b>سلام</b> دوستان")
+    assert "<b>سلام</b> دوستان" in tg.screen().text
     await admin.click(t.BTN_WELCOME_RESET)
     assert t.WELCOME_RESET_DONE in admin.alerts()
     app.settings.clear_cache()
@@ -204,13 +206,14 @@ async def test_emoji_add_fsm_and_outgoing_tg_emoji(admin, app, tg, mock_session)
     assert [(r.emoji, r.custom_emoji_id) for r in rows] == [("🛒", "123")]
 
     await tg.send("/start")
-    buy = [b for b in tg.sent(SendMessage)[-1].reply_markup.inline_keyboard[0] if b.icon_custom_emoji_id == "123"]
+    buy = [b for b in tg.sent(TEXT_METHODS)[-1].reply_markup.inline_keyboard[0] if b.icon_custom_emoji_id == "123"]
     assert buy  # main menu "خرید اشتراک 🛒" got the premium icon
     await tg.click(common.BTN_ACCOUNT)
     await admin.click(common.BTN_BACK)
-    listing = [r for r in mock_session.requests if getattr(r, "text", None) and "ایموجی‌های ثبت‌شده" in r.text][-1]
-    assert '<tg-emoji emoji-id="123">🛒</tg-emoji>' in listing.text
-    assert "<code>🛒</code>" in listing.text
+    from tests.tg import msg_text
+    listing = [r for r in mock_session.requests if "ایموجی‌های ثبت‌شده" in msg_text(r)][-1]
+    assert '<tg-emoji emoji-id="123">🛒</tg-emoji>' in msg_text(listing)
+    assert "<code>🛒</code>" in msg_text(listing)
 
     # delete with confirmation
     await admin.click("حذف")
@@ -275,7 +278,7 @@ async def test_theme_change_color_label_icon_and_reset(admin, app, tg):
     assert (await theme.get_theme(app))["کیف پول"]["icon"] == "777"
 
     await tg.send("/start")
-    button = [b for row in tg.sent(SendMessage)[-1].reply_markup.inline_keyboard for b in row if b.icon_custom_emoji_id == "777"]
+    button = [b for row in tg.sent(TEXT_METHODS)[-1].reply_markup.inline_keyboard for b in row if b.icon_custom_emoji_id == "777"]
     assert button and button[0].text == "ولت من" and button[0].style == "danger"
 
     await admin.click(t.BTN_ICON_REMOVE)

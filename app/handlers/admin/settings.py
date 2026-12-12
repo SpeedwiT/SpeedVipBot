@@ -74,8 +74,9 @@ async def _expired(call: CallbackQuery, state: FSMContext, expected: str) -> dic
 async def show_settings(event: Message | CallbackQuery, app: App) -> None:
     values = await app.settings.get_many(
         K.SHOP_NAME, K.WELCOME_TEXT, K.SUPPORT_CHAT_ID, K.SUPPORT_USERNAME, K.MAINTENANCE, K.FORCE_JOIN_ENABLED,
-        K.BUTTON_COLOR_MODE, K.EXPIRY_REMINDER_DAYS, K.KEYBOARD_MODE, K.KEYBOARD_PERSISTENT,
+        K.RICH_UI_ENABLED, K.BUTTON_COLOR_MODE, K.EXPIRY_REMINDER_DAYS, K.KEYBOARD_MODE, K.KEYBOARD_PERSISTENT,
     )
+    rich_ui = bool(values[K.RICH_UI_ENABLED])
     text = t.SETTINGS_HOME.format(
         shop=esc(values[K.SHOP_NAME]),
         welcome=t.WELCOME_DEFAULT if values[K.WELCOME_TEXT] == DEFAULT_WELCOME else t.WELCOME_CUSTOM,
@@ -83,6 +84,7 @@ async def show_settings(event: Message | CallbackQuery, app: App) -> None:
         support=esc(values[K.SUPPORT_USERNAME]) if values[K.SUPPORT_USERNAME] else t.NOT_SET,
         maintenance=t.ON if values[K.MAINTENANCE] else t.OFF,
         force_join=t.ON if values[K.FORCE_JOIN_ENABLED] else t.OFF,
+        rich_ui=t.ON if rich_ui else t.OFF,
         color_mode=t.COLOR_MODE_TITLES.get(values[K.BUTTON_COLOR_MODE], t.COLOR_MODE_TITLES["native"]),
         reminders=reminder_days_text(values[K.EXPIRY_REMINDER_DAYS] or []),
     )
@@ -90,6 +92,7 @@ async def show_settings(event: Message | CallbackQuery, app: App) -> None:
         bool(values[K.MAINTENANCE]), bool(values[K.FORCE_JOIN_ENABLED]),
         reply_mode=str(values[K.KEYBOARD_MODE] or "inline") == "reply",
         persistent=bool(values[K.KEYBOARD_PERSISTENT]),
+        rich_ui=rich_ui,
     ))
 
 
@@ -134,6 +137,14 @@ async def toggle_force_join(call: CallbackQuery, app: App) -> None:
     if not value:
         await app.enqueue("check_force_join")
     await call.answer(t.FJ_ON_TOAST if value else t.FJ_OFF_TOAST)
+    await show_settings(call, app)
+
+
+@router.callback_query(SettingsCB.filter(F.action == "rich"))
+async def toggle_rich_ui(call: CallbackQuery, app: App) -> None:
+    value = not bool(await app.settings.get(K.RICH_UI_ENABLED))
+    await app.settings.set(K.RICH_UI_ENABLED, value)
+    await call.answer(t.RICH_UI_ON_TOAST if value else t.RICH_UI_OFF_TOAST)
     await show_settings(call, app)
 
 

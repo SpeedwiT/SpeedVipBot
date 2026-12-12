@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from aiogram.methods import EditMessageText, SendMessage
+
+from tests.tg import TEXT_METHODS
 from sqlalchemy import func, select
 
 from app.db.enums import InvoiceKind, ProductKind
@@ -144,7 +146,7 @@ def test_button_icon_and_color_modes():
 async def test_vipbot_applies_premium_emoji_to_outgoing(tg, app, mock_session):
     await app.emoji.upsert("💳", "5555")
     await tg.send("/start")
-    sent = [r for r in tg.sent(SendMessage)][-1]
+    sent = [r for r in tg.sent(TEXT_METHODS)][-1]
     wallet_btn = [b for row in sent.reply_markup.inline_keyboard for b in row if b.icon_custom_emoji_id == "5555"]
     assert wallet_btn and wallet_btn[0].text == "کیف پول"
 
@@ -264,11 +266,11 @@ async def test_one_refused_premium_emoji_does_not_turn_the_others_off(tg, app, m
     mock_session.reject_emoji_ids = {"9999"}
     mock_session.unknown_emoji_ids = {"9999"}
     await tg.send("/start")
-    icons = {b.icon_custom_emoji_id for row in tg.sent(SendMessage)[-1].reply_markup.inline_keyboard for b in row}
+    icons = {b.icon_custom_emoji_id for row in tg.sent(TEXT_METHODS)[-1].reply_markup.inline_keyboard for b in row}
     assert {"1111", "2222"} <= icons and "9999" not in icons
     assert "🛒" in app.emoji.blocked
     await tg.send("/start")  # the next messages go straight out with the remaining premium emojis
-    icons = {b.icon_custom_emoji_id for row in tg.sent(SendMessage)[-1].reply_markup.inline_keyboard for b in row}
+    icons = {b.icon_custom_emoji_id for row in tg.sent(TEXT_METHODS)[-1].reply_markup.inline_keyboard for b in row}
     assert {"1111", "2222"} <= icons
 
 
@@ -277,7 +279,7 @@ async def test_refused_emoji_that_telegram_knows_is_found_as_the_newest(tg, app,
     await app.emoji.upsert("🌍", "3333")  # newest; known to Telegram but refused in messages
     mock_session.reject_emoji_ids = {"3333"}
     await tg.send("/start")
-    icons = {b.icon_custom_emoji_id for row in tg.sent(SendMessage)[-1].reply_markup.inline_keyboard for b in row}
+    icons = {b.icon_custom_emoji_id for row in tg.sent(TEXT_METHODS)[-1].reply_markup.inline_keyboard for b in row}
     assert "1111" in icons and "3333" not in icons
     assert list(app.emoji.blocked) == ["🌍"]
     await app.emoji.upsert("🌍", "4444")  # re-adding it with another premium emoji clears the mark

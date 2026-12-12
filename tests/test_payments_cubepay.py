@@ -21,6 +21,7 @@ from tests.test_payments_helpers import (  # noqa: F401  (fixtures)
     make_invoice,
     reload,
 )
+from tests.tg import TEXT_METHODS, msg_text
 
 
 async def _cube_invoice(tg, app, amount: int = 200_000) -> None:
@@ -56,7 +57,7 @@ async def test_invoice_shows_card_and_exact_amount_and_is_credited_automatically
     assert await balance(session, tg.user_id) == 200_000
     assert await jobs.check_gateway_payments({"app": app, "bot": bot}) == 0  # credited once
     assert await balance(session, tg.user_id) == 200_000
-    assert any("شارژ" in (r.text or "") for r in mock_session.requests if isinstance(r, SendMessage) and r.chat_id == tg.user_id)
+    assert any("شارژ" in msg_text(r) for r in mock_session.requests if isinstance(r, TEXT_METHODS) and r.chat_id == tg.user_id)
 
 
 async def test_check_button_and_already_verified_counts_as_paid(tg, app, session, fake_cubepay):
@@ -92,7 +93,7 @@ async def test_create_errors(tg, app, session, fake_cubepay, mock_session):
     await _cube_invoice(tg, app)
     assert "هنوز تایید نشده" in tg.screen().text
     assert await invoices(session) == []  # the invoice is removed again
-    alerts = [r.text for r in mock_session.requests if isinstance(r, SendMessage) and r.chat_id == 1000]
+    alerts = [msg_text(r) for r in mock_session.requests if isinstance(r, TEXT_METHODS) and r.chat_id == 1000]
     assert alerts and "CubePay" in alerts[-1]
     fake_cubepay.create_error = (503, "capacity full")
     await _cube_invoice(tg, app)

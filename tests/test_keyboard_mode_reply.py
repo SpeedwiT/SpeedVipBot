@@ -8,7 +8,7 @@ from aiogram.types import ReplyKeyboardMarkup
 from app.services.settings import K
 from app.texts import admin as at
 from app.texts import common
-from tests.tg import TgClient
+from tests.tg import TEXT_METHODS, TgClient
 
 
 async def test_reply_mode_shows_reply_keyboard_and_routes(app, tg: TgClient) -> None:
@@ -48,13 +48,13 @@ async def test_lookup_is_emoji_and_square_insensitive() -> None:
 async def test_inline_mode_has_no_reply_keyboard(app, tg: TgClient) -> None:
     await app.settings.set(K.KEYBOARD_MODE, "inline")
     await tg.send("/start")
-    last = tg.sent(SendMessage)[-1]
+    last = tg.sent(TEXT_METHODS)[-1]
     assert not isinstance(last.reply_markup, ReplyKeyboardMarkup)
     # a plain text that happens to match a label is NOT intercepted in inline mode
-    before = len(tg.sent(SendMessage))
+    before = len(tg.sent(TEXT_METHODS))
     await tg.send(common.BTN_MY_SERVICES)
     # the fallback handler may answer, but no menu routing changed the screen to services
-    assert len(tg.sent(SendMessage)) >= before
+    assert len(tg.sent(TEXT_METHODS)) >= before
 
 
 async def test_admin_toggle_flips_setting(app, admin: TgClient) -> None:

@@ -18,6 +18,7 @@ from app.services import wallet
 from app.texts import admin as t
 from app.texts import common
 from tests.factories import make_service, make_user
+from tests.tg import TEXT_METHODS, msg_text
 
 
 @pytest.fixture(autouse=True)
@@ -77,7 +78,7 @@ async def test_broadcast_fsm_and_job(admin, session, queue, app, bot, mock_sessi
     assert job.SEND_INTERVAL in fast_job
     await session.refresh(row)
     assert row.status == BroadcastStatus.DONE.value and row.sent == 3 and row.failed == 1 and row.finished_at
-    report = [r.text for r in admin.sent(SendMessage, chat_id=1000) if "گزارش ارسال همگانی" in (r.text or "")]
+    report = [msg_text(r) for r in admin.sent(TEXT_METHODS, chat_id=1000) if "گزارش ارسال همگانی" in msg_text(r)]
     assert report and "<b>3</b>" in report[-1]
 
     # running it twice does nothing
@@ -111,7 +112,7 @@ async def test_broadcast_source_deleted_aborts(app, bot, session, mock_session):
     await session.refresh(row)
     assert row.status == BroadcastStatus.CANCELLED.value
     assert sum(isinstance(r, CopyMessage) for r in mock_session.requests) == 1
-    assert any("پیام اصلی پیدا نشد" in (r.text or "") for r in mock_session.requests if isinstance(r, SendMessage))
+    assert any("پیام اصلی پیدا نشد" in msg_text(r) for r in mock_session.requests if isinstance(r, TEXT_METHODS))
 
 
 async def test_broadcast_stop(admin, session, app, bot, mock_session, monkeypatch):
@@ -218,7 +219,7 @@ async def test_daily_report(app, bot, session, mock_session):
     # the report window is evaluated in local time; compute everything relative to "late"
     assert await job.send_daily_report(app, bot, late.astimezone(timezone.utc)) is True
     assert await job.send_daily_report(app, bot, (late + timedelta(minutes=5)).astimezone(timezone.utc)) is False  # once a day
-    reports = [r.text for r in mock_session.requests if isinstance(r, SendMessage) and int(r.chat_id) == 1000]
+    reports = [msg_text(r) for r in mock_session.requests if isinstance(r, TEXT_METHODS) and int(r.chat_id) == 1000]
     assert len(reports) == 1
     text = reports[0]
     assert "گزارش روزانه SpeedVipBot" in text

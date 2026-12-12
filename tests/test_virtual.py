@@ -14,6 +14,7 @@ from app.services import virtual as vs
 from app.texts import common
 from app.texts import virtual as t
 from tests.factories import make_category, make_product, make_user
+from tests.tg import TEXT_METHODS, msg_text
 
 USER_ID, ADMIN_ID = 5001, 1000
 
@@ -97,8 +98,8 @@ async def test_purchase_with_input_and_admin_delivery(tg, admin, session):
     assert order.customer_input == "@ali_premium"
     invoice = (await session.execute(select(Invoice))).scalar_one()
     assert invoice.service_id == service.id and invoice.product_id == product.id and invoice.kind == "purchase"
-    notice = [r for r in tg.sent(chat_id=ADMIN_ID) if "سفارش جدید خدمات مجازی" in (r.text or "")]
-    assert notice and "@ali_premium" in notice[0].text
+    notice = [r for r in tg.sent(TEXT_METHODS, chat_id=ADMIN_ID) if "سفارش جدید خدمات مجازی" in msg_text(r)]
+    assert notice and "@ali_premium" in msg_text(notice[0])
 
     # the user sees it under "my services"
     await tg.click_data(ServiceCB(kind="virtual", id=service.id))
@@ -111,8 +112,8 @@ async def test_purchase_with_input_and_admin_delivery(tg, admin, session):
     service = await only_service(session)
     assert service.status == "active"
     assert timedelta(days=89, hours=23) < service.expires_at - vs.now() <= timedelta(days=90)
-    delivered = [r for r in tg.sent(chat_id=USER_ID) if "تحویل داده شد" in (r.text or "")]
-    assert delivered and "پریمیوم روی اکانت شما فعال شد" in delivered[0].text
+    delivered = [r for r in tg.sent(TEXT_METHODS, chat_id=USER_ID) if "تحویل داده شد" in msg_text(r)]
+    assert delivered and "پریمیوم روی اکانت شما فعال شد" in msg_text(delivered[0])
     await tg.click_data(ServiceCB(kind="virtual", id=service.id))
     assert "پریمیوم روی اکانت شما فعال شد" in tg.screen().text
 
@@ -147,7 +148,7 @@ async def test_reject_refunds_and_restores_stock(tg, admin, session):
     assert product.stock == 2 and await balance(session) == 300_000
     refund = (await session.execute(select(Invoice).where(Invoice.kind == InvoiceKind.REFUND.value))).scalar_one()
     assert refund.amount == 300_000
-    assert any("رد شد" in (r.text or "") for r in tg.sent(chat_id=USER_ID))
+    assert any("رد شد" in msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=USER_ID))
     # rejecting twice does nothing
     await admin.click_data(AgsCB(action="reject", id=service.id))
     assert t.ALREADY_HANDLED in admin.alerts()
@@ -411,16 +412,16 @@ async def test_telegram_virtual_number_with_manual_login_code(tg, admin, session
     await admin.click_data(AgsCB(action="deliver", id=service.id))
     assert "شماره را با کد کشور" in admin.screen().text
     await admin.send("+12025550123")
-    delivered = [r for r in tg.sent(chat_id=USER_ID) if "تحویل داده شد" in (r.text or "")][-1]
-    assert "راهنمای ورود به تلگرام" in delivered.text
+    delivered = [r for r in tg.sent(TEXT_METHODS, chat_id=USER_ID) if "تحویل داده شد" in msg_text(r)][-1]
+    assert "راهنمای ورود به تلگرام" in msg_text(delivered)
     assert any(b.text == t.BTN_VS_GET_CODE for row in delivered.reply_markup.inline_keyboard for b in row)
 
     # the buyer asks for the login code -> admins are notified
     await tg.click_data(ServiceCB(kind="virtual", id=service.id))
     await tg.click(t.BTN_VS_GET_CODE)
     assert t.CODE_REQUESTED in tg.alerts()
-    request = [r for r in tg.sent(chat_id=ADMIN_ID) if "درخواست کد ورود" in (r.text or "")][-1]
-    assert "+12025550123" in request.text
+    request = [r for r in tg.sent(TEXT_METHODS, chat_id=ADMIN_ID) if "درخواست کد ورود" in msg_text(r)][-1]
+    assert "+12025550123" in msg_text(request)
     await tg.click(t.BTN_VS_GET_CODE)
     assert t.CODE_COOLDOWN in tg.alerts()  # one request a minute
 
@@ -429,8 +430,8 @@ async def test_telegram_virtual_number_with_manual_login_code(tg, admin, session
     assert "+12025550123" in admin.screen().text
     await admin.send("52341")
     assert t.CODE_SENT in admin.screen().text and "52341" in admin.screen().text
-    code_message = [r for r in tg.sent(chat_id=USER_ID) if "کد ورود تلگرام" in (r.text or "")][-1]
-    assert "52341" in code_message.text and "+12025550123" in code_message.text
+    code_message = [r for r in tg.sent(TEXT_METHODS, chat_id=USER_ID) if "کد ورود تلگرام" in msg_text(r)][-1]
+    assert "52341" in msg_text(code_message) and "+12025550123" in msg_text(code_message)
     order = await session.get(VirtualOrder, service.id, populate_existing=True)
     assert [c["code"] for c in order.login_codes] == ["52341"] and order.code_requested_at is None
     await tg.click_data(ServiceCB(kind="virtual", id=service.id))

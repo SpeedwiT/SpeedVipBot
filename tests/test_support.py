@@ -18,6 +18,7 @@ from app.texts import common
 from app.texts import support as texts
 from app.ui.buttons import MAX_LABEL
 from tests.factories import make_user
+from tests.tg import TEXT_METHODS, msg_text
 
 GROUP = -1001234567
 ADMIN = 1000
@@ -172,7 +173,7 @@ async def test_create_ticket_with_photo_in_support_group(tg, app, session):
     assert len(copies) == 1
     assert "تیکت جدید #1" in copies[0].caption and "این رسید من است" in copies[0].caption
     assert copies[0].from_chat_id == tg.user_id
-    assert not tg.sent(SendMessage, chat_id=ADMIN)  # the group replaces the admins' PMs
+    assert not tg.sent(TEXT_METHODS, chat_id=ADMIN)  # the group replaces the admins' PMs
 
 
 # ------------------------------------------------------------------------------------------- threads
@@ -195,15 +196,15 @@ async def test_threaded_conversation_in_support_group(tg, admin, app, session):
     assert msgs[-1].sender == Sender.ADMIN.value and msgs[-1].sender_id == ADMIN
 
     # the user replies to the delivered answer -> appended, reopened, forwarded as a reply in the group
-    before = len(tg.sent(SendMessage, chat_id=GROUP))
+    before = len(tg.sent(TEXT_METHODS, chat_id=GROUP))
     await tg.send("هنوز وصل نمیشه", reply_to=delivered)
     ticket = await get_ticket(session)
     assert ticket.status == TicketStatus.OPEN.value
     msgs = await messages_of(session)
     assert msgs[-1].sender == Sender.USER.value and msgs[-1].text == "هنوز وصل نمیشه"
-    forwarded = tg.sent(SendMessage, chat_id=GROUP)[before:]
+    forwarded = tg.sent(TEXT_METHODS, chat_id=GROUP)[before:]
     assert len(forwarded) == 1
-    assert "پیام جدید کاربر — تیکت #1" in forwarded[0].text and "هنوز وصل نمیشه" in forwarded[0].text
+    assert "پیام جدید کاربر — تیکت #1" in msg_text(forwarded[0]) and "هنوز وصل نمیشه" in msg_text(forwarded[0])
     assert forwarded[0].reply_parameters is not None  # threaded under the previous admin-side message
     assert "تیکت #1" in tg.texts()[-1]  # short confirmation to the user
 
@@ -479,9 +480,9 @@ async def test_long_message_is_split_for_admins(tg, session):
     await tg.click(texts.BTN_PRIO_MEDIUM)
     await tg.send("پیام طولانی")
     await tg.send("الف " * 1500)  # 6000 characters
-    sent = tg.sent(SendMessage, chat_id=ADMIN)
+    sent = tg.sent(TEXT_METHODS, chat_id=ADMIN)
     assert len(sent) >= 3  # header + body chunks
-    assert all(len(m.text) <= 4096 for m in sent)
+    assert all(len(msg_text(m)) <= 4096 for m in sent)
     links = (await session.execute(select(func.count()).select_from(TicketLink).where(TicketLink.chat_id == ADMIN))).scalar_one()
     assert links == len(sent)
 

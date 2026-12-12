@@ -324,7 +324,11 @@ def broadcast_progress(broadcast_id: int, running: bool) -> InlineKeyboardMarkup
 
 
 def settings_home(
-    maintenance: bool, force_join: bool, reply_mode: bool = False, persistent: bool = False
+    maintenance: bool,
+    force_join: bool,
+    reply_mode: bool = False,
+    persistent: bool = False,
+    rich_ui: bool = True,
 ) -> InlineKeyboardMarkup:
     kb = (
         Kb()
@@ -332,6 +336,7 @@ def settings_home(
         .row(blue(t.BTN_SET_GROUP, SettingsCB(action="group")), blue(t.BTN_SET_SUPPORT, SettingsCB(action="support")))
         .row(green(t.BTN_MAINT_ON if maintenance else t.BTN_MAINT_OFF, SettingsCB(action="maint")))
         .row(green(t.BTN_FJ_ON if force_join else t.BTN_FJ_OFF, SettingsCB(action="force")))
+        .row(green(t.BTN_RICH_UI_ON, SettingsCB(action="rich")) if rich_ui else blue(t.BTN_RICH_UI_OFF, SettingsCB(action="rich")))
         .row(blue(t.BTN_KB_REPLY if reply_mode else t.BTN_KB_INLINE, SettingsCB(action="kbmode")))
     )
     if reply_mode:  # only meaningful while the main menu is a reply keyboard
@@ -368,11 +373,12 @@ def force_join_cancel() -> InlineKeyboardMarkup:
 # ---------------------------------------------------------------- theme
 
 
-def theme_home() -> InlineKeyboardMarkup:
+def theme_home(rich_ui: bool = True) -> InlineKeyboardMarkup:
     return (
         Kb()
         .row(blue(t.BTN_THEME_BUTTONS, ThemeCB(action="groups")))
         .row(blue(t.BTN_THEME_QR, ThemeCB(action="qr")))
+        .row(green(t.BTN_RICH_UI_ON, ThemeCB(action="rich_toggle")) if rich_ui else blue(t.BTN_RICH_UI_OFF, ThemeCB(action="rich_toggle")))
         .row(blue(t.BTN_SET_COLORS, ColorModeCB(back="theme")))
         .row(red(t.BTN_THEME_RESET_ALL, ThemeCB(action="reset_all")))
         .row(admin_back())

@@ -29,11 +29,13 @@ from tests.test_domain_support import (  # noqa: F401
     place_order,
 )
 
+from tests.tg import TEXT_METHODS, msg_text
+
 ADMIN = 1000
 
 
 def admin_texts(tg, chat_id: int = ADMIN) -> list[str]:
-    return [r.text for r in tg.sent(SendMessage, chat_id=chat_id)]
+    return [msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=chat_id)]
 
 
 # ------------------------------------------------------------------------------------------ browsing

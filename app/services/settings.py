@@ -32,6 +32,7 @@ class K:
     # Per-button overrides edited in the admin panel ("ظاهر دکمه‌ها"):
     # {normalized label: {"style": "success|primary|danger", "text": "...", "icon": "<custom emoji id>"}}
     BUTTON_THEME = "button_theme"
+    RICH_UI_ENABLED = "rich_ui_enabled"  # Telegram Rich Messages (headings, bordered tables, blockquotes)
     QR_CARD_ENABLED = "qr_card_enabled"  # deliver subscription QR codes on the designed card
     QR_BACKGROUND_FILE_ID = "qr_background_file_id"  # optional custom background photo for QR cards
     QR_BRAND_NAME = "qr_brand_name"  # brand name printed at the top of QR cards; None = shop name
@@ -239,6 +240,7 @@ DEFAULTS: dict[str, Any] = {
     K.MAINTENANCE: False,
     K.BUTTON_COLOR_MODE: "native",
     K.BUTTON_THEME: {},
+    K.RICH_UI_ENABLED: True,
     K.QR_CARD_ENABLED: True,
     K.QR_BACKGROUND_FILE_ID: None,
     K.QR_BRAND_NAME: None,

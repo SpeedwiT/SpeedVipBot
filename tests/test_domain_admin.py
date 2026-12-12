@@ -13,6 +13,7 @@ from app.services.settings import K
 from app.texts import common
 from app.texts import domain as texts
 from tests.factories import make_user
+from tests.tg import TEXT_METHODS, msg_text
 from tests.test_domain_support import (  # noqa: F401
     balance,
     domain_services,
@@ -204,7 +205,7 @@ async def test_actions_from_support_group(tg, admin, app, session, fake_whois):
     await place_order(tg, "free.com")
     [service] = await domain_services(session)
     sid = service.id
-    assert any("free.com" in r.text for r in tg.sent(SendMessage, chat_id=GROUP))
+    assert any("free.com" in msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=GROUP))
     await admin.click(texts.BTN_ADM_REJECT, chat_id=GROUP)
     await admin.send("در دسترس نیست", chat_id=GROUP)
     assert "رد شد" in admin.screen(GROUP).text

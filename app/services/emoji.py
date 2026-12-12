@@ -34,7 +34,8 @@ class EmojiService:
         if mode not in COLOR_MODES:
             mode = "native"
         theme = await self._settings.get(K.BUTTON_THEME) or {}
-        return UiStyle(emojis=self._map if self.enabled else EMPTY, color_mode=mode, theme=dict(theme))
+        rich_ui = bool(await self._settings.get(K.RICH_UI_ENABLED))
+        return UiStyle(emojis=self._map if self.enabled else EMPTY, color_mode=mode, theme=dict(theme), rich_ui=rich_ui)
 
     async def reload(self) -> None:
         async with self._session_factory() as session:

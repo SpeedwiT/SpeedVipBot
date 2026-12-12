@@ -44,6 +44,24 @@ ACCOUNT = (
     "📅 تاریخ عضویت: {joined}"
 )
 MY_SERVICES_TITLE = "🌍 <b>سرویس‌های من</b>\n\nبرای مدیریت هر سرویس روی آن بزنید:"
+MY_SERVICES_SUMMARY = (
+    "🌍 <b>سرویس‌های من</b>\n\n"
+    "همه سرویس‌ها و سفارش‌های شما در یک نگاه:\n\n"
+    "✅ سرویس‌های فعال: <b>{active} سرویس</b>\n"
+    "⏳ در انتظار: <b>{pending} مورد</b>\n"
+    "📦 مجموع سرویس‌ها: <b>{total} مورد</b>\n\n"
+    "برای مدیریت هر سرویس روی آن بزنید 👇"
+)
+MAIN_MENU_RICH = (
+    "🚀 <b>{shop}</b>\n\n"
+    "سلام <b>{name}</b> عزیز 👋\n"
+    "{welcome}\n\n"
+    "💰 موجودی کیف پول: <b>{balance}</b>\n"
+    "🌍 سرویس‌های فعال: <b>{active} سرویس</b>\n"
+    "🆔 شناسه کاربری: <code>{user_id}</code>\n"
+    "🏷 نسخه: v{version}"
+)
+MAIN_MENU_PROMPT = "\n\nبرای شروع یکی از گزینه‌های منو را انتخاب کنید 👇"
 NO_SERVICES = "📂 شما هیچ سرویسی ندارید\n🛒 برای خرید اشتراک اقدام کنید"
 SERVICE_KIND = {"vpn": "🔐", "vps": "🖥", "domain": "🌐", "reseller": "💎", "virtual": "✨", "botlicense": "🤖"}
 SERVICE_STATUS = {

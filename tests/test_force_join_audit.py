@@ -20,6 +20,7 @@ from app.texts import admin as admin_texts
 from app.texts import common
 from tests.factories import make_panel, make_user
 from tests.test_panels_fakes import FakeMarzban, FakePasarguard, FakeXui
+from tests.tg import TEXT_METHODS, msg_text
 
 CHANNEL_ID = -100999888777
 
@@ -122,15 +123,15 @@ async def test_audit_suspends_leaver_notifies_once_and_restores_on_rejoin_click(
     assert service.status == ServiceStatus.SUSPENDED.value
     assert service.force_join_suspended is True
 
-    sent_msgs = [m for m in tg.sent(SendMessage) if int(m.chat_id) == tg.user_id]
-    assert sent_msgs and common.FORCE_JOIN_LEFT_SUSPENDED_VPN.format(count=1) in sent_msgs[-1].text
+    sent_msgs = [m for m in tg.sent(TEXT_METHODS) if int(m.chat_id) == tg.user_id]
+    assert sent_msgs and common.FORCE_JOIN_LEFT_SUSPENDED_VPN.format(count=1) in msg_text(sent_msgs[-1])
 
     # Second hourly run while still left must NOT spam the user again
-    before_count = len(tg.sent(SendMessage))
+    before_count = len(tg.sent(TEXT_METHODS))
     stats2 = await run_force_join_audit(app, bot)
     assert stats2["still_missing"] == 1
     assert stats2.get("suspended", 0) == 0
-    assert len(tg.sent(SendMessage)) == before_count
+    assert len(tg.sent(TEXT_METHODS)) == before_count
 
     # While suspended, even /start and menu taps are gated with the suspended prompt
     await tg.send("/start")
@@ -183,7 +184,7 @@ async def test_audit_auto_restores_on_next_hourly_run_and_handles_expired(
     assert user.force_join_suspended is False
     assert service.status == ServiceStatus.EXPIRED.value
     assert service.force_join_suspended is False
-    assert common.FORCE_JOIN_REACTIVATED in tg.sent(SendMessage)[-1].text
+    assert common.FORCE_JOIN_REACTIVATED in msg_text(tg.sent(TEXT_METHODS)[-1])
 
 
 async def test_audit_exempts_admins_ignores_broken_channels_and_restores_when_disabled(
@@ -292,7 +293,7 @@ async def test_two_leave_modes_and_admin_toggle(admin, tg, session, app, bot, mo
     await session.refresh(service)
     assert user.force_join_suspended is True
     assert service.status == ServiceStatus.ACTIVE.value
-    assert common.FORCE_JOIN_LEFT_SUSPENDED in tg.sent(SendMessage)[-1].text
+    assert common.FORCE_JOIN_LEFT_SUSPENDED in msg_text(tg.sent(TEXT_METHODS)[-1])
 
     # Switching to bot_and_vpn mode disables the active VPN on the next audit and notifies
     await admin.click(admin_texts.BTN_FJ_LEAVE_MODE)
@@ -303,7 +304,7 @@ async def test_two_leave_modes_and_admin_toggle(admin, tg, session, app, bot, mo
     await session.refresh(service)
     assert service.status == ServiceStatus.SUSPENDED.value
     assert service.force_join_suspended is True
-    assert common.FORCE_JOIN_LEFT_SUSPENDED_VPN.format(count=1) in tg.sent(SendMessage)[-1].text
+    assert common.FORCE_JOIN_LEFT_SUSPENDED_VPN.format(count=1) in msg_text(tg.sent(TEXT_METHODS)[-1])
 
     # Switching back to bot_only immediately restores the VPN service while keeping the bot locked
     await admin.click(admin_texts.BTN_FJ_LEAVE_MODE)

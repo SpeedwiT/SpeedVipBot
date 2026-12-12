@@ -11,11 +11,13 @@ from aiogram import Bot
 from aiogram.client.default import Default
 from aiogram.client.session.middlewares.base import BaseRequestMiddleware, NextRequestMiddlewareType
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.methods import GetCustomEmojiStickers, TelegramMethod
+from aiogram.methods import EditMessageText, GetCustomEmojiStickers, SendMessage, SendRichMessage, TelegramMethod
 from aiogram.methods.base import Response, TelegramType
+from aiogram.types import ForceReply, ReplyKeyboardMarkup, ReplyKeyboardRemove
 
 from app.services.emoji import EmojiService
 from app.ui.emoji import EMPTY, EmojiMap, UiStyle, apply_to_html, apply_to_markup
+from app.ui.rich import build_rich_message, html_to_rich_html, used_custom_ids_in_rich
 
 logger = logging.getLogger(__name__)
 
@@ -29,8 +31,40 @@ def _resolve_parse_mode(bot: Bot, value: Any) -> str | None:
     return value
 
 
+_SEND_RICH_SHARED_FIELDS = (
+    "chat_id",
+    "business_connection_id",
+    "message_thread_id",
+    "direct_messages_topic_id",
+    "disable_notification",
+    "protect_content",
+    "allow_paid_broadcast",
+    "message_effect_id",
+    "suggested_post_parameters",
+    "reply_parameters",
+    "ephemeral_message_parameters",
+)
+
+
+def _is_rich_method(method: TelegramMethod[Any]) -> bool:
+    return isinstance(method, SendRichMessage) or getattr(method, "rich_message", None) is not None
+
+
+def _to_send_rich(method: SendMessage, rich_html: str, markup: Any) -> SendRichMessage:
+    kwargs: dict[str, Any] = {}
+    for field in _SEND_RICH_SHARED_FIELDS:
+        if hasattr(method, field):
+            val = getattr(method, field)
+            if val is not None:
+                kwargs[field] = val
+    kwargs["rich_message"] = build_rich_message(rich_html, is_rtl=True)
+    if markup is not None:
+        kwargs["reply_markup"] = markup
+    return SendRichMessage(**kwargs)
+
+
 def transform_method(bot: Bot, method: TelegramMethod[Any], style: UiStyle) -> TelegramMethod[Any]:
-    """Return a copy of `method` with premium emojis, button theme and color markers applied."""
+    """Return a copy of `method` with premium emojis, button theme, color markers and Rich UI applied."""
     if style.is_noop:
         return method
     emojis = style.emojis
@@ -52,6 +86,29 @@ def transform_method(bot: Bot, method: TelegramMethod[Any], style: UiStyle) -> T
             new_markup = apply_to_markup(markup, emojis, style.color_mode, style.theme)
             if new_markup is not markup:
                 update["reply_markup"] = new_markup
+
+    if style.rich_ui and html_mode and not getattr(method, "entities", None):
+        markup_for_rich = update.get("reply_markup", getattr(method, "reply_markup", None))
+        if isinstance(method, SendMessage) and isinstance(method.text, str) and not isinstance(
+            markup_for_rich, (ReplyKeyboardMarkup, ReplyKeyboardRemove, ForceReply)
+        ):
+            source_html = update.get("text", method.text)
+            rich_html = html_to_rich_html(source_html)
+            if rich_html is not None:
+                return _to_send_rich(method, rich_html, markup_for_rich)
+        elif (
+            isinstance(method, EditMessageText)
+            and getattr(method, "rich_message", None) is None
+            and isinstance(method.text, str)
+        ):
+            source_html = update.get("text", method.text)
+            rich_html = html_to_rich_html(source_html)
+            if rich_html is not None:
+                update.pop("text", None)
+                update["rich_message"] = build_rich_message(rich_html, is_rtl=True)
+                update["text"] = None
+                update["parse_mode"] = None
+
     return method.model_copy(update=update) if update else method
 
 
@@ -63,12 +120,13 @@ _EMOJI_ID_RE = re.compile(r'emoji-id="([^"]+)"')
 
 
 def used_custom_ids(method: TelegramMethod[Any]) -> set[str]:
-    """Custom emoji ids a (transformed) method sends: <tg-emoji> tags and button icons."""
+    """Custom emoji ids a (transformed) method sends: <tg-emoji> tags, rich HTML and button icons."""
     ids: set[str] = set()
     for name in ("text", "caption"):
         value = getattr(method, name, None)
         if isinstance(value, str):
             ids.update(_EMOJI_ID_RE.findall(value))
+    ids.update(used_custom_ids_in_rich(getattr(method, "rich_message", None)))
     markup = getattr(method, "reply_markup", None)
     rows = getattr(markup, "inline_keyboard", None) or getattr(markup, "keyboard", None) or []
     for row in rows:
@@ -102,17 +160,35 @@ class PremiumEmojiMiddleware(BaseRequestMiddleware):
             logger.exception("Could not load premium emoji settings")
             return await make_request(bot, method)
         if time.monotonic() < self._disabled_until:
-            style = UiStyle(EMPTY, style.color_mode, _without_icons(style.theme))
+            style = UiStyle(EMPTY, style.color_mode, _without_icons(style.theme), rich_ui=style.rich_ui)
         transformed = transform_method(bot, method, style)
         if transformed is method:
             return await make_request(bot, method)
         try:
             response = await make_request(bot, transformed)
         except TelegramBadRequest as exc:
-            ids = used_custom_ids(transformed)
-            if not ids or "not modified" in str(exc).lower():
+            if "not modified" in str(exc).lower():
                 raise
-            return await self._recover(make_request, bot, method, style, ids, exc)
+            ids = used_custom_ids(transformed)
+            converted_to_rich = _is_rich_method(transformed) and not _is_rich_method(method)
+            if ids:
+                try:
+                    return await self._recover(make_request, bot, method, style, ids, exc)
+                except TelegramBadRequest:
+                    if not converted_to_rich:
+                        raise
+            elif not converted_to_rich:
+                raise
+            # Rich payload rejected by Telegram: retry with classic SendMessage / EditMessageText.
+            classic_style = UiStyle(style.emojis, style.color_mode, style.theme, rich_ui=False)
+            classic = transform_method(bot, method, classic_style)
+            try:
+                return await make_request(bot, classic)
+            except TelegramBadRequest as classic_exc:
+                classic_ids = used_custom_ids(classic)
+                if not classic_ids or "not modified" in str(classic_exc).lower():
+                    raise
+                return await self._recover(make_request, bot, method, classic_style, classic_ids, classic_exc)
         if used_custom_ids(transformed):
             self._plain_fallbacks = 0
         return response
@@ -144,7 +220,9 @@ class PremiumEmojiMiddleware(BaseRequestMiddleware):
             service.block(bad, reason)
             logger.warning("Premium emojis %s rejected by Telegram (%s); left out", bad, reason)
             theme = {k: v for k, v in style.theme.items() if str(v.get("icon") or "") not in unknown}
-            retry = transform_method(bot, method, UiStyle((await service.current()).emojis, style.color_mode, theme))
+            retry = transform_method(
+                bot, method, UiStyle((await service.current()).emojis, style.color_mode, theme, rich_ui=style.rich_ui)
+            )
             try:
                 response = await make_request(bot, retry)
             except TelegramBadRequest as again:
@@ -157,7 +235,9 @@ class PremiumEmojiMiddleware(BaseRequestMiddleware):
         suspect = service.newest(service.emojis_for_ids(ids - unknown))
         if suspect is not None:
             mapping = {k: v for k, v in current.emojis.mapping.items() if k != suspect}
-            retry = transform_method(bot, method, UiStyle(EmojiMap.build(mapping), style.color_mode, style.theme))
+            retry = transform_method(
+                bot, method, UiStyle(EmojiMap.build(mapping), style.color_mode, style.theme, rich_ui=style.rich_ui)
+            )
             if used_custom_ids(retry):
                 try:
                     response = await make_request(bot, retry)
@@ -169,7 +249,9 @@ class PremiumEmojiMiddleware(BaseRequestMiddleware):
                     self._plain_fallbacks = 0
                     return response
         # 3) this message with normal emojis
-        plain = transform_method(bot, method, UiStyle(EMPTY, style.color_mode, _without_icons(style.theme)))
+        plain = transform_method(
+            bot, method, UiStyle(EMPTY, style.color_mode, _without_icons(style.theme), rich_ui=style.rich_ui)
+        )
         response = await make_request(bot, plain)
         self._plain_fallbacks += 1
         logger.warning("A message was refused with premium emojis (%s); sent with normal emojis", reason)

@@ -88,13 +88,15 @@ async def _info(call: CallbackQuery, key: str) -> theme.ButtonInfo | None:
 async def show_theme_home(event: Message | CallbackQuery, app: App) -> None:
     overrides = await theme.get_theme(app)
     mode = await app.settings.get(K.BUTTON_COLOR_MODE)
+    rich_ui = bool(await app.settings.get(K.RICH_UI_ENABLED))
     text = t.THEME_HOME.format(
         total=len(theme.known_buttons()),
         custom=len(overrides),
         mode=t.COLOR_MODE_TITLES.get(mode if mode in COLOR_MODES else "native"),
         qr=t.ON if await app.settings.get(K.QR_CARD_ENABLED) else t.OFF,
+        rich_ui=t.ON if rich_ui else t.OFF,
     )
-    await render(event, app, text, kb.theme_home())
+    await render(event, app, text, kb.theme_home(rich_ui=rich_ui))
 
 
 @router.callback_query(AdminCB.filter(F.section == "theme"))
@@ -106,6 +108,15 @@ async def theme_home(call: CallbackQuery, state: FSMContext, app: App) -> None:
 @router.callback_query(ThemeCB.filter(F.action == "home"))
 async def theme_home_cb(call: CallbackQuery, state: FSMContext, app: App) -> None:
     await state.clear()
+    await show_theme_home(call, app)
+
+
+@router.callback_query(ThemeCB.filter(F.action == "rich_toggle"))
+async def theme_rich_toggle(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.clear()
+    value = not bool(await app.settings.get(K.RICH_UI_ENABLED))
+    await app.settings.set(K.RICH_UI_ENABLED, value)
+    await call.answer(t.RICH_UI_ON_TOAST if value else t.RICH_UI_OFF_TOAST)
     await show_theme_home(call, app)
 
 

@@ -15,6 +15,7 @@ from app.texts import common
 from app.texts import vps as T
 from tests.factories import make_category, make_user
 from tests.test_vps_common import make_plan, make_server, reload_service
+from tests.tg import TEXT_METHODS, msg_text
 
 ADMIN = 1000
 OTHER = 6001
@@ -171,8 +172,8 @@ async def test_full_purchase_delivery_and_panel(tg, admin, session, mock_session
     await admin.click(T.BTN_FORM_CONFIRM)
     assert "تحویل شد" in admin.screen().text
 
-    delivered = [r for r in tg.sent(SendMessage, chat_id=tg.user_id) if "سرور شما آماده است" in r.text]
-    assert delivered and "<code>178.83.226.52</code>" in delivered[0].text and "<code>Strong_Pass9</code>" in delivered[0].text
+    delivered = [r for r in tg.sent(TEXT_METHODS, chat_id=tg.user_id) if "سرور شما آماده است" in msg_text(r)]
+    assert delivered and "<code>178.83.226.52</code>" in msg_text(delivered[0]) and "<code>Strong_Pass9</code>" in msg_text(delivered[0])
 
     service = await reload_service(session, 1)
     assert service.status == ServiceStatus.ACTIVE.value and service.vps.ip_address == "178.83.226.52"
@@ -278,7 +279,7 @@ async def test_referrer_gets_commission(tg, session, mock_session):
     await make_user(session, 4242)
     await make_user(session, tg.user_id, balance=2_000_000, referred_by=4242)
     await _buy(tg)
-    texts = [r.text for r in tg.sent(SendMessage, chat_id=4242)]
+    texts = [msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=4242)]
     assert any("پورسانت" in t and "130,000 تومان" in t for t in texts)
 
 
@@ -351,7 +352,7 @@ async def test_renew_active_server(tg, app, session, mock_session):
     assert user.balance == 1_700_000
     renewal = (await session.execute(select(Invoice).where(Invoice.kind == InvoiceKind.RENEWAL.value))).scalar_one()
     assert renewal.service_id == service.id
-    assert any("تمدید سرور مجازی" in r.text for r in tg.sent(SendMessage, chat_id=ADMIN))
+    assert any("تمدید سرور مجازی" in msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=ADMIN))
 
 
 async def test_renew_expired_server_notifies_admins_to_reenable(tg, app, session):
@@ -365,7 +366,7 @@ async def test_renew_expired_server_notifies_admins_to_reenable(tg, app, session
     service = await reload_service(session, service.id)
     assert service.status == ServiceStatus.ACTIVE.value
     assert service.expires_at > datetime.now(UTC) + timedelta(days=29)
-    admin_texts = [r.text for r in tg.sent(SendMessage, chat_id=ADMIN)]
+    admin_texts = [msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=ADMIN)]
     assert any("دوباره روشن/فعال" in t for t in admin_texts)
 
 
@@ -412,8 +413,8 @@ async def test_simple_request_one_open_and_cancel(tg, app, session):
     assert "ریبوت سرور #1" in tg.screen().text
     await tg.click(T.BTN_SUBMIT_REQUEST)
     assert "درخواست #1 ثبت شد" in tg.screen().text
-    admin_note = [r for r in tg.sent(SendMessage, chat_id=ADMIN) if "درخواست جدید سرور مجازی" in r.text]
-    assert admin_note and "178.83.226.52" in admin_note[0].text
+    admin_note = [r for r in tg.sent(TEXT_METHODS, chat_id=ADMIN) if "درخواست جدید سرور مجازی" in msg_text(r)]
+    assert admin_note and "178.83.226.52" in msg_text(admin_note[0])
 
     # a second request is refused while the first is open
     await tg.click_data(kb.XrCB(action="new", sid=service.id, arg="shutdown"))
@@ -430,7 +431,7 @@ async def test_simple_request_one_open_and_cancel(tg, app, session):
     request = await session.get(VpsRequest, 1)
     await session.refresh(request)
     assert request.status == RequestStatus.CANCELLED.value
-    assert any("لغو کرد" in r.text for r in tg.sent(SendMessage, chat_id=ADMIN))
+    assert any("لغو کرد" in msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=ADMIN))
     await tg.click_data(kb.XrCB(action="cancel", sid=service.id, rid=1))
     assert T.REQUEST_CANNOT_CANCEL in tg.alerts()
 
@@ -501,7 +502,7 @@ async def test_rebuild_request_flow_and_admin_done_with_new_password(tg, admin, 
     assert request.action == "rebuild" and request.os_version == "26.04"
 
     await admin.click(T.BTN_REQ_PROGRESS)
-    assert any("در حال انجام است" in r.text for r in tg.sent(SendMessage, chat_id=tg.user_id))
+    assert any("در حال انجام است" in msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=tg.user_id))
     await admin.click(T.BTN_REQ_DONE)
     assert "پسورد جدید" in admin.screen().text
     await admin.click(T.BTN_GEN_PASSWORD)
@@ -513,7 +514,7 @@ async def test_rebuild_request_flow_and_admin_done_with_new_password(tg, admin, 
     assert service.vps.os_version == "26.04"
     new_password = app.cipher.decrypt(service.vps.password_enc)
     assert new_password != "S3cretPass" and len(new_password) == 16
-    done = [r.text for r in tg.sent(SendMessage, chat_id=tg.user_id) if "ری‌بیلد سرور #1 انجام شد" in r.text]
+    done = [msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=tg.user_id) if "ری‌بیلد سرور #1 انجام شد" in msg_text(r)]
     assert done and f"<code>{new_password}</code>" in done[0]
     session.expire_all()
     request = await session.get(VpsRequest, 1)
@@ -534,7 +535,7 @@ async def test_admin_reject_and_reply(tg, admin, app, session):
     await admin.send("سلام، لطفاً بفرمایید چرا خاموش شود؟")
     await admin.click(T.BTN_FORM_CONFIRM)
     assert T.REQUEST_REPLIED in admin.screen().text
-    replies = [r.text for r in tg.sent(SendMessage, chat_id=tg.user_id) if "پاسخ تیم فنی" in r.text]
+    replies = [msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=tg.user_id) if "پاسخ تیم فنی" in msg_text(r)]
     assert replies and "چرا خاموش شود" in replies[0]
 
     await admin.click(T.BTN_REQ_REJECT)
@@ -544,7 +545,7 @@ async def test_admin_reject_and_reply(tg, admin, app, session):
     request = await session.get(VpsRequest, 1)
     assert request.status == RequestStatus.REJECTED.value
     assert "چرا خاموش شود" in request.admin_note and "سرور در حال انتقال است" in request.admin_note
-    rejected = [r.text for r in tg.sent(SendMessage, chat_id=tg.user_id) if "رد شد" in r.text]
+    rejected = [msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=tg.user_id) if "رد شد" in msg_text(r)]
     assert rejected and "سرور در حال انتقال است" in rejected[0]
 
     # the user sees the history with the admin reply
@@ -563,7 +564,7 @@ async def test_reject_without_reason_and_done_simple(tg, admin, app, session):
     await admin.click(T.BTN_FORM_CONFIRM)
     session.expire_all()
     assert (await session.get(VpsRequest, 1)).status == RequestStatus.DONE.value
-    assert any("درخواست #1 انجام شد" in r.text for r in tg.sent(SendMessage, chat_id=tg.user_id))
+    assert any("درخواست #1 انجام شد" in msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=tg.user_id))
     # stale reject after done
     await admin.click_data(kb.AxrCB(action="rej", id=1))
     assert T.REQUEST_STATE_CHANGED in admin.alerts()

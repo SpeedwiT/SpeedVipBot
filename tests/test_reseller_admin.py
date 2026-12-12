@@ -30,6 +30,7 @@ from tests.test_reseller_fixtures import (  # noqa: F401  (fake_panel is a fixtu
     open_product,
     setup_shop,
 )
+from tests.tg import TEXT_METHODS, msg_text
 
 A = AdminResellerCB
 
@@ -178,7 +179,7 @@ async def test_two_admins_cannot_deliver_twice(tg, admin, app, session, fake_pan
     assert texts.ALREADY_DELIVERED in second.alerts()
     _, account = await fetch(session, service_id)
     assert account.username == "user1000" and app.cipher.decrypt(account.password_enc) == "FirstPass1"
-    deliveries = [r for r in tg.sent(SendMessage, chat_id=USER_ID) if "تحویل داده شد" in (r.text or "")]
+    deliveries = [r for r in tg.sent(TEXT_METHODS, chat_id=USER_ID) if "تحویل داده شد" in msg_text(r)]
     assert len(deliveries) == 1
 
 

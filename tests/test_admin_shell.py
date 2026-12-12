@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 
 from aiogram.exceptions import TelegramForbiddenError
 from aiogram.methods import CopyMessage, SendMessage
+
+from tests.tg import TEXT_METHODS, msg_text
 from aiogram.types import MessageOriginHiddenUser, MessageOriginUser, User as TgUser
 from sqlalchemy import func, select
 
@@ -313,7 +315,7 @@ async def test_balance_increase_flow(admin, session, mock_session):
     assert entry.amount == 50_000 and entry.created_by == 1000 and entry.balance_after == 60_000
     invoice = (await session.execute(select(Invoice).where(Invoice.user_id == 7002))).scalar_one()
     assert invoice.kind == "admin" and invoice.method == "admin" and invoice.status == "paid" and invoice.reviewed_by == 1000
-    notices = [r.text for r in admin.sent(SendMessage, chat_id=7002)]
+    notices = [msg_text(r) for r in admin.sent(TEXT_METHODS, chat_id=7002)]
     assert notices and "50,000 تومان" in notices[-1] and "جبران قطعی" in notices[-1] and invoice.code in notices[-1]
 
     # double click on the (already used) confirm button changes nothing
@@ -360,7 +362,7 @@ async def test_balance_decrease_success_and_cancel(admin, session):
     assert user.balance == 20_000
     entry = (await session.execute(select(WalletTransaction))).scalar_one()
     assert entry.amount == -10_000
-    assert any("کسر شد" in r.text for r in admin.sent(SendMessage, chat_id=7002))
+    assert any("کسر شد" in msg_text(r) for r in admin.sent(TEXT_METHODS, chat_id=7002))
 
 
 # ---------------------------------------------------------------- ban / test reset / message
@@ -474,8 +476,8 @@ async def test_bill_a_user_sends_a_payable_invoice(admin, session, tg, mock_sess
     assert "ارسال شد" in admin.texts()[-2] or "ارسال شد" in admin.texts()[-1]
 
     # the user received a message with the description and a pay button pre-filled with the amount
-    to_user = [m for m in mock_session.requests if isinstance(m, SendMessage) and m.chat_id == 7002][-1]
-    assert "طراحی کانفیگ اختصاصی" in to_user.text and "250,000" in to_user.text
+    to_user = [m for m in mock_session.requests if isinstance(m, TEXT_METHODS) and m.chat_id == 7002][-1]
+    assert "طراحی کانفیگ اختصاصی" in msg_text(to_user) and "250,000" in msg_text(to_user)
     buttons = [b for row in to_user.reply_markup.inline_keyboard for b in row]
     paycb = TopupCB.unpack(buttons[0].callback_data)
     assert paycb.amount == 250000
@@ -490,5 +492,5 @@ async def test_bill_without_description_is_allowed(admin, session, mock_session)
     await admin.click(t.BTN_BILL)
     await admin.send("100000")
     await admin.send("-")   # skip the description
-    to_user = [m for m in mock_session.requests if isinstance(m, SendMessage) and m.chat_id == 7002][-1]
-    assert "100,000" in to_user.text
+    to_user = [m for m in mock_session.requests if isinstance(m, TEXT_METHODS) and m.chat_id == 7002][-1]
+    assert "100,000" in msg_text(to_user)

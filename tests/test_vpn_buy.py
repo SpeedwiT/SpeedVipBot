@@ -19,6 +19,7 @@ from app.ui.buttons import MAX_LABEL
 from app.utils.codes import valid_username
 from tests.factories import make_category, make_panel, make_product, make_user
 from tests.test_vpn_support import GB, fresh, make_vpn_service, panel_state, setup_shop  # noqa: F401
+from tests.tg import TEXT_METHODS, msg_text
 
 ADMIN = 1000
 
@@ -37,7 +38,7 @@ async def _to_confirm(tg, username: str = "ali12") -> None:
 
 
 def _admin_texts(tg) -> list[str]:
-    return [r.text for r in tg.sent(SendMessage, chat_id=ADMIN)]
+    return [msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=ADMIN)]
 
 
 # ---------------------------------------------------------------- catalogue
@@ -356,7 +357,7 @@ async def test_panel_error_enqueues_retries_then_refunds(tg, session, app, panel
     refunds = (await session.execute(select(Invoice).where(Invoice.kind == InvoiceKind.REFUND.value))).scalars().all()
     assert len(refunds) == 1 and refunds[0].amount == 80_000 and refunds[0].service_id == service.id
     assert (await fresh(session, Product, shop.product.id)).stock == 3
-    user_msgs = [r.text for r in tg.sent(SendMessage, chat_id=tg.user_id)]
+    user_msgs = [msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=tg.user_id)]
     assert any("ساخت سرویس انجام نشد" in t and "80,000 تومان" in t for t in user_msgs)
     assert any("تحویل خودکار VPN ناموفق بود" in t for t in _admin_texts(tg))
     # the username is free again for a new purchase
@@ -405,7 +406,7 @@ async def test_referral_commission_message(tg, session, app, panel_state, mock_s
     await session.commit()
     await _to_confirm(tg)
     await tg.click(texts.BTN_PAY)
-    assert any("پورسانت" in r.text and "8,000 تومان" in r.text for r in tg.sent(SendMessage, chat_id=4242))
+    assert any("پورسانت" in msg_text(r) and "8,000 تومان" in msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=4242))
 
 
 # ---------------------------------------------------------------- custom plan

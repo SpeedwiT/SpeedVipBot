@@ -23,6 +23,7 @@ from app.db.models import Admin, Setting, User
 from app.db.session import create_engine, create_session_factory, ensure_sqlite_schema
 from app.services import botlicense as bl
 from app.web_host import HostApplication
+from tests.tg import TEXT_METHODS
 from tests.conftest import TEST_PRIVATE
 from tests.tg import MockSession, TgClient
 
@@ -68,7 +69,7 @@ async def test_sqlite_schema_upsert_utc_and_full_bot_dispatch(tmp_path):
         # Dispatch real /start update through full middleware stack on SQLite + DbRedis + DbFSMStorage
         tg = TgClient(dp, bot, session, user_id=6001, first_name="مریم", username="maryam")
         await tg.send("/start")
-        assert tg.sent(SendMessage, chat_id=6001)
+        assert tg.sent(TEXT_METHODS, chat_id=6001)
 
         # Verify SQLite persisted User with timezone-aware UTC datetimes and autoincrement/PK works
         async with sf() as s:
@@ -224,7 +225,7 @@ async def test_webhook_and_mounted_license_endpoints_over_host_application(tmp_p
             body=update_payload,
         )
         assert st_ok == 200
-        assert any(isinstance(m, SendMessage) and m.chat_id == 7001 for m in session.requests)
+        assert any(isinstance(m, TEXT_METHODS) and m.chat_id == 7001 for m in session.requests)
 
         # Vendor license server mounted under /license/...
         st_lic, _, raw_lic = await host.handle_http(method="GET", path="/license/health")

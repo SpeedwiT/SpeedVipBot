@@ -18,6 +18,7 @@ from app.texts import common
 from app.texts import wallet as texts
 from tests.factories import make_user
 from tests.test_payments_helpers import balance, invoices, make_card, make_invoice, reload
+from tests.tg import TEXT_METHODS, msg_text
 
 
 async def _open_card_invoice(tg, amount_label: str = "100,000 تومان") -> None:
@@ -95,7 +96,7 @@ async def test_card_flow_admin_approves_once(tg, admin, app, session, mock_sessi
     assert await balance(session, tg.user_id) == 100_000
     invoice = await reload(session, Invoice, invoice.id)
     assert invoice.status == InvoiceStatus.PAID and invoice.reviewed_by == 1000
-    user_msgs = [r.text for r in tg.sent(SendMessage, chat_id=tg.user_id)]
+    user_msgs = [msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=tg.user_id)]
     assert any("شارژ کیف پول تایید شد" in t and "100,000 تومان" in t for t in user_msgs)
     # both admin notifications now show the result and lost their buttons
     edits = [r for r in tg.sent(EditMessageCaption) if "تایید شد" in (r.caption or "")]
@@ -141,7 +142,7 @@ async def test_card_flow_rejected_with_reason(tg, admin, session):
     invoice = await reload(session, Invoice, invoice.id)
     assert invoice.status == InvoiceStatus.REJECTED and invoice.admin_note == "مبلغ واریزی با فاکتور مطابقت ندارد"
     assert await balance(session, tg.user_id) == 0
-    msgs = [r.text for r in tg.sent(SendMessage, chat_id=tg.user_id)]
+    msgs = [msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=tg.user_id)]
     assert any("رسید شما تایید نشد" in t and "مطابقت ندارد" in t for t in msgs)
     assert "رد شد" in admin.screen(1000).text
 
@@ -158,7 +159,7 @@ async def test_reject_without_reason_and_cancel(tg, admin, session):
     await admin.click(texts.BTN_NO_REASON, chat_id=1000)
     invoice = await reload(session, Invoice, invoice.id)
     assert invoice.status == InvoiceStatus.REJECTED and invoice.admin_note is None
-    msgs = [r.text for r in tg.sent(SendMessage, chat_id=tg.user_id)]
+    msgs = [msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=tg.user_id)]
     assert any(texts.NO_REASON in t for t in msgs)
 
 

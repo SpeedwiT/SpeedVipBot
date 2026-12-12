@@ -10,6 +10,7 @@ from app.services import diagnostics as diag
 from app.services.settings import K
 from app.texts import common
 from app.texts import diagnostics as t
+from tests.tg import TEXT_METHODS, msg_text
 
 
 async def test_check_finds_and_fixes_problems(admin, app, bot):
@@ -58,7 +59,7 @@ async def test_errors_are_journaled_and_alerted_once(tg, admin, app, monkeypatch
     (first, second) = (await diag.recent_errors(app))[:2]
     assert first["type"] == "RuntimeError" and first["user"] == tg.user_id and first["sig"] == second["sig"]
     assert first["hint"] == t.HINT_MIGRATION
-    alerts = [r for r in mock_session.requests if isinstance(r, SendMessage) and r.chat_id == 1000 and "خطای سیستم" in r.text]
+    alerts = [r for r in mock_session.requests if isinstance(r, TEXT_METHODS) and r.chat_id == 1000 and "خطای سیستم" in msg_text(r)]
     assert len(alerts) == 1  # the same error is reported once an hour
     await admin.send("/start")
     await admin.click_data(DiagCB(action="errors"))
@@ -164,8 +165,8 @@ async def test_auto_heal_fixes_and_reports(admin, app, bot, mock_session):
     sent = await auto_heal_job({"app": app, "bot": bot})
     assert sent >= 1
     assert await app.settings.get(K.TOPUP_MIN) == 50_000 and await app.settings.get(K.CARD_ENABLED) is False
-    alert = [r for r in mock_session.requests if isinstance(r, SendMessage) and "عیب‌یابی خودکار" in r.text][-1]
-    assert "برطرف شد" in alert.text and "تنظیمات" in alert.text
+    alert = [r for r in mock_session.requests if isinstance(r, TEXT_METHODS) and "عیب‌یابی خودکار" in msg_text(r)][-1]
+    assert "برطرف شد" in msg_text(alert) and "تنظیمات" in msg_text(alert)
 
     # it can be turned off from the panel
     await admin.send("/start")

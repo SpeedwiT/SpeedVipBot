@@ -17,6 +17,7 @@ from app.texts import common
 from app.texts import vpn as texts
 from tests.factories import make_category, make_panel, make_product, make_service, make_user
 from tests.test_vpn_support import GB, fresh, make_vpn_service, panel_state, setup_shop  # noqa: F401
+from tests.tg import TEXT_METHODS, msg_text
 
 ADMIN = 1000
 
@@ -26,7 +27,7 @@ async def _count(session, model, *where) -> int:
 
 
 def _user_texts(tg, chat_id=None) -> list[str]:
-    return [r.text for r in tg.sent(SendMessage, chat_id=chat_id or tg.user_id)]
+    return [msg_text(r) for r in tg.sent(TEXT_METHODS, chat_id=chat_id or tg.user_id)]
 
 
 # ---------------------------------------------------------------- test account
@@ -146,7 +147,7 @@ async def test_service_view_live_data_qr_links_and_refresh(tg, session, app, pan
     assert qr.kind == "photo" and "QR کد اشتراک" in qr.text
     assert tg.sent(SendPhoto)[-1].photo.data.startswith(b"\x89PNG")
     await tg.click(texts.BTN_BACK)
-    assert "جزئیات سرویس" in tg.screen().text and tg.screen().kind == "text"
+    assert "جزئیات سرویس" in tg.screen().text and tg.screen().kind in ("text", "rich")
 
     await tg.click(texts.BTN_LINKS)
     assert "vless://uuid-ali12@host.example.com" in tg.screen().text
@@ -392,15 +393,15 @@ async def test_sync_job_usage_traffic_and_disabled(app, bot, session, panel_stat
 
     stats = await sync_vpn_services({"app": app, "bot": bot})
     assert stats["synced"] == 5 and stats["not_found"] == 1 and stats["notified"] == 4
-    texts_7001 = [r.text for r in mock_session.requests if isinstance(r, SendMessage) and int(r.chat_id) == 7001]
-    warning = [r for r in mock_session.requests if isinstance(r, SendMessage) and "warn1" in (r.text or "")][0]
-    assert "حجم سرویس رو به اتمام است" in warning.text and "87٪" in warning.text
+    texts_7001 = [msg_text(r) for r in mock_session.requests if isinstance(r, TEXT_METHODS) and int(r.chat_id) == 7001]
+    warning = [r for r in mock_session.requests if isinstance(r, TEXT_METHODS) and "warn1" in msg_text(r)][0]
+    assert "حجم سرویس رو به اتمام است" in msg_text(warning) and "87٪" in msg_text(warning)
     buttons = [b for row in warning.reply_markup.inline_keyboard for b in row]
     assert buttons[0].style == "success" and buttons[0].callback_data == ServiceCB(kind="vpn", id=warn.id, action="renew").pack()
     assert any("حجم سرویس به پایان رسید" in t and "full1" in t for t in texts_7001)
     assert any("روی سرور غیرفعال شده" in t and "off1" in t for t in texts_7001)
-    test_msg = [r for r in mock_session.requests if isinstance(r, SendMessage) and "test1" in (r.text or "")][0]
-    assert "اکانت تست" in test_msg.text
+    test_msg = [r for r in mock_session.requests if isinstance(r, TEXT_METHODS) and "test1" in msg_text(r)][0]
+    assert "اکانت تست" in msg_text(test_msg)
     assert test_msg.reply_markup.inline_keyboard[0][0].callback_data == MenuCB(action="buy").pack()
 
     rows = {s.id: s for s in (await session.execute(select(Service).execution_options(populate_existing=True))).scalars()}

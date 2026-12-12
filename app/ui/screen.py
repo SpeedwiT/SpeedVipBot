@@ -75,7 +75,7 @@ async def render(
             await event.answer()
         message = event.message
         if isinstance(message, Message):
-            if photo is None and message.text is not None:
+            if photo is None and (message.text is not None or getattr(message, "rich_message", None) is not None):
                 try:
                     edited = await message.edit_text(text, reply_markup=markup)
                     result = edited if isinstance(edited, Message) else message

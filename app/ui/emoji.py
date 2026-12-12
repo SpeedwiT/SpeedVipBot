@@ -84,10 +84,11 @@ class UiStyle:
     emojis: EmojiMap = EMPTY
     color_mode: str = "native"
     theme: dict[str, dict[str, Any]] = field(default_factory=dict)
+    rich_ui: bool = False
 
     @property
     def is_noop(self) -> bool:
-        return not self.emojis and self.color_mode == "native" and not self.theme
+        return not self.emojis and self.color_mode == "native" and not self.theme and not self.rich_ui
 
 
 def _strip_edge_emojis(text: str) -> str:

@@ -16,6 +16,7 @@ from app.texts import common
 from app.texts import vps as T
 from tests.factories import make_category, make_user
 from tests.test_vps_common import make_plan, make_server, reload_service
+from tests.tg import TEXT_METHODS, msg_text
 
 
 async def _home(admin):
@@ -240,7 +241,7 @@ async def test_two_admins_delivering_same_order(admin, app, session, mock_sessio
     assert T.ALREADY_DELIVERED in second.screen().text
     service = await reload_service(session, service.id)
     assert service.vps.ip_address == "1.1.1.1" and service.status == ServiceStatus.ACTIVE.value
-    delivered = [r for r in admin.sent(SendMessage, chat_id=5001) if "سرور شما آماده است" in r.text]
+    delivered = [r for r in admin.sent(TEXT_METHODS, chat_id=5001) if "سرور شما آماده است" in msg_text(r)]
     assert len(delivered) == 1
 
 
@@ -272,7 +273,7 @@ async def test_pending_list_and_refund(admin, app, session, mock_session):
     assert user.balance == 2_000_000
     assert (await session.get(Service, 1)).status == ServiceStatus.CANCELLED.value
     assert (await session.get(Product, plan_id)).stock == 1
-    assert any("لغو شد" in r.text for r in admin.sent(SendMessage, chat_id=5001))
+    assert any("لغو شد" in msg_text(r) for r in admin.sent(TEXT_METHODS, chat_id=5001))
     # refund is idempotent
     await admin.click_data(kb.AxsCB(action="refundok", id=1))
     assert T.REFUND_NOT_PENDING in admin.alerts()
@@ -293,7 +294,7 @@ async def test_server_card_edit_status_extend_delete(admin, app, session, mock_s
     assert T.E_IP in admin.screen().text
     await admin.send("5.6.7.8")
     assert T.SAVED in admin.screen().text
-    assert any("اطلاعات ورود سرور #1 بروزرسانی شد" in r.text and "5.6.7.8" in r.text for r in admin.sent(SendMessage, chat_id=5001))
+    assert any("اطلاعات ورود سرور #1 بروزرسانی شد" in msg_text(r) and "5.6.7.8" in msg_text(r) for r in admin.sent(TEXT_METHODS, chat_id=5001))
 
     await admin.click(T.BTN_SF_PASS)
     await admin.send("NewPass123")
@@ -308,7 +309,7 @@ async def test_server_card_edit_status_extend_delete(admin, app, session, mock_s
     await admin.click(T.BTN_ST_SUSPEND)
     service = await reload_service(session, service.id)
     assert service.status == ServiceStatus.SUSPENDED.value
-    assert any("مسدود شد" in r.text for r in admin.sent(SendMessage, chat_id=5001))
+    assert any("مسدود شد" in msg_text(r) for r in admin.sent(TEXT_METHODS, chat_id=5001))
     await admin.click(T.BTN_ST_ACTIVE)
 
     before = (await reload_service(session, service.id)).expires_at
@@ -317,7 +318,7 @@ async def test_server_card_edit_status_extend_delete(admin, app, session, mock_s
     await admin.click(T.BTN_FORM_CONFIRM)
     service = await reload_service(session, service.id)
     assert (service.expires_at - before).days == 30
-    assert any("تمدید شد" in r.text for r in admin.sent(SendMessage, chat_id=5001))
+    assert any("تمدید شد" in msg_text(r) for r in admin.sent(TEXT_METHODS, chat_id=5001))
 
     await admin.click(T.BTN_DELETE_SERVER)
     await admin.click(T.BTN_DELETE_CONFIRM)

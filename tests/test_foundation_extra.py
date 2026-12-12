@@ -18,6 +18,7 @@ from app.ui.buttons import Kb, green
 from app.ui.emoji import EMPTY, apply_to_markup, normalize_label
 from app.utils.qrcard import render_qr_card
 from tests.factories import make_service, make_user
+from tests.tg import TEXT_METHODS, msg_text
 
 
 def test_normalize_label():
@@ -38,7 +39,7 @@ async def test_theme_service_and_outgoing(tg, app):
     assert common.BTN_WALLET in labels and common.BTN_BACK in labels
     await theme.set_override(app, common.BTN_WALLET, style="success", icon="4242")
     await tg.send("/start")
-    sent = tg.sent(SendMessage)[-1]
+    sent = tg.sent(TEXT_METHODS)[-1]
     wallet = [b for row in sent.reply_markup.inline_keyboard for b in row if b.icon_custom_emoji_id == "4242"]
     assert wallet and wallet[0].style == "success" and wallet[0].text == "کیف پول"
     await theme.set_override(app, common.BTN_WALLET, style="", icon="")
@@ -67,11 +68,11 @@ async def test_expiry_reminders_once_per_threshold(app, bot, session, mock_sessi
     assert await send_expiry_reminders(app, bot, now) == 0  # nothing twice
     assert await send_expiry_reminders(app, bot, now + timedelta(hours=40)) == 1  # 1-day reminder
 
-    texts = [r.text for r in mock_session.requests if isinstance(r, SendMessage) and int(r.chat_id) == 7001]
+    texts = [msg_text(r) for r in mock_session.requests if isinstance(r, TEXT_METHODS) and int(r.chat_id) == 7001]
     assert sum("یادآوری تمدید" in t for t in texts) == 2
     assert any("منقضی شد" in t for t in texts)
-    admin_alerts = [r for r in mock_session.requests if isinstance(r, SendMessage) and int(r.chat_id) == 1000]
-    assert admin_alerts and "نمایندگی" in admin_alerts[0].text
+    admin_alerts = [r for r in mock_session.requests if isinstance(r, TEXT_METHODS) and int(r.chat_id) == 1000]
+    assert admin_alerts and "نمایندگی" in msg_text(admin_alerts[0])
 
     session.expire_all()
     rows = {s.id: s for s in (await session.execute(select(Service))).scalars()}

@@ -94,7 +94,8 @@ async def test_watch_job_times_out(app, bot, dirs, mock_session):
         "at": (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat(),
     })
     assert await update_watch({"app": app, "bot": bot}) is True
-    assert "جوابی نیامد" in mock_session.requests[-1].text
+    from tests.tg import msg_text
+    assert "جوابی نیامد" in msg_text(mock_session.requests[-1])
 
 
 async def test_only_super_admins_and_creators(admin, app, dirs, session):
@@ -125,14 +126,15 @@ async def test_auto_check_notifies_admins_once_per_build(app, bot, dirs, mock_se
     # the agent answers that a new build is available -> the watcher notifies the admins
     write_status(control, id=request["id"], current="aaa1111", latest="bbb2222")
     assert await update_watch({"app": app, "bot": bot}) is True
-    notes = [r for r in mock_session.requests if isinstance(r, SendMessage) and "نسخه‌ی جدید" in r.text]
-    assert len(notes) == 1 and "bbb2222" in notes[0].text
+    from tests.tg import TEXT_METHODS, msg_text
+    notes = [r for r in mock_session.requests if isinstance(r, TEXT_METHODS) and "نسخه‌ی جدید" in msg_text(r)]
+    assert len(notes) == 1 and "bbb2222" in msg_text(notes[0])
 
     # the same build is not announced twice
     await updater.send_request(app, "check", 0)
     write_status(control, id=(await updater.pending(app))["id"], current="aaa1111", latest="bbb2222")
     await update_watch({"app": app, "bot": bot})
-    notes = [r for r in mock_session.requests if isinstance(r, SendMessage) and "نسخه‌ی جدید" in r.text]
+    notes = [r for r in mock_session.requests if isinstance(r, TEXT_METHODS) and "نسخه‌ی جدید" in msg_text(r)]
     assert len(notes) == 1
 
     # a throttle stops a second check too soon
@@ -159,14 +161,15 @@ async def test_auto_install_updates_when_enabled(app, bot, dirs, mock_session):
     assert await update_watch({"app": app, "bot": bot}) is True
     request = json.loads((control / "request.json").read_text())
     assert request["action"] == "update"
-    started = [r for r in mock_session.requests if isinstance(r, SendMessage) and "آپدیت خودکار شروع شد" in r.text]
-    assert started and "ccc3333" in started[0].text
+    from tests.tg import TEXT_METHODS, msg_text
+    started = [r for r in mock_session.requests if isinstance(r, TEXT_METHODS) and "آپدیت خودکار شروع شد" in msg_text(r)]
+    assert started and "ccc3333" in msg_text(started[0])
 
     # and the finished auto-update is reported to the admins (by=0 -> all admins)
     write_status(control, id=request["id"], action="update", state="done", current="ccc3333")
     assert await update_watch({"app": app, "bot": bot}) is True
-    done = [r for r in mock_session.requests if isinstance(r, SendMessage) and r.chat_id == 1000
-            and ("به‌روزرسانی" in r.text or "نصب شد" in r.text or "آپدیت" in r.text)]
+    done = [r for r in mock_session.requests if isinstance(r, TEXT_METHODS) and r.chat_id == 1000
+            and ("به‌روزرسانی" in msg_text(r) or "نصب شد" in msg_text(r) or "آپدیت" in msg_text(r))]
     assert done
 
 
@@ -189,8 +192,9 @@ async def test_update_notification_shows_release_notes_and_a_direct_button(app, 
                  changes="قابلیت ارسال پیام به کانال\nرفع باگ وایرگارد")
     assert await update_watch({"app": app, "bot": bot}) is True
 
-    msg = [r for r in mock_session.requests if isinstance(r, SendMessage) and "نسخه‌ی جدید" in r.text][-1]
-    assert "قابلیت ارسال پیام به کانال" in msg.text and "رفع باگ وایرگارد" in msg.text
+    from tests.tg import TEXT_METHODS, msg_text
+    msg = [r for r in mock_session.requests if isinstance(r, TEXT_METHODS) and "نسخه‌ی جدید" in msg_text(r)][-1]
+    assert "قابلیت ارسال پیام به کانال" in msg_text(msg) and "رفع باگ وایرگارد" in msg_text(msg)
     actions = {UpCB.unpack(b.callback_data).action for row in msg.reply_markup.inline_keyboard for b in row
                if b.callback_data and b.callback_data.startswith("up:")}
     assert "install" in actions   # the direct update button (self-hosted bot)
@@ -213,7 +217,8 @@ async def test_managed_tenant_update_notification_uses_the_provider_button(app, 
     write_status(control, id=(await updater.pending(app))["id"], current="aaa1111", latest="bbb2222")
     assert await update_watch({"app": app, "bot": bot}) is True
 
-    msg = [r for r in mock_session.requests if isinstance(r, SendMessage) and "نسخه‌ی جدید" in r.text][-1]
+    from tests.tg import TEXT_METHODS, msg_text
+    msg = [r for r in mock_session.requests if isinstance(r, TEXT_METHODS) and "نسخه‌ی جدید" in msg_text(r)][-1]
     actions = {UpCB.unpack(b.callback_data).action for row in msg.reply_markup.inline_keyboard for b in row
                if b.callback_data and b.callback_data.startswith("up:")}
     assert "provider" in actions   # a hosted tenant updates through its provider
