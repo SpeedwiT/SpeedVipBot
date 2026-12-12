@@ -29,6 +29,7 @@ from app.services.settings import K
 from app.texts import common
 from app.texts import botlicense as botlicense_texts
 from app.texts import virtual as virtual_texts
+from app.ui import rich as rich_ui
 from app.ui.buttons import Kb, blue, green, red
 from app.ui.screen import render
 from app.utils.jalali import jdate
@@ -251,18 +252,43 @@ async def cb_account(call: CallbackQuery, app: App, session: AsyncSession, user:
         )
     ).one()
     referrals = (await session.execute(select(func.count()).where(User.referred_by == user.id))).scalar_one()
-    text = common.ACCOUNT.format(
-        user_id=user.id,
-        name=esc(user.full_name or "—"),
-        balance=money(user.balance),
-        active=active,
-        total=total,
-        referrals=referrals,
-        joined=jdate(user.created_at, app.config.tz),
-    )
     from app.handlers.user.kyc import account_line
 
-    text += await account_line(app, session, user.id)
+    kyc_extra = await account_line(app, session, user.id)
+    if await app.settings.get(K.RICH_UI_ENABLED):
+        info_rows: list[tuple[str, str]] = [
+            ("🆔 شناسه کاربری", f"<code>{user.id}</code>"),
+            ("👤 نام", esc(user.full_name or "—")),
+            ("🏷 نام کاربری", f"@{esc(user.username)}" if user.username else "تنظیم نشده"),
+            ("📅 تاریخ عضویت", jdate(user.created_at, app.config.tz)),
+        ]
+        stats_rows: list[tuple[str, str]] = [
+            ("💰 موجودی کیف پول", money(user.balance)),
+            ("🛍 سرویس‌های فعال", f"{active} از {total}"),
+            ("👥 زیرمجموعه‌ها", f"{referrals} نفر"),
+        ]
+        parts = [
+            rich_ui.heading("👤 حساب کاربری"),
+            rich_ui.kv_table(info_rows),
+            rich_ui.heading("📊 خلاصه فعالیت حساب"),
+            rich_ui.kv_table(stats_rows),
+        ]
+        if kyc_extra.strip():
+            parts.append(rich_ui.quote(kyc_extra.strip()))
+        text = "\n\n".join(parts)
+    else:
+        text = (
+            common.ACCOUNT.format(
+                user_id=user.id,
+                name=esc(user.full_name or "—"),
+                balance=money(user.balance),
+                active=active,
+                total=total,
+                referrals=referrals,
+                joined=jdate(user.created_at, app.config.tz),
+            )
+            + kyc_extra
+        )
     kb = Kb().row(blue(common.BTN_WALLET, MenuCB(action="wallet"))).back(MenuCB(action="home"))
     await render(call, app, text, kb.markup())
 
@@ -283,7 +309,18 @@ async def show_services(event, app: App, session: AsyncSession, user: User, page
     services = (await session.execute(query.offset(page * SERVICES_PAGE).limit(SERVICES_PAGE + 1))).scalars().all()
     if not services and page == 0:
         kb = Kb().row(green(common.BTN_BUY_VPN, MenuCB(action="buy"))).back(MenuCB(action="home"))
-        await render(event, app, common.NO_SERVICES, kb.markup())
+        if await app.settings.get(K.RICH_UI_ENABLED):
+            empty_text = "\n\n".join([
+                rich_ui.heading("🌍 سرویس‌های من"),
+                rich_ui.kv_table([
+                    ("✅ سرویس‌های فعال", "0 سرویس"),
+                    ("📦 مجموع سرویس‌ها", "0 مورد"),
+                ]),
+                rich_ui.quote(common.NO_SERVICES),
+            ])
+        else:
+            empty_text = common.NO_SERVICES
+        await render(event, app, empty_text, kb.markup())
         return
     kb = Kb()
     for service in services[:SERVICES_PAGE]:
@@ -303,7 +340,24 @@ async def show_services(event, app: App, session: AsyncSession, user: User, page
                 ).where(Service.user_id == user.id, Service.status != ServiceStatus.CANCELLED.value)
             )
         ).one()
-        title = common.MY_SERVICES_SUMMARY.format(active=active, pending=pending, total=total)
+        list_rows = [
+            [
+                f"{common.SERVICE_KIND.get(s.kind, '•')} {esc(fit(s.title, 26))}",
+                common.SERVICE_STATUS.get(s.status, esc(s.status)),
+            ]
+            for s in services[:SERVICES_PAGE]
+        ]
+        parts = [
+            rich_ui.heading("🌍 سرویس‌های من"),
+            rich_ui.kv_table([
+                ("✅ سرویس‌های فعال", f"<b>{active} سرویس</b>"),
+                ("⏳ در انتظار", f"<b>{pending} مورد</b>"),
+                ("📦 مجموع سرویس‌ها", f"<b>{total} مورد</b>"),
+            ]),
+            rich_ui.grid_table(["🛍 سرویس", "📊 وضعیت"], list_rows),
+            rich_ui.quote("برای مدیریت هر سرویس روی آن بزنید 👇"),
+        ]
+        title = "\n\n".join(parts)
     else:
         title = common.MY_SERVICES_TITLE
     await render(event, app, title, kb.markup())

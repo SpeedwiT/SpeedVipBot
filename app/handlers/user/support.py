@@ -30,6 +30,7 @@ from app.services.settings import K
 from app.states.support import TicketForm
 from app.texts import common
 from app.texts import support as texts
+from app.ui import rich as rich_ui
 from app.ui.screen import render
 from app.utils.jalali import jdatetime_str
 from app.utils.text import esc
@@ -104,12 +105,25 @@ async def ticket_view_text(app: App, session: AsyncSession, ticket: Ticket) -> s
 
 
 async def show_support(event, app: App) -> None:
-    text = texts.SUPPORT_MENU
     username = (await app.settings.get(K.SUPPORT_USERNAME) or "").strip()
-    if username:
-        if not username.startswith("@") and not username.startswith("http"):
-            username = "@" + username
-        text += texts.SUPPORT_USERNAME_LINE.format(username=esc(username))
+    if username and not username.startswith("@") and not username.startswith("http"):
+        username = "@" + username
+    if await app.settings.get(K.RICH_UI_ENABLED):
+        rows: list[tuple[str, str]] = [
+            ("🎟 سیستم تیکت", "ثبت و پیگیری با انتخاب دپارتمان ✅"),
+            ("🤖 پشتیبان هوشمند", "پاسخگویی آنی ۲۴ ساعته ✅"),
+        ]
+        if username:
+            rows.append(("👤 پشتیبانی مستقیم", esc(username)))
+        text = "\n\n".join([
+            rich_ui.heading("☎️ پشتیبانی و ارتباط با ما"),
+            rich_ui.kv_table(rows),
+            rich_ui.quote("یکی از روش‌های پشتیبانی زیر را انتخاب کنید 👇"),
+        ])
+    else:
+        text = texts.SUPPORT_MENU
+        if username:
+            text += texts.SUPPORT_USERNAME_LINE.format(username=esc(username))
     await render(event, app, text, kb.support_menu())
 
 
@@ -122,7 +136,19 @@ async def support_home(call: CallbackQuery, app: App, state: FSMContext) -> None
 @router.callback_query(kb.TkCB.filter(F.action.in_({"home", "cancel"})))
 async def tickets_home(call: CallbackQuery, callback_data: kb.TkCB, app: App, state: FSMContext) -> None:
     await state.clear()
-    await screen(call, app, texts.TICKETS_MENU, kb.tickets_menu(), callback_data.m)
+    if await app.settings.get(K.RICH_UI_ENABLED):
+        text = "\n\n".join([
+            rich_ui.heading("🎟 سیستم تیکت"),
+            "برای ایجاد تیکت جدید یا مشاهده تیکت‌های خود از گزینه‌های زیر استفاده کنید:",
+            rich_ui.kv_table([
+                ("🆕 ثبت تیکت جدید", "انتخاب دپارتمان و اولویت"),
+                ("📋 تیکت‌های من", "پیگیری وضعیت و پاسخ ادمین"),
+            ]),
+            rich_ui.quote("برای ارسال پیام جدید یا پیگیری درخواست‌ها از دکمه‌های زیر استفاده کنید 👇"),
+        ])
+    else:
+        text = texts.TICKETS_MENU
+    await screen(call, app, text, kb.tickets_menu(), callback_data.m)
 
 
 # --------------------------------------------------------------------------------------------- threaded replies

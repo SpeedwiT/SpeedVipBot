@@ -22,6 +22,7 @@ from app.keyboards import wallet as kb
 from app.keyboards.common import MenuCB
 from app.services.settings import K
 from app.texts import wallet as texts
+from app.ui import rich as rich_ui
 from app.ui.screen import render
 from app.utils.text import esc, money
 
@@ -47,7 +48,19 @@ async def cb_referral(
     link = referral_link(me.username or "", user.id)
     invited = (await session.execute(select(func.count()).select_from(User).where(User.referred_by == user.id))).scalar_one()
     percent = int(await app.settings.get(K.REFERRAL_PERCENT) or 0)
-    text = texts.REFERRAL.format(percent=percent, link=esc(link), count=invited, earned=money(user.referral_earned))
+    if await app.settings.get(K.RICH_UI_ENABLED):
+        text = "\n\n".join([
+            rich_ui.heading("👥 زیرمجموعه‌گیری و کسب درآمد"),
+            rich_ui.kv_table([
+                ("💯 درصد پورسانت", f"<b>{percent}٪</b>"),
+                ("👤 تعداد زیرمجموعه‌ها", f"<b>{invited}</b> نفر"),
+                ("💰 مجموع پورسانت دریافتی", f"<b>{money(user.referral_earned)}</b>"),
+            ]),
+            f"🔗 لینک اختصاصی شما:\n<code>{esc(link)}</code>",
+            rich_ui.quote("با دعوت دوستان از طریق لینک اختصاصی بالا، از هر خرید آن‌ها پورسانت آنی دریافت کنید 👇"),
+        ])
+    else:
+        text = texts.REFERRAL.format(percent=percent, link=esc(link), count=invited, earned=money(user.referral_earned))
     share_text = texts.REFERRAL_SHARE_TEXT.format(shop=await app.settings.get(K.SHOP_NAME))
     await render(call, app, text, kb.referral(link, share_text))
 

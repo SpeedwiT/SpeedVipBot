@@ -101,7 +101,7 @@ async def on_channel_join(event: ChatMemberUpdated, app: App, session: AsyncSess
         return
     text = format_channel_welcome(
         template,
-        channel=channel.title or event.chat.title or shop,
+        channel=event.chat.title or channel.title or shop,
         shop=shop,
         name=user.full_name or user.first_name or "کاربر",
     )
@@ -118,6 +118,7 @@ async def on_channel_join(event: ChatMemberUpdated, app: App, session: AsyncSess
             chat_id=event.chat.id,
             text=text,
             reply_markup=markup,
+            disable_web_page_preview=True,
             ephemeral_message_parameters=EphemeralMessageParameters(receiver_user_id=user.id),
         )
     except TelegramAPIError as exc:

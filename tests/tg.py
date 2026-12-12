@@ -61,7 +61,7 @@ from aiogram.types import (
     User,
 )
 
-from app.ui.rich import rich_html_to_plain_preview
+from app.ui.rich import rich_html_to_plain_preview, rich_message_to_html
 
 BOT_ID = 777000
 
@@ -173,7 +173,7 @@ class MockSession(BaseSession):
                 method.reply_markup,
                 "rich",
             )
-            sent.rich_html = method.rich_message.html if method.rich_message else None
+            sent.rich_html = rich_message_to_html(method.rich_message)
             return self._message(sent)
         if isinstance(method, SendPhoto):
             return self._message(self._store(int(method.chat_id), method.caption, method.reply_markup, "photo"))
@@ -192,7 +192,7 @@ class MockSession(BaseSession):
             if isinstance(method, EditMessageText):
                 if getattr(method, "rich_message", None) is not None:
                     sent.text = rich_html_to_plain_preview(method.rich_message)
-                    sent.rich_html = method.rich_message.html
+                    sent.rich_html = rich_message_to_html(method.rich_message)
                     sent.kind = "rich"
                 else:
                     sent.text = method.text

@@ -31,8 +31,10 @@ from app.services.wallet import InsufficientBalance, change_balance, create_invo
 from app.states.botlicense import HostForm
 from app.texts import botlicense as t
 from app.texts import common
+from app.ui import rich as rich_ui
 from app.ui.buttons import Kb, blue, green
 from app.ui.screen import render
+from app.utils.text import esc, fit, money
 from app.utils.jalali import jdatetime_str
 from app.utils.text import esc, money
 
@@ -62,7 +64,30 @@ async def show_plans(event: Event, app: App, session: AsyncSession, user: User) 
         await render(event, app, t.SHOP_EMPTY, kb.shop_plans([]))
         return
     info = str(await app.settings.get(K.BOT_SHOP_INFO) or "")
-    await render(event, app, t.SHOP_PLANS.format(info=info, balance=money(user.balance)), kb.shop_plans(plans))
+    if await app.settings.get(K.RICH_UI_ENABLED):
+        plan_rows = [
+            [
+                esc(fit(p.title, 22)),
+                t.DAYS.format(days=p.days) if p.days else t.PERMANENT,
+                money(p.price),
+            ]
+            for p in plans[:10]
+        ]
+        parts = [rich_ui.heading("🤖 خرید ربات اختصاصی (لایسنس)")]
+        if info.strip():
+            parts.append(info.strip())
+        parts.extend([
+            rich_ui.kv_table([
+                ("💰 موجودی کیف پول", f"<b>{money(user.balance)}</b>"),
+                ("📦 پلن‌های فعال", f"{len(plans)} پلن"),
+            ]),
+            rich_ui.grid_table(["📦 پلن", "⏳ مدت اعتبار", "💰 قیمت"], plan_rows),
+            rich_ui.quote("برای خرید لایسنس، یکی از پلن‌های زیر را انتخاب کنید 👇"),
+        ])
+        text = "\n\n".join(parts)
+    else:
+        text = t.SHOP_PLANS.format(info=info, balance=money(user.balance))
+    await render(event, app, text, kb.shop_plans(plans))
 
 
 @router.message(CommandStart(deep_link=True, magic=F.args.regexp(r"^bl_\d{1,19}$")))

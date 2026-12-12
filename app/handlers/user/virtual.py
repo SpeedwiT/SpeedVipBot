@@ -23,10 +23,12 @@ from app.services import rates
 from app.services import virtual as vs
 from app.services.notify import notify_admins, safe_send
 from app.services.purchase import DiscountError, InsufficientBalance, Quote, quote_price
+from app.services.settings import K
 from app.states.virtual import VirtualBuy
 from app.texts import common
 from app.texts import reseller as reseller_texts
 from app.texts import virtual as t
+from app.ui import rich as rich_ui
 from app.ui.screen import render
 from app.utils.jalali import jdate, jdatetime_str
 from app.utils.text import esc, fit, money
@@ -61,7 +63,19 @@ async def _unlock(app: App, key: str) -> None:
 
 async def show_home(event: Event, app: App, session: AsyncSession) -> None:
     categories = await vs.shop_categories(session)
-    await render(event, app, t.HOME if categories else t.HOME_EMPTY, kb.home(categories))
+    if not categories:
+        await render(event, app, t.HOME_EMPTY, kb.home(categories))
+        return
+    if await app.settings.get(K.RICH_UI_ENABLED):
+        rows = [[f"{c.icon or '✨'} {esc(fit(c.title, 26))}", "✅ فعال"] for c in categories[:10]]
+        text = "\n\n".join([
+            rich_ui.heading("✨ خدمات مجازی"),
+            rich_ui.grid_table(["🛍 دسته‌بندی", "📊 وضعیت"], rows),
+            rich_ui.quote("دسته‌بندی مورد نظر را انتخاب کنید 👇"),
+        ])
+    else:
+        text = t.HOME
+    await render(event, app, text, kb.home(categories))
 
 
 @router.callback_query(MenuCB.filter(F.action == "virtual"))
@@ -94,9 +108,31 @@ async def _show_category(
     # every other virtual category uses the normal product list.
     number_shop = any(vs.number_app(p) for p in products)
     available = sum(1 for p in products if vs.in_stock(p))
-    summary = t.VS_SUMMARY.format(total=total, available=available) if number_shop else ""
-    header = t.VS_SEARCH_RESULT.format(query=esc(query)) if query else t.CATEGORY.format(
-        icon=icon, title=esc(category.title), summary=summary, description=description)
+    if await app.settings.get(K.RICH_UI_ENABLED) and not query:
+        parts = [rich_ui.heading(f"{icon} {esc(category.title)}".strip())]
+        if category.description:
+            parts.append(esc(category.description))
+        if number_shop:
+            parts.append(rich_ui.kv_table([
+                ("🌍 تعداد سرویس‌ها", f"{total} مورد"),
+                ("✅ موجودی فعلی", f"{available} مورد"),
+            ]))
+        elif window:
+            rows = [
+                [
+                    esc(fit(p.title, 22)),
+                    "نامحدود" if p.stock is None else (f"{p.stock} عدد" if p.stock > 0 else "ناموجود"),
+                    money(p.price),
+                ]
+                for p in window[:10]
+            ]
+            parts.append(rich_ui.grid_table(["✨ اشتراک / سرویس", "📦 موجودی", "💰 قیمت"], rows))
+        parts.append(rich_ui.quote("یکی از گزینه‌های زیر را انتخاب کنید 👇"))
+        header = "\n\n".join(parts)
+    else:
+        summary = t.VS_SUMMARY.format(total=total, available=available) if number_shop else ""
+        header = t.VS_SEARCH_RESULT.format(query=esc(query)) if query else t.CATEGORY.format(
+            icon=icon, title=esc(category.title), summary=summary, description=description)
     await render(event, app, header,
                 kb.category(window, category.id, sort=sort, page=page, pages=pages,
                             searching=bool(query), number_shop=number_shop))

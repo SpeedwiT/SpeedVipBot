@@ -33,6 +33,7 @@ from app.states.wallet import TopupStates
 from app.texts import common
 from app.texts import kyc as kyc_texts
 from app.texts import wallet as texts
+from app.ui import rich as rich_ui
 from app.ui.buttons import Kb, blue, red
 from app.ui.screen import render
 from app.utils.codes import normalize_txn
@@ -85,8 +86,20 @@ async def _own_invoice(session: AsyncSession, invoice_id: int, user: User) -> In
 async def show_wallet(event: Event, app: App, session: AsyncSession, user: User, state: FSMContext) -> None:
     await state.clear()
     open_count = await topup.open_invoice_count(session, user.id)
-    extra = texts.WALLET_OPEN_INVOICES.format(count=open_count) if open_count else ""
-    await render(event, app, texts.WALLET_HOME.format(balance=money(user.balance), extra=extra), kb.wallet_home())
+    if await app.settings.get(K.RICH_UI_ENABLED):
+        text = "\n\n".join([
+            rich_ui.heading("💳 کیف پول"),
+            rich_ui.kv_table([
+                ("💰 موجودی کیف پول", f"<b>{money(user.balance)}</b>"),
+                ("⏳ فاکتورهای باز", f"{open_count} مورد" if open_count else "ندارید"),
+                ("⚡ وضعیت شارژ", "آنی و آنلاین ✅"),
+            ]),
+            rich_ui.quote("برای افزایش موجودی یا مشاهده سوابق تراکنش از دکمه‌های زیر استفاده کنید 👇"),
+        ])
+    else:
+        extra = texts.WALLET_OPEN_INVOICES.format(count=open_count) if open_count else ""
+        text = texts.WALLET_HOME.format(balance=money(user.balance), extra=extra)
+    await render(event, app, text, kb.wallet_home())
 
 
 @router.callback_query(MenuCB.filter(F.action == "wallet"))

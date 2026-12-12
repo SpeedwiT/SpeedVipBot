@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.methods import DeleteMessage, SendMessage, SendRichMessage
-from aiogram.types import MessageEntity
+from aiogram.types import MessageEntity, WebhookInfo
 
 from app.bot_setup import create_dispatcher
 from app.db.models import ForceJoinChannel
@@ -37,15 +40,18 @@ async def test_channel_join_sends_ephemeral_only_visible_welcome(tg, admin, sess
     # Seed cached "left" status; joining must clear that Redis cache immediately
     await app.redis.set(_join_key(channel_id, USER_ID), "0", ex=300)
 
-    reqs = await tg.chat_member_transition(channel_id, old_status="left", new_status="member", title="کانال اسپید")
+    reqs = await tg.chat_member_transition(channel_id, old_status="left", new_status="member", title="کانال زنده")
     assert await app.redis.get(_join_key(channel_id, USER_ID)) is None
 
     sends = [r for r in reqs if isinstance(r, TEXT_METHODS) and int(r.chat_id) == channel_id]
     assert len(sends) == 1
     sent = sends[0]
+    # Ephemeral channel messages MUST use native SendMessage (never SendRichMessage) so Telegram shows channel header + Only visible pill
+    assert isinstance(sent, SendMessage)
+    assert sent.disable_web_page_preview is True
     assert sent.ephemeral_message_parameters is not None
     assert sent.ephemeral_message_parameters.receiver_user_id == USER_ID
-    assert "کانال اسپید" in msg_text(sent)
+    assert "کانال زنده" in msg_text(sent)
     assert "SpeedVipBot" in msg_text(sent)
     btns = [b for row in sent.reply_markup.inline_keyboard for b in row]
     assert btns and common_t.BTN_ENTER_BOT in btns[0].text and "t.me/SpeedVipBot?start=fj" in (btns[0].url or "")
@@ -108,7 +114,7 @@ async def test_admin_toggles_and_customizes_channel_welcome(admin, tg, session, 
     assert "سلام" in str(await app.settings.get(K.CHANNEL_WELCOME_TEXT))
 
     await app.redis.flushdb()
-    reqs = await tg.chat_member_transition(channel_id, old_status="left", new_status="member")
+    reqs = await tg.chat_member_transition(channel_id, old_status="left", new_status="member", title="کانال ویژه")
     sends = [r for r in reqs if isinstance(r, TEXT_METHODS) and int(r.chat_id) == channel_id]
     assert sends and "سلام Ali! به کانال ویژه" in msg_text(sends[0])
 
@@ -183,3 +189,41 @@ async def test_admin_toggles_and_customizes_button_loading_emoji(app, bot, mock_
     reqs_off = await tg.click(common_t.BTN_ACCOUNT)
     assert not any(isinstance(r, SendMessage) and "987654" in (r.text or "") for r in reqs_off)
     assert not any(isinstance(r, DeleteMessage) and r.chat_id == USER_ID for r in reqs_off)
+
+
+async def test_sync_webhook_resyncs_when_chat_member_missing(app):
+    from app.web_host import HostApplication
+
+    dp = _loading_dp(app)
+    needed = dp.resolve_used_update_types()
+    assert "chat_member" in needed
+
+    bot = SimpleNamespace(
+        get_webhook_info=AsyncMock(
+            return_value=WebhookInfo(
+                url="https://bot.example.com/bot/webhook/secret123",
+                has_custom_certificate=False,
+                pending_update_count=0,
+                allowed_updates=["message", "callback_query"],
+            )
+        ),
+        set_webhook=AsyncMock(return_value=True),
+    )
+    fake_cfg = SimpleNamespace(webhook_base_url="https://bot.example.com", resolved_webhook_secret="secret123")
+    host = HostApplication(config=fake_cfg, runtime=None, app=app, bot=bot, dp=dp)
+
+    await host.sync_webhook()
+    bot.set_webhook.assert_awaited_once()
+    kwargs = bot.set_webhook.await_args.kwargs
+    assert "chat_member" in kwargs["allowed_updates"]
+
+    # When already in sync (same URL and same allowed_updates set), set_webhook is not called again
+    bot.set_webhook.reset_mock()
+    bot.get_webhook_info.return_value = WebhookInfo(
+        url="https://bot.example.com/bot/webhook/secret123",
+        has_custom_certificate=False,
+        pending_update_count=0,
+        allowed_updates=list(reversed(needed)),
+    )
+    await host.sync_webhook()
+    bot.set_webhook.assert_not_awaited()

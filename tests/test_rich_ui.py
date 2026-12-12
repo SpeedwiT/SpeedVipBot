@@ -7,13 +7,14 @@ from decimal import Decimal
 import pytest
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.methods import EditMessageText, SendMessage, SendRichMessage
+from aiogram.types import InputRichBlockTable
 
-from app.db.enums import ServiceStatus
-from app.db.models import Service, User
+from app.db.enums import ProductKind, ServiceStatus
+from app.db.models import Category, Product, Service, User
 from app.services.settings import K
 from app.texts import admin as admin_t
 from app.texts import common as common_t
-from app.ui.rich import html_to_rich_html
+from app.ui.rich import build_rich_message, grid_table, html_to_rich_html, kv_table, rich_message_to_html
 from tests.conftest import ADMIN_ID, USER_ID
 
 
@@ -67,24 +68,90 @@ def test_converter_handles_label_with_colon_inside_bold():
     assert "<table><tr><td><b>شناسه</b></td><td>12345</td></tr><tr><td><b>موجودی</b></td><td>۵۰,۰۰۰ تومان</td></tr></table>" in out
 
 
+def test_build_rich_message_emits_native_bordered_striped_tables():
+    src = "\n\n".join([
+        "<h2>📦 لیست پلن‌ها</h2>",
+        grid_table(["📦 پلن", "⏳ حجم", "💰 قیمت"], [["VIP-1", "30 گیگ", "80,000 تومان"]]),
+        kv_table([("💰 موجودی", "250,000 تومان")]),
+    ])
+    rich = build_rich_message(src)
+    assert rich is not None
+    assert rich.is_rtl is True
+    assert rich.blocks is not None
+    tables = [b for b in rich.blocks if isinstance(b, InputRichBlockTable)]
+    assert len(tables) == 2
+    for tbl in tables:
+        assert tbl.is_bordered is True
+        assert tbl.is_striped is True
+        assert tbl.is_compact is False
+        assert all(c.align == "center" and c.valign == "middle" for row in tbl.cells for c in row)
+    # grid_table marks the header row with is_header=True
+    assert all(c.is_header is True for c in tables[0].cells[0])
+    assert all(not c.is_header for c in tables[0].cells[1])
+
+
+def _last_rich_msg(tg, chat_id: int = USER_ID):
+    reqs = [
+        r for r in tg.session.requests
+        if isinstance(r, (SendRichMessage, EditMessageText)) and r.chat_id == chat_id and r.rich_message is not None
+    ]
+    assert reqs, f"expected SendRichMessage or rich EditMessageText for chat_id={chat_id}"
+    return reqs[-1].rich_message
+
+
 async def test_rich_main_menu_account_and_services_e2e(tg, admin, session, app):
     # Rich UI is enabled by default
     assert bool(await app.settings.get(K.RICH_UI_ENABLED)) is True
 
-    # Seed user and two services (1 active, 1 pending)
+    # Seed user
     await tg.send("/start")
     rich_sends = tg.sent(SendRichMessage, chat_id=USER_ID)
     assert rich_sends, "main menu should be sent as SendRichMessage when rich UI is enabled"
-    html = rich_sends[-1].rich_message.html or ""
-    assert rich_sends[-1].rich_message.is_rtl is True
+    rich_msg = rich_sends[-1].rich_message
+    assert rich_msg.is_rtl is True
+    assert any(isinstance(b, InputRichBlockTable) and b.is_bordered and b.is_striped for b in (rich_msg.blocks or []))
+    html = rich_message_to_html(rich_msg)
     assert "<h2>" in html
     assert "<table>" in html
     assert "موجودی کیف پول" in html
     assert "سرویس‌های فعال" in html
 
+    # Empty My Services still shows a bordered status table + classic quote
+    await tg.click(common_t.BTN_MY_SERVICES)
+    empty_svc = tg.screen()
+    empty_rich = _last_rich_msg(tg)
+    assert any(isinstance(b, InputRichBlockTable) and b.is_bordered and b.is_striped for b in (empty_rich.blocks or []))
+    assert common_t.NO_SERVICES in empty_svc.text
+
+    # Wallet, Support, Referral all render native bordered/striped tables
+    await tg.click(common_t.BTN_BACK)
+    await tg.click(common_t.BTN_WALLET)
+    assert any(isinstance(b, InputRichBlockTable) and b.is_bordered and b.is_striped for b in (_last_rich_msg(tg).blocks or []))
+    await tg.click(common_t.BTN_BACK)
+    await tg.click(common_t.BTN_SUPPORT)
+    assert any(isinstance(b, InputRichBlockTable) and b.is_bordered and b.is_striped for b in (_last_rich_msg(tg).blocks or []))
+    await tg.click(common_t.BTN_BACK)
+    await tg.click(common_t.BTN_REFERRAL)
+    assert any(isinstance(b, InputRichBlockTable) and b.is_bordered and b.is_striped for b in (_last_rich_msg(tg).blocks or []))
+
+    # Seed services + VPN catalog, check Account (2 tables), populated Services (2 tables), and VPN categories/plans
     db_user = await session.get(User, USER_ID)
     assert db_user is not None
     db_user.balance = 250000
+    cat = Category(kind=ProductKind.VPN.value, title="تانل VIP", icon="💎", is_active=True)
+    session.add(cat)
+    await session.flush()
+    session.add(
+        Product(
+            kind=ProductKind.VPN.value,
+            category_id=cat.id,
+            title="30 گیگ ماهانه",
+            price=120_000,
+            data_gb=30,
+            days=30,
+            is_active=True,
+        )
+    )
     session.add_all(
         [
             Service(user_id=USER_ID, kind="vpn", title="VIP-1", status=ServiceStatus.ACTIVE.value),
@@ -93,21 +160,36 @@ async def test_rich_main_menu_account_and_services_e2e(tg, admin, session, app):
     )
     await session.commit()
 
-    # Clicking account edits the rich message in-place via EditMessageText(rich_message=...)
+    # Clicking account edits the rich message in-place via EditMessageText(rich_message=...) with 2 tables
+    await tg.click(common_t.BTN_BACK)
     await tg.click(common_t.BTN_ACCOUNT)
     edits = [r for r in tg.session.requests if isinstance(r, EditMessageText) and r.chat_id == USER_ID]
     assert edits and edits[-1].rich_message is not None
-    assert "<h2>👤 حساب کاربری</h2>" in (edits[-1].rich_message.html or "")
-    assert "<table>" in (edits[-1].rich_message.html or "")
+    acct_tables = [b for b in (edits[-1].rich_message.blocks or []) if isinstance(b, InputRichBlockTable)]
+    assert len(acct_tables) == 2 and all(t.is_bordered and t.is_striped for t in acct_tables)
+    acct_html = rich_message_to_html(edits[-1].rich_message)
+    assert "<h2>👤 حساب کاربری</h2>" in acct_html
+    assert "<h2>📊 خلاصه فعالیت حساب</h2>" in acct_html
     assert edits[-1].text is None
 
-    # Navigate home, then services -> shows active/pending summary table in-place
+    # Navigate home, then services -> shows active/pending summary + service table in-place
     await tg.click(common_t.BTN_BACK)
     await tg.click(common_t.BTN_MY_SERVICES)
     svc_screen = tg.screen()
-    assert "<h2>🌍 سرویس‌های من</h2>" in (svc_screen.rich_html or "")
-    assert "<table>" in (svc_screen.rich_html or "")
-    assert "VIP-1" in " ".join(svc_screen.labels())
+    svc_html = rich_message_to_html(_last_rich_msg(tg))
+    assert "<h2>🌍 سرویس‌های من</h2>" in svc_html
+    assert "<table>" in svc_html
+    assert "VIP-1" in svc_html and "VIP-1" in " ".join(svc_screen.labels())
+
+    # VPN categories & 3-column plan table
+    await tg.click(common_t.BTN_BACK)
+    await tg.click(common_t.BTN_BUY_VPN)
+    cat_tables = [b for b in (_last_rich_msg(tg).blocks or []) if isinstance(b, InputRichBlockTable)]
+    assert cat_tables and all(t.is_bordered and t.is_striped for t in cat_tables)
+    await tg.click("تانل VIP")
+    plan_tables = [b for b in (_last_rich_msg(tg).blocks or []) if isinstance(b, InputRichBlockTable)]
+    assert plan_tables and plan_tables[0].is_bordered and plan_tables[0].is_striped
+    assert len(plan_tables[0].cells[0]) == 3 and all(c.is_header for c in plan_tables[0].cells[0])
 
 
 async def test_rich_ui_fallback_on_telegram_bad_request(tg, mock_session):

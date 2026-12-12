@@ -40,9 +40,11 @@ from app.services import vpn
 from app.services.notify import notify_admins
 from app.services.purchase import DiscountError, InsufficientBalance, Quote
 from app.services.qr import subscription_qr
+from app.services.settings import K
 from app.states.vpn import VpnStates
 from app.texts import common
 from app.texts import vpn as texts
+from app.ui import rich as rich_ui
 from app.ui.screen import render
 from app.utils.codes import valid_username
 from app.utils.jalali import jdatetime_str, remaining_days
@@ -145,7 +147,20 @@ async def _show_categories(event: Message | CallbackQuery, app: App, session: As
     categories = await vpn.buy_categories(session)
     cfg = await vpn.custom_config(app)
     if categories:
-        text = texts.BUY_CATEGORIES
+        if await app.settings.get(K.RICH_UI_ENABLED):
+            rows = [
+                [f"{c.icon or '🌐'} {esc(fit(c.title, 26))}", "✅ فعال"]
+                for c in categories[:10]
+            ]
+            if cfg.enabled:
+                rows.append(["⚙️ ساخت پلن دلخواه", "✅ فعال"])
+            text = "\n\n".join([
+                rich_ui.heading("🛒 خرید اشتراک VPN"),
+                rich_ui.grid_table(["🌍 دسته‌بندی", "📊 وضعیت"], rows),
+                rich_ui.quote("یک دسته‌بندی انتخاب کنید:"),
+            ])
+        else:
+            text = texts.BUY_CATEGORIES
     else:
         text = texts.BUY_EMPTY_CUSTOM if cfg.enabled else texts.BUY_EMPTY
     await render(event, app, text, keyboards.categories(categories, cfg.enabled))
@@ -178,10 +193,26 @@ async def _show_plans(
     if not products:
         await render(call, app, texts.PLANS_EMPTY.format(category=name), keyboards.plans([], back))
         return
-    description = f"\n\n{esc(category.description)}" if category.description else ""
-    await render(
-        call, app, texts.PLANS.format(category=name, description=description), keyboards.plans(products, back)
-    )
+    if await app.settings.get(K.RICH_UI_ENABLED):
+        rows = []
+        for p in products[:10]:
+            vol = f"{p.data_gb} گیگ" if p.data_gb else "نامحدود"
+            dur = f"{p.days} روز" if p.days else "دائمی"
+            rows.append([esc(fit(p.title, 22)), f"{vol} • {dur}", money(p.price)])
+        parts = [
+            rich_ui.heading(f"📦 انتخاب محصول — {name}"),
+        ]
+        if category.description:
+            parts.append(esc(category.description))
+        parts.extend([
+            rich_ui.grid_table(["📦 پلن", "📊 حجم / مدت", "💰 قیمت"], rows),
+            rich_ui.quote("برای مشاهده جزئیات و خرید، پلن مورد نظر را انتخاب کنید 👇"),
+        ])
+        text = "\n\n".join(parts)
+    else:
+        description = f"\n\n{esc(category.description)}" if category.description else ""
+        text = texts.PLANS.format(category=name, description=description)
+    await render(call, app, text, keyboards.plans(products, back))
 
 
 @router.callback_query(MenuCB.filter(F.action == "cat"))

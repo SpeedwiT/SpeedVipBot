@@ -89,8 +89,12 @@ def transform_method(bot: Bot, method: TelegramMethod[Any], style: UiStyle) -> T
 
     if style.rich_ui and html_mode and not getattr(method, "entities", None):
         markup_for_rich = update.get("reply_markup", getattr(method, "reply_markup", None))
-        if isinstance(method, SendMessage) and isinstance(method.text, str) and not isinstance(
-            markup_for_rich, (ReplyKeyboardMarkup, ReplyKeyboardRemove, ForceReply)
+        is_ephemeral = getattr(method, "ephemeral_message_parameters", None) is not None
+        if (
+            isinstance(method, SendMessage)
+            and isinstance(method.text, str)
+            and not is_ephemeral
+            and not isinstance(markup_for_rich, (ReplyKeyboardMarkup, ReplyKeyboardRemove, ForceReply))
         ):
             source_html = update.get("text", method.text)
             rich_html = html_to_rich_html(source_html)

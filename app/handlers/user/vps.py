@@ -28,9 +28,11 @@ from app.services import health
 from app.services import vps as svc
 from app.services.notify import notify_admins, safe_send
 from app.services.purchase import DiscountError, InsufficientBalance, Quote, quote_price
+from app.services.settings import K
 from app.states.vps import VpsReq, VpsShop
 from app.texts import common
 from app.texts import vps as T
+from app.ui import rich as rich_ui
 from app.ui.screen import render
 from app.utils.jalali import jdate, jdatetime_str, remaining_days
 from app.utils.text import esc, fit, money, num
@@ -141,10 +143,31 @@ async def _show_host_shop(event: Message | CallbackQuery, app: App, session: Asy
         await render(event, app, _with_notice(notice, T.HOST_SHOP_EMPTY), kb.host_empty())
         return
     prices = [p.price for p in plans if svc.in_stock(p)]
-    text = T.HOST_SHOP_HOME.format(
-        count=num(len(plans)),
-        price=T.LOCATION_PLANS_FROM.format(price=money(min(prices))) if prices else "",
-    )
+    if await app.settings.get(K.RICH_UI_ENABLED):
+        summary_rows: list[tuple[str, str]] = [
+            ("📦 پلن‌های هاست", f"<b>{num(len(plans))} پلن هاست</b>"),
+        ]
+        if prices:
+            summary_rows.append(("💰 شروع قیمت از", f"<b>{money(min(prices))}</b>"))
+        plan_rows = [
+            [
+                esc(fit(p.title, 22)),
+                esc(str((p.specs or {}).get("host_panel") or "میزبانی وب")),
+                money(p.price),
+            ]
+            for p in plans[:10]
+        ]
+        text = "\n\n".join([
+            rich_ui.heading("🌐 خرید هاست"),
+            rich_ui.kv_table(summary_rows),
+            rich_ui.grid_table(["🌐 پلن هاست", "🧰 کنترل‌پنل", "💰 قیمت"], plan_rows),
+            rich_ui.quote("برای مشاهده مشخصات کامل و سفارش، پلن مورد نظر را انتخاب کنید 👇"),
+        ])
+    else:
+        text = T.HOST_SHOP_HOME.format(
+            count=num(len(plans)),
+            price=T.LOCATION_PLANS_FROM.format(price=money(min(prices))) if prices else "",
+        )
     await render(event, app, _with_notice(notice, text), kb.host_shop(plans))
 
 
@@ -154,7 +177,23 @@ async def _show_shop(event: Message | CallbackQuery, app: App, session: AsyncSes
         await render(event, app, _with_notice(notice, T.SHOP_EMPTY), kb.shop_empty())
         return
     options = await svc.os_options(app, enabled_only=True)
-    text = T.SHOP_HOME.format(versions=" / ".join(o["label"] for o in options))
+    versions = " / ".join(o["label"] for o in options)
+    if await app.settings.get(K.RICH_UI_ENABLED):
+        loc_rows = [
+            [
+                f"{(i.category.icon or '').strip()} {esc(fit(i.category.title, 24))}".strip(),
+                f"🟢 {num(i.available)} موجود" if i.available else "🔴 ناموجود",
+            ]
+            for i in infos[:10]
+        ]
+        text = "\n\n".join([
+            rich_ui.heading("🖥 خرید سرور مجازی (VPS)"),
+            rich_ui.grid_table(["📍 لوکیشن", "📊 وضعیت"], loc_rows),
+            rich_ui.kv_table([("💿 سیستم‌عامل‌های پشتیبانی‌شده", versions or "—")]),
+            rich_ui.quote("لوکیشن مورد نظر خود را از دکمه‌های زیر انتخاب کنید 👇"),
+        ])
+    else:
+        text = T.SHOP_HOME.format(versions=versions)
     await render(event, app, _with_notice(notice, text), kb.shop_home(infos))
 
 
@@ -182,12 +221,26 @@ async def _show_location(
         await render(event, app, _with_notice(notice, T.LOCATION_EMPTY.format(flag=flag, title=title)),
                      kb.location_plans([], category.id))
         return
-    description = f"<i>{esc(category.description)}</i>\n" if category.description else ""
     prices = [p.price for p in plans if svc.in_stock(p)]
-    text = T.LOCATION_PLANS.format(
-        flag=flag, title=title, description=description, count=num(len(plans)),
-        price=T.LOCATION_PLANS_FROM.format(price=money(min(prices))) if prices else "",
-    )
+    price_part = T.LOCATION_PLANS_FROM.format(price=money(min(prices))) if prices else ""
+    if await app.settings.get(K.RICH_UI_ENABLED):
+        parts = [rich_ui.heading(f"{flag} پلن‌های سرور — {title}".strip())]
+        if category.description:
+            parts.append(f"<i>{esc(category.description)}</i>")
+        parts.extend([
+            rich_ui.kv_table([
+                ("📍 لوکیشن", f"{flag} {title}".strip()),
+                ("📦 وضعیت پلن‌ها", f"{num(len(plans))} پلن{price_part}"),
+            ]),
+            rich_ui.quote("برای مشاهده مشخصات کامل و سفارش، پلن مورد نظر را انتخاب کنید 👇"),
+        ])
+        text = "\n\n".join(parts)
+    else:
+        description = f"<i>{esc(category.description)}</i>\n" if category.description else ""
+        text = T.LOCATION_PLANS.format(
+            flag=flag, title=title, description=description, count=num(len(plans)),
+            price=price_part,
+        )
     await render(event, app, _with_notice(notice, text), kb.location_plans(plans, category.id, types=types, selected=dc))
 
 

@@ -42,6 +42,7 @@ from app.services.settings import K
 from app.states.reseller import ResellerBuy, ResellerRenew, ResellerTest
 from app.texts import common
 from app.texts import reseller as texts
+from app.ui import rich as rich_ui
 from app.ui.screen import render
 from app.utils.codes import random_password, random_username, valid_username
 from app.utils.jalali import jdate, jdatetime_str, remaining_days
@@ -472,7 +473,19 @@ async def reseller_home(call: CallbackQuery, app: App, session: AsyncSession, st
     await state.set_state(None)
     enabled = bool(await app.settings.get(K.NOVA_TEST_PANEL_ENABLED))
     nova_test = enabled and (await _pick_nova_test_panel(app, session)) is not None
-    await render(call, app, texts.HOME, kb.home_kb(nova_test=nova_test))
+    if await app.settings.get(K.RICH_UI_ENABLED):
+        text = "\n\n".join([
+            rich_ui.heading("💎 پنل نمایندگی"),
+            rich_ui.kv_table([
+                ("💎 نوع سرویس", "پنل اختصاصی نمایندگی"),
+                ("⚡ نحوه تحویل", "خودکار و آنی (در پنل‌های متصل)"),
+                ("🧪 اکانت تست نوا", "✅ فعال" if nova_test else "❌ غیرفعال"),
+            ]),
+            rich_ui.quote("اکانت ادمین پنل خود را بخرید، مدیریت کنید یا اکانت بسازید 👇"),
+        ])
+    else:
+        text = texts.HOME
+    await render(call, app, text, kb.home_kb(nova_test=nova_test))
 
 
 @router.callback_query(R.filter(F.action == "test"))

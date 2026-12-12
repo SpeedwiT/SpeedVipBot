@@ -117,12 +117,13 @@ class HostApplication:
         target = self.webhook_url(base_url)
         if not target:
             return None
+        needed_updates = self.dp.resolve_used_update_types()
         current = await self.bot.get_webhook_info()
-        if current.url != target:
+        if current.url != target or set(current.allowed_updates or []) != set(needed_updates):
             await self.bot.set_webhook(
                 url=target,
                 secret_token=self.config.resolved_webhook_secret,
-                allowed_updates=self.dp.resolve_used_update_types(),
+                allowed_updates=needed_updates,
             )
         return target
 

@@ -35,6 +35,7 @@ from app.services.settings import K
 from app.states.domain import DomainNs, DomainRenew, DomainSearch
 from app.texts import common
 from app.texts import domain as texts
+from app.ui import rich as rich_ui
 from app.ui.screen import render
 from app.utils.jalali import jdate, remaining_days
 from app.utils.text import esc, money
@@ -77,7 +78,19 @@ async def _show_home(event: Message | CallbackQuery, app: App, session: AsyncSes
     if not tlds:
         await render(event, app, notice + texts.HOME_NO_TLDS, kb.home(False))
         return
-    await render(event, app, notice + texts.HOME.format(tlds=domains.tlds_text(tlds)), kb.home(True))
+    if await app.settings.get(K.RICH_UI_ENABLED):
+        text = "\n\n".join([
+            rich_ui.heading("🌐 خرید دامنه"),
+            rich_ui.kv_table([
+                ("🌍 پسوندهای فعال", f"<code>{esc(domains.tlds_text(tlds))}</code>"),
+                ("📊 تعداد پسوندها", f"{len(tlds)} پسوند"),
+                ("🔎 وضعیت ثبت", "بررسی آنی WHOIS ✅"),
+            ]),
+            rich_ui.quote("برای جستجوی دامنه یا مشاهده تعرفه پسوندها از دکمه‌های زیر استفاده کنید 👇"),
+        ])
+    else:
+        text = texts.HOME.format(tlds=domains.tlds_text(tlds))
+    await render(event, app, notice + text, kb.home(True))
 
 
 @router.callback_query(MenuCB.filter(F.action == "domain"))
