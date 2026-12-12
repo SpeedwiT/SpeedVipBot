@@ -33,6 +33,8 @@ class K:
     # {normalized label: {"style": "success|primary|danger", "text": "...", "icon": "<custom emoji id>"}}
     BUTTON_THEME = "button_theme"
     RICH_UI_ENABLED = "rich_ui_enabled"  # Telegram Rich Messages (headings, bordered tables, blockquotes)
+    BUTTON_LOADING_ENABLED = "button_loading_enabled"  # show brief animated emoji on button taps
+    BUTTON_LOADING_EMOJI = "button_loading_emoji"  # emoji or <tg-emoji> shown while loading button target
     QR_CARD_ENABLED = "qr_card_enabled"  # deliver subscription QR codes on the designed card
     QR_BACKGROUND_FILE_ID = "qr_background_file_id"  # optional custom background photo for QR cards
     QR_BRAND_NAME = "qr_brand_name"  # brand name printed at the top of QR cards; None = shop name
@@ -42,6 +44,8 @@ class K:
     SUPPORT_USERNAME = "support_username"  # shown to users, e.g. "@SpeedSupport"
     FORCE_JOIN_ENABLED = "force_join_enabled"
     FORCE_JOIN_LEAVE_MODE = "force_join_leave_mode"  # bot_only | bot_and_vpn
+    CHANNEL_WELCOME_ENABLED = "channel_welcome_enabled"  # ephemeral "Only visible to you" welcome on channel join
+    CHANNEL_WELCOME_TEXT = "channel_welcome_text"
     TUTORIAL_CHANNEL = "tutorial_channel"  # e.g. "@speed_teach"; shown on the tutorials screen
 
     # ---- wallet / payments ----
@@ -234,6 +238,13 @@ DEFAULT_WELCOME = (
     "برای شروع از منوی زیر استفاده کنید 👇"
 )
 
+DEFAULT_CHANNEL_WELCOME = (
+    "🎉 <b>به {channel} خوش اومدی!</b>\n\n"
+    "✨ عضویت شما با موفقیت ثبت شد.\n"
+    "🛍 سرویس‌های اختصاصی VPN، سرور مجازی و خدمات دیجیتال در <b>{shop}</b>\n\n"
+    "برای مشاهده و خرید سرویس وارد ربات شو 👇"
+)
+
 DEFAULTS: dict[str, Any] = {
     K.SHOP_NAME: "SpeedVipBot",
     K.WELCOME_TEXT: DEFAULT_WELCOME,
@@ -241,6 +252,8 @@ DEFAULTS: dict[str, Any] = {
     K.BUTTON_COLOR_MODE: "native",
     K.BUTTON_THEME: {},
     K.RICH_UI_ENABLED: True,
+    K.BUTTON_LOADING_ENABLED: True,
+    K.BUTTON_LOADING_EMOJI: "⏳",
     K.QR_CARD_ENABLED: True,
     K.QR_BACKGROUND_FILE_ID: None,
     K.QR_BRAND_NAME: None,
@@ -250,6 +263,8 @@ DEFAULTS: dict[str, Any] = {
     K.SUPPORT_USERNAME: None,
     K.FORCE_JOIN_ENABLED: True,
     K.FORCE_JOIN_LEAVE_MODE: "bot_and_vpn",
+    K.CHANNEL_WELCOME_ENABLED: True,
+    K.CHANNEL_WELCOME_TEXT: DEFAULT_CHANNEL_WELCOME,
     K.TUTORIAL_CHANNEL: None,
     K.TOPUP_MIN: 50_000,
     K.TOPUP_MAX: 10_000_000,

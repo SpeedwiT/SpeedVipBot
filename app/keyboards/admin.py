@@ -329,6 +329,7 @@ def settings_home(
     reply_mode: bool = False,
     persistent: bool = False,
     rich_ui: bool = True,
+    loading: bool = True,
 ) -> InlineKeyboardMarkup:
     kb = (
         Kb()
@@ -337,6 +338,7 @@ def settings_home(
         .row(green(t.BTN_MAINT_ON if maintenance else t.BTN_MAINT_OFF, SettingsCB(action="maint")))
         .row(green(t.BTN_FJ_ON if force_join else t.BTN_FJ_OFF, SettingsCB(action="force")))
         .row(green(t.BTN_RICH_UI_ON, SettingsCB(action="rich")) if rich_ui else blue(t.BTN_RICH_UI_OFF, SettingsCB(action="rich")))
+        .row(green(t.BTN_LOADING_ON, SettingsCB(action="loading")) if loading else blue(t.BTN_LOADING_OFF, SettingsCB(action="loading")))
         .row(blue(t.BTN_KB_REPLY if reply_mode else t.BTN_KB_INLINE, SettingsCB(action="kbmode")))
     )
     if reply_mode:  # only meaningful while the main menu is a reply keyboard
@@ -373,12 +375,14 @@ def force_join_cancel() -> InlineKeyboardMarkup:
 # ---------------------------------------------------------------- theme
 
 
-def theme_home(rich_ui: bool = True) -> InlineKeyboardMarkup:
+def theme_home(rich_ui: bool = True, loading: bool = True) -> InlineKeyboardMarkup:
     return (
         Kb()
         .row(blue(t.BTN_THEME_BUTTONS, ThemeCB(action="groups")))
         .row(blue(t.BTN_THEME_QR, ThemeCB(action="qr")))
         .row(green(t.BTN_RICH_UI_ON, ThemeCB(action="rich_toggle")) if rich_ui else blue(t.BTN_RICH_UI_OFF, ThemeCB(action="rich_toggle")))
+        .row(green(t.BTN_LOADING_ON, ThemeCB(action="loading_toggle")) if loading else blue(t.BTN_LOADING_OFF, ThemeCB(action="loading_toggle")))
+        .row(blue(t.BTN_LOADING_EMOJI, ThemeCB(action="loading_emoji")))
         .row(blue(t.BTN_SET_COLORS, ColorModeCB(back="theme")))
         .row(red(t.BTN_THEME_RESET_ALL, ThemeCB(action="reset_all")))
         .row(admin_back())

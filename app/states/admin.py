@@ -77,6 +77,12 @@ class AdminShell(StatesGroup):
         icon = State()
         confirm = State()
 
+    class LoadingEmoji(StatesGroup):
+        emoji = State()
+
+    class ChannelWelcome(StatesGroup):
+        text = State()
+
     class QrBrand(StatesGroup):
         name = State()
         confirm = State()

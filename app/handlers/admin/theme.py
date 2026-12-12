@@ -85,18 +85,24 @@ async def _info(call: CallbackQuery, key: str) -> theme.ButtonInfo | None:
 # ================================================================ home
 
 
+LOADING_PRESETS = ("⏳", "⌛️", "✨", "⚡", "🔄")
+
+
 async def show_theme_home(event: Message | CallbackQuery, app: App) -> None:
     overrides = await theme.get_theme(app)
     mode = await app.settings.get(K.BUTTON_COLOR_MODE)
     rich_ui = bool(await app.settings.get(K.RICH_UI_ENABLED))
+    loading = bool(await app.settings.get(K.BUTTON_LOADING_ENABLED))
+    loading_emoji = str(await app.settings.get(K.BUTTON_LOADING_EMOJI) or "⏳")
     text = t.THEME_HOME.format(
         total=len(theme.known_buttons()),
         custom=len(overrides),
         mode=t.COLOR_MODE_TITLES.get(mode if mode in COLOR_MODES else "native"),
         qr=t.ON if await app.settings.get(K.QR_CARD_ENABLED) else t.OFF,
         rich_ui=t.ON if rich_ui else t.OFF,
+        loading=f"{t.ON} ({loading_emoji})" if loading else t.OFF,
     )
-    await render(event, app, text, kb.theme_home(rich_ui=rich_ui))
+    await render(event, app, text, kb.theme_home(rich_ui=rich_ui, loading=loading))
 
 
 @router.callback_query(AdminCB.filter(F.section == "theme"))
@@ -118,6 +124,61 @@ async def theme_rich_toggle(call: CallbackQuery, state: FSMContext, app: App) ->
     await app.settings.set(K.RICH_UI_ENABLED, value)
     await call.answer(t.RICH_UI_ON_TOAST if value else t.RICH_UI_OFF_TOAST)
     await show_theme_home(call, app)
+
+
+@router.callback_query(ThemeCB.filter(F.action == "loading_toggle"))
+async def theme_loading_toggle(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.clear()
+    value = not bool(await app.settings.get(K.BUTTON_LOADING_ENABLED))
+    await app.settings.set(K.BUTTON_LOADING_ENABLED, value)
+    await call.answer(t.LOADING_ON_TOAST if value else t.LOADING_OFF_TOAST)
+    await show_theme_home(call, app)
+
+
+async def _show_loading_emoji_picker(event: Message | CallbackQuery, app: App) -> None:
+    current = str(await app.settings.get(K.BUTTON_LOADING_EMOJI) or "⏳")
+    markup = Kb()
+    markup.row(*[blue(em, ThemeCB(action="loading_set", key=str(i))) for i, em in enumerate(LOADING_PRESETS)])
+    markup.back(ThemeCB(action="home"))
+    await render(event, app, t.LOADING_EMOJI_SCREEN.format(current=current), markup.markup())
+
+
+@router.callback_query(ThemeCB.filter(F.action == "loading_emoji"))
+async def theme_loading_emoji(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.set_state(AdminShell.LoadingEmoji.emoji)
+    await _show_loading_emoji_picker(call, app)
+
+
+@router.callback_query(ThemeCB.filter(F.action == "loading_set"))
+async def theme_loading_set_preset(call: CallbackQuery, callback_data: ThemeCB, state: FSMContext, app: App) -> None:
+    await state.clear()
+    try:
+        idx = int(callback_data.key)
+        emoji_val = LOADING_PRESETS[idx]
+    except (ValueError, IndexError):
+        await call.answer(common.NOT_FOUND, show_alert=True)
+        return
+    await app.settings.set(K.BUTTON_LOADING_EMOJI, emoji_val)
+    await call.answer(t.LOADING_EMOJI_SAVED)
+    await show_theme_home(call, app)
+
+
+@router.message(AdminShell.LoadingEmoji.emoji)
+async def theme_loading_emoji_input(message: Message, state: FSMContext, app: App) -> None:
+    found = premium_entity(message)
+    if found is not None:
+        fallback, custom_id = found
+        saved = premium_html(custom_id, fallback)
+    else:
+        raw = (message.text or "").strip()
+        if not raw or len(raw) > 12 or "\n" in raw:
+            await message.answer(t.LOADING_EMOJI_INVALID)
+            return
+        saved = raw
+    await state.clear()
+    await app.settings.set(K.BUTTON_LOADING_EMOJI, saved)
+    await message.answer(t.LOADING_EMOJI_SAVED)
+    await show_theme_home(message, app)
 
 
 @router.callback_query(ThemeCB.filter(F.action == "noop"))

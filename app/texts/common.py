@@ -18,6 +18,7 @@ BTN_ACCOUNT = "حساب کاربری 👤"
 BTN_TUTORIALS = "آموزش 📚"
 BTN_SUPPORT = "پشتیبانی ☎️"
 BTN_OPEN_SITE = "ورود به وب‌سایت 🌐"
+BTN_ENTER_BOT = "ورود به ربات 🚀"
 BTN_ADMIN = "پنل مدیریت ⚙️"
 
 # ---- navigation ----

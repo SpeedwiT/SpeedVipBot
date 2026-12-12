@@ -18,6 +18,7 @@ from app.core.vipbot import VipBot
 from app.handlers import get_routers
 from app.middlewares.base import DbSessionMiddleware, ForceJoinMiddleware, MenuGuardMiddleware, ThrottlingMiddleware, UserMiddleware
 from app.middlewares.botlicense import BotLicenseMiddleware
+from app.middlewares.loading import ButtonLoadingMiddleware
 from app.middlewares.trace import TraceMiddleware
 
 
@@ -45,7 +46,9 @@ def create_bot(app: App, session: BaseSession | None = None) -> VipBot:
     )
 
 
-def create_dispatcher(app: App, storage: BaseStorage, *, throttle: bool = True) -> Dispatcher:
+def create_dispatcher(
+    app: App, storage: BaseStorage, *, throttle: bool = True, button_loading: bool = True
+) -> Dispatcher:
     dp = Dispatcher(storage=storage, app=app)
     app.fsm_storage = storage
     app.dp = dp
@@ -58,6 +61,9 @@ def create_dispatcher(app: App, storage: BaseStorage, *, throttle: bool = True) 
         observer.middleware(TraceMiddleware())
         observer.middleware(MenuGuardMiddleware())
         observer.middleware(ForceJoinMiddleware())
+        if button_loading:
+            observer.middleware(ButtonLoadingMiddleware())
+    dp.chat_member.outer_middleware(DbSessionMiddleware())
     dp.include_routers(*get_routers())
     dp.errors.register(on_error)
     return dp

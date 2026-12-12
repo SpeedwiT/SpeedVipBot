@@ -148,7 +148,7 @@ def dp(app: App):
 
     for router in get_routers():
         router._parent_router = None
-    return create_dispatcher(app, MemoryStorage(), throttle=False)
+    return create_dispatcher(app, MemoryStorage(), throttle=False, button_loading=False)
 
 
 @pytest.fixture

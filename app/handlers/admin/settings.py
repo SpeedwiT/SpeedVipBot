@@ -74,9 +74,12 @@ async def _expired(call: CallbackQuery, state: FSMContext, expected: str) -> dic
 async def show_settings(event: Message | CallbackQuery, app: App) -> None:
     values = await app.settings.get_many(
         K.SHOP_NAME, K.WELCOME_TEXT, K.SUPPORT_CHAT_ID, K.SUPPORT_USERNAME, K.MAINTENANCE, K.FORCE_JOIN_ENABLED,
-        K.RICH_UI_ENABLED, K.BUTTON_COLOR_MODE, K.EXPIRY_REMINDER_DAYS, K.KEYBOARD_MODE, K.KEYBOARD_PERSISTENT,
+        K.RICH_UI_ENABLED, K.BUTTON_LOADING_ENABLED, K.BUTTON_LOADING_EMOJI,
+        K.BUTTON_COLOR_MODE, K.EXPIRY_REMINDER_DAYS, K.KEYBOARD_MODE, K.KEYBOARD_PERSISTENT,
     )
     rich_ui = bool(values[K.RICH_UI_ENABLED])
+    loading = bool(values[K.BUTTON_LOADING_ENABLED])
+    loading_emoji = str(values[K.BUTTON_LOADING_EMOJI] or "⏳")
     text = t.SETTINGS_HOME.format(
         shop=esc(values[K.SHOP_NAME]),
         welcome=t.WELCOME_DEFAULT if values[K.WELCOME_TEXT] == DEFAULT_WELCOME else t.WELCOME_CUSTOM,
@@ -85,6 +88,7 @@ async def show_settings(event: Message | CallbackQuery, app: App) -> None:
         maintenance=t.ON if values[K.MAINTENANCE] else t.OFF,
         force_join=t.ON if values[K.FORCE_JOIN_ENABLED] else t.OFF,
         rich_ui=t.ON if rich_ui else t.OFF,
+        loading=f"{t.ON} ({loading_emoji})" if loading else t.OFF,
         color_mode=t.COLOR_MODE_TITLES.get(values[K.BUTTON_COLOR_MODE], t.COLOR_MODE_TITLES["native"]),
         reminders=reminder_days_text(values[K.EXPIRY_REMINDER_DAYS] or []),
     )
@@ -93,6 +97,7 @@ async def show_settings(event: Message | CallbackQuery, app: App) -> None:
         reply_mode=str(values[K.KEYBOARD_MODE] or "inline") == "reply",
         persistent=bool(values[K.KEYBOARD_PERSISTENT]),
         rich_ui=rich_ui,
+        loading=loading,
     ))
 
 
@@ -145,6 +150,14 @@ async def toggle_rich_ui(call: CallbackQuery, app: App) -> None:
     value = not bool(await app.settings.get(K.RICH_UI_ENABLED))
     await app.settings.set(K.RICH_UI_ENABLED, value)
     await call.answer(t.RICH_UI_ON_TOAST if value else t.RICH_UI_OFF_TOAST)
+    await show_settings(call, app)
+
+
+@router.callback_query(SettingsCB.filter(F.action == "loading"))
+async def toggle_button_loading(call: CallbackQuery, app: App) -> None:
+    value = not bool(await app.settings.get(K.BUTTON_LOADING_ENABLED))
+    await app.settings.set(K.BUTTON_LOADING_ENABLED, value)
+    await call.answer(t.LOADING_ON_TOAST if value else t.LOADING_OFF_TOAST)
     await show_settings(call, app)
 
 

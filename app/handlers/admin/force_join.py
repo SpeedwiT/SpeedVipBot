@@ -34,7 +34,7 @@ from app.services.force_join import (
     restore_all_suspended_vpns,
     run_force_join_audit,
 )
-from app.services.settings import K
+from app.services.settings import DEFAULT_CHANNEL_WELCOME, K
 from app.states.admin import AdminShell
 from app.texts import admin as t
 from app.texts import common
@@ -80,6 +80,7 @@ async def bot_is_admin(bot: Bot, chat_id: int) -> bool | None:
 async def show_list(event: Message | CallbackQuery, app: App, session: AsyncSession, note: str = "") -> None:
     channels = (await session.execute(select(ForceJoinChannel).order_by(ForceJoinChannel.id))).scalars().all()
     enabled = bool(await app.settings.get(K.FORCE_JOIN_ENABLED))
+    cw_enabled = bool(await app.settings.get(K.CHANNEL_WELCOME_ENABLED))
     mode = await leave_mode(app)
     mode_label = t.FJ_MODE_BOT_ONLY if mode == FORCE_JOIN_MODE_BOT_ONLY else t.FJ_MODE_BOT_AND_VPN
     suspended = int(
@@ -88,6 +89,7 @@ async def show_list(event: Message | CallbackQuery, app: App, session: AsyncSess
     text = t.FJ_HOME.format(
         status=t.ON if enabled else t.OFF,
         mode=mode_label,
+        ch_welcome=t.ON if cw_enabled else t.OFF,
         count=len(channels),
         active=sum(1 for c in channels if c.is_active),
         suspended=f"{suspended:,}",
@@ -103,6 +105,8 @@ async def show_list(event: Message | CallbackQuery, app: App, session: AsyncSess
     markup.row(green(t.BTN_FJ_ADD, _cb("add")))
     markup.row(green(t.BTN_FJ_ON if enabled else t.BTN_FJ_OFF, _cb("toggle_all")))
     markup.row(blue(t.BTN_FJ_LEAVE_MODE, _cb("mode")))
+    markup.row(green(t.BTN_FJ_CW_ON, _cb("cw_toggle")) if cw_enabled else blue(t.BTN_FJ_CW_OFF, _cb("cw_toggle")))
+    markup.row(blue(t.BTN_FJ_CW_EDIT, _cb("cw_edit")))
     if channels:
         markup.row(blue(t.BTN_FJ_AUDIT_NOW, _cb("audit")))
     markup.back(AdminCB(section="home"))
@@ -165,6 +169,46 @@ async def fj_audit(call: CallbackQuery, app: App, session: AsyncSession, bot: Bo
         restored=f"{stats.get('restored', 0):,}",
     )
     await show_list(call, app, session, note=note)
+
+
+@router.callback_query(ForceJoinAdminCB.filter(F.action == "cw_toggle"))
+async def fj_cw_toggle(call: CallbackQuery, app: App, session: AsyncSession) -> None:
+    value = not bool(await app.settings.get(K.CHANNEL_WELCOME_ENABLED))
+    await app.settings.set(K.CHANNEL_WELCOME_ENABLED, value)
+    await call.answer(t.FJ_CW_ON_TOAST if value else t.FJ_CW_OFF_TOAST)
+    await show_list(call, app, session)
+
+
+@router.callback_query(ForceJoinAdminCB.filter(F.action == "cw_edit"))
+async def fj_cw_edit(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.set_state(AdminShell.ChannelWelcome.text)
+    current = str(await app.settings.get(K.CHANNEL_WELCOME_TEXT) or DEFAULT_CHANNEL_WELCOME)
+    markup = (
+        Kb()
+        .row(blue(t.BTN_FJ_CW_RESET, _cb("cw_reset")))
+        .back(_cb("cancel"))
+        .markup()
+    )
+    await render(call, app, t.FJ_CW_PROMPT.format(current=current), markup)
+
+
+@router.callback_query(ForceJoinAdminCB.filter(F.action == "cw_reset"))
+async def fj_cw_reset(call: CallbackQuery, state: FSMContext, app: App, session: AsyncSession) -> None:
+    await state.clear()
+    await app.settings.set(K.CHANNEL_WELCOME_TEXT, DEFAULT_CHANNEL_WELCOME)
+    await call.answer(t.FJ_CW_RESET_DONE)
+    await show_list(call, app, session)
+
+
+@router.message(AdminShell.ChannelWelcome.text)
+async def fj_cw_text_input(message: Message, state: FSMContext, app: App, session: AsyncSession) -> None:
+    content = (message.html_text or message.text or "").strip()
+    if not content:
+        await message.answer(t.TEXT_ONLY)
+        return
+    await state.clear()
+    await app.settings.set(K.CHANNEL_WELCOME_TEXT, content[:1500])
+    await show_list(message, app, session, note=t.FJ_CW_SAVED)
 
 
 async def show_detail(call: CallbackQuery, app: App, channel: ForceJoinChannel, check: str = "") -> None:

@@ -352,6 +352,35 @@ class TgClient:
         )
         return await self._feed(callback_query=query)
 
+    async def chat_member_transition(
+        self,
+        chat_id: int,
+        *,
+        old_status: str = "left",
+        new_status: str = "member",
+        title: str = "Channel",
+        is_bot: bool = False,
+    ) -> list[TelegramMethod[Any]]:
+        from aiogram.types import ChatMemberBanned, ChatMemberLeft, ChatMemberMember, ChatMemberUpdated
+
+        u = User(id=BOT_ID if is_bot else self.user_id, is_bot=is_bot, first_name=self.first_name, username=self.username)
+
+        def _cm(st: str):
+            if st == "kicked":
+                return ChatMemberBanned(user=u, until_date=0)
+            if st == "left":
+                return ChatMemberLeft(user=u)
+            return ChatMemberMember(user=u)
+
+        upd = ChatMemberUpdated(
+            chat=Chat(id=chat_id, type="channel", title=title),
+            from_user=u,
+            date=_now(),
+            old_chat_member=_cm(old_status),
+            new_chat_member=_cm(new_status),
+        )
+        return await self._feed(chat_member=upd)
+
     # ---- request inspection ----
 
     def sent(self, method_type: type | tuple[type, ...] = SendMessage, chat_id: int | None = None) -> list[Any]:
