@@ -27,6 +27,7 @@ def get_routers() -> list[Router]:
     from app.handlers.admin import payments as admin_payments
     from app.handlers.admin import rates as admin_rates
     from app.handlers.admin import referral as admin_referral
+    from app.handlers.admin import resell_license as admin_resell_license
     from app.handlers.admin import reseller as admin_reseller
     from app.handlers.admin import settings as admin_settings
     from app.handlers.admin import theme as admin_theme
@@ -74,6 +75,7 @@ def get_routers() -> list[Router]:
         admin_data.router,
         admin_virtual.router,
         admin_vendor.router,
+        admin_resell_license.router,
         admin_website.router,
         admin_monitor.router,
         admin_managed.router,

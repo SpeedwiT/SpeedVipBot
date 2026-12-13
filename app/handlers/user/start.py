@@ -97,7 +97,7 @@ async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> I
     # Bot shop and "open website" sit side by side on one row.
     from app.ui.buttons import button
     bot_shop_btn = None
-    if botlicense.is_vendor(app) and await session.scalar(
+    if await session.scalar(
         select(BotLicensePlan.id).where(BotLicensePlan.is_active.is_(True)).limit(1)
     ):
         bot_shop_btn = green(botlicense_texts.BTN_SHOP_MENU, MenuCB(action="botlic"))

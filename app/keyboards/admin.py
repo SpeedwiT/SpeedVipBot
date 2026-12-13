@@ -184,6 +184,8 @@ def admin_home(*, vendor: bool = False, creator: bool = False, host_mode: bool =
         kb.row(red(bl.BTN_CR_PANEL, AdminCB(section="vendor")), red(managed_texts.BTN_MANAGED, AdminCB(section="managed")))
     elif creator:
         kb.row(red(bl.BTN_CR_PANEL, BlCB(action="creator")))
+    if not vendor:
+        kb.row(red("فروش لایسنس ربات 🤖", AdminCB(section="resell_license")))
     kb = (
         kb
         .row(b(t.BTN_STATS, "stats"), b(t.BTN_USERS, "users"))

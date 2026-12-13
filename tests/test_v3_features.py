@@ -176,3 +176,78 @@ async def test_relay_endpoints_and_creator_one_click_issue(admin, session, app):
         assert d2["status"] == "issued"
         assert d2["license_code"].startswith("SVL-")
         assert bl.parse_license(d2["license_code"]).days == 30
+
+
+async def test_downstream_admin_resell_license_panel_and_purchase(config, session_factory, redis, queue, session):
+    """On a non-vendor bot (no LICENSE_SIGNING_KEY), the admin can manage resale plans and
+    receive customer orders with the «ارسال به سازنده» button."""
+    from aiogram.fsm.storage.memory import MemoryStorage
+    from app.bot_setup import create_bot, create_dispatcher
+    from app.core.context import build_app
+    from app.handlers import get_routers
+    from app.keyboards.botlicense import BlRelayCB
+    from app.texts import botlicense as bt
+    from tests.tg import MockSession, TgClient
+
+    for r in get_routers():
+        r._parent_router = None
+    cust_app = build_app(config.model_copy(update={"license_signing_key": None}), session_factory, redis, queue)
+    try:
+        # Activate a license so the downstream bot isn't gated by the license check
+        from datetime import datetime, timedelta, timezone
+        from app.db.models import BotLicenseActivation
+
+        now = datetime.now(timezone.utc)
+        session.add(
+            BotLicenseActivation(
+                nonce=999001,
+                code="SVL-TEST-RESELLER",
+                days=365,
+                activated_at=now,
+                starts_at=now,
+                expires_at=now + timedelta(days=365),
+                activated_by=ADMIN_ID,
+                revoked=False,
+            )
+        )
+        await make_user(session, USER_ID, balance=600_000)
+        await session.commit()
+
+        ms = MockSession()
+        dp = create_dispatcher(cust_app, MemoryStorage(), throttle=False)
+        bot = create_bot(cust_app, session=ms)
+        cadmin = TgClient(dp, bot, ms, user_id=ADMIN_ID, first_name="Admin", username="boss")
+        ctg = cadmin.as_user(USER_ID, first_name="Buyer", username="buyer")
+
+        # 1. Admin sees "فروش لایسنس ربات 🤖" and creates a plan
+        await cadmin.send("/admin")
+        assert "فروش لایسنس ربات 🤖" in cadmin.screen().labels()
+        await cadmin.click("فروش لایسنس ربات")
+        await cadmin.click("پلن‌های فروش")
+        await cadmin.click("افزودن پلن جدید")
+        await cadmin.send("لایسنس یک ماهه")
+        await cadmin.send("30")
+        await cadmin.send("450000")
+        await cadmin.click("تایید و ذخیره")
+        assert "لایسنس یک ماهه" in " ".join(cadmin.screen().labels())
+
+        # 2. Customer sees "خرید ربات" on main menu and pays
+        await ctg.send("/start")
+        assert bt.BTN_SHOP_MENU in ctg.screen().labels()
+        await ctg.click(bt.BTN_SHOP_MENU)
+        await ctg.click("لایسنس یک ماهه")
+        await ctg.click(bt.BTN_SHOP_PAY)
+        assert "سفارش لایسنس ربات شما ثبت شد" in ctg.screen().text
+
+        # 3. Admin was notified with "📤 ارسال به سازنده" and sees order in reseller panel
+        admin_msgs = ms.chat_messages(ADMIN_ID)
+        assert any(
+            any(isinstance(b.callback_data, str) and b.callback_data.startswith("blr:send:") for b in m.buttons())
+            for m in admin_msgs
+        )
+        await cadmin.send("/admin")
+        await cadmin.click("فروش لایسنس ربات")
+        await cadmin.click("سفارش‌های مشتریان")
+        assert "ارسال #" in " ".join(cadmin.screen().labels())
+    finally:
+        await cust_app.close()
