@@ -228,7 +228,11 @@ class HostApplication:
             handler = self._lic_handlers.get((m, sub))
             if handler is None:
                 return _json_reply({"ok": False, "error": "not_found"}, 404)
-            state = {licserver.APP_KEY: self.app, licserver.VENDOR_KEY: self.vendor_bot}
+            state = {
+                licserver.APP_KEY: self.app,
+                licserver.VENDOR_KEY: self.vendor_bot,
+                licserver.BOT_KEY: self.bot,
+            }
             req = _LicRequestAdapter(
                 webapp_state=state,
                 headers=hdrs,

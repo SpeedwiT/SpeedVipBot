@@ -63,12 +63,33 @@ async def _run_pending_broadcast(ctx: dict[str, Any]) -> int:
     return 1
 
 
+async def _poll_pending_relays(ctx: dict[str, Any]) -> int:
+    from app.services import relay
+
+    app: App = ctx["app"]
+    bot: Bot = ctx["bot"]
+    orders = await relay.list_relay_orders(app)
+    sent = [o for o in orders if o.get("status") == "sent"]
+    if not sent:
+        return 0
+    done = 0
+    async with app.session_factory() as session:
+        for order in sent[:5]:
+            ok, status, _ = await relay.poll_creator(app, session, bot, order)
+            if ok and status in ("issued", "rejected"):
+                done += 1
+        if done:
+            await session.commit()
+    return done
+
+
 def _tasks() -> tuple[CronTask, ...]:
     from app.jobs import backup, botlicense as bl_job, broadcast, diagnostics, expiry, force_join, payments, rates, updater, vpn
 
     return (
         CronTask("force_join", 60, True, force_join.check_force_join, timeout_seconds=12.0),
         CronTask("gateway_payments", 60, True, payments.check_gateway_payments, timeout_seconds=10.0),
+        CronTask("relay_poll", 60, True, _poll_pending_relays, timeout_seconds=8.0),
         CronTask("broadcast_chunk", 60, True, _run_pending_broadcast, timeout_seconds=BROADCAST_CHUNK_SECONDS + 2.0),
         CronTask("expire_invoices", 300, True, payments.expire_invoices, timeout_seconds=10.0),
         CronTask("usd_rates", 300, True, rates.refresh_usd_rate, timeout_seconds=8.0),

@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
 
 APP_KEY = web.AppKey("vipbot_app", App)
 VENDOR_KEY = web.AppKey("vendor_bot", str)
+BOT_KEY = web.AppKey("vipbot_bot", Any)
 RATE_LIMIT = 30  # requests per minute per IP
 PACKAGE_TTL = 300.0
 EXCLUDE_DIRS = {".git", ".venv", "venv", "backups", "data", "control", "tests", "__pycache__", ".pytest_cache",
@@ -608,7 +609,54 @@ async def relay_request(request: web.Request, app: App, data: dict[str, Any]) ->
     reqs[str(next_id)] = entry
     await app.settings.set(K.VENDOR_RELAY_REQUESTS, reqs)
     seller_info = await _seller_contact(app)
-    payment_info = str(seller_info.get("username") or seller_info.get("phone") or "")
+    tg_handle = str(seller_info.get("telegram") or "").strip().lstrip("@")
+    if not tg_handle:
+        sup = str(await app.settings.get(K.SUPPORT_USERNAME) or "").strip()
+        if sup.startswith("http"):
+            payment_info = sup
+        else:
+            tg_handle = sup.lstrip("@")
+            payment_info = ""
+    else:
+        payment_info = ""
+    if tg_handle:
+        payment_info = f"@{tg_handle}"
+    elif not payment_info:
+        vendor_bot = str(request.app.get(VENDOR_KEY) or "").strip().lstrip("@")
+        payment_info = f"@{vendor_bot}" if vendor_bot else str(seller_info.get("phone") or "")
+
+    # Push real-time Telegram notification to creator's super-admins with one-click approve/reject buttons
+    bot = request.app.get(BOT_KEY)
+    if bot is not None:
+        from app.keyboards.botlicense import VdCB, kind as bl_kind
+        from app.ui.buttons import Kb, green, red
+        from app.utils.text import esc, money
+
+        bot_tag = f"@{esc(entry['bot_username'])}" if entry["bot_username"] else f"<code>{entry['bot_id']}</code>"
+        cust_name = esc(entry["customer_name"] or str(entry["customer_id"]))
+        note_text = (
+            f"📥 <b>درخواست جدید لایسنس از ادمین (#{next_id})</b>\n\n"
+            f"🤖 ربات ادمین: {bot_tag}\n"
+            f"👤 مشتری نهایی: {cust_name} (<code>{entry['customer_id']}</code>)\n"
+            f"⏳ مدت: <b>{bl_kind(days)}</b>\n"
+            f"💰 هزینه همکار: <b>{money(amount) if amount else 'طبق توافق'}</b>\n"
+            f"💵 پرداختی مشتری: {money(customer_paid)}\n\n"
+            "پس از دریافت هزینه از ادمین، با یک کلیک تایید و صادر کنید 👇"
+        )
+        markup = (
+            Kb()
+            .row(
+                green(f"✅ تایید و صدور #{next_id}", VdCB(action="relay_ok", id=next_id)),
+                red(f"❌ رد #{next_id}", VdCB(action="relay_no", id=next_id)),
+            )
+            .markup()
+        )
+        for admin_id in app.config.admin_ids:
+            try:
+                await bot.send_message(admin_id, note_text, reply_markup=markup)
+            except Exception:
+                logger.warning("Could not notify creator admin %s for relay #%s", admin_id, next_id, exc_info=True)
+
     return _json_response({
         "ok": True,
         "request_id": next_id,
@@ -804,10 +852,12 @@ async def refresh_public_ip(app: App) -> tuple[str | None, bool]:
     return ip, changed
 
 
-def create_web_app(app: App, vendor_bot: str = "") -> web.Application:
+def create_web_app(app: App, vendor_bot: str = "", *, bot: Any = None) -> web.Application:
     webapp = web.Application(client_max_size=64 * 1024)
     webapp[APP_KEY] = app
     webapp[VENDOR_KEY] = vendor_bot
+    if bot is not None:
+        webapp[BOT_KEY] = bot
     webapp.router.add_get("/install", install)
     webapp.router.add_get("/host-package.zip", host_package)
     webapp.router.add_get("/health", health)
@@ -823,7 +873,7 @@ def create_web_app(app: App, vendor_bot: str = "") -> web.Application:
     return webapp
 
 
-async def start(app: App, vendor_bot: str = "") -> web.AppRunner | None:
+async def start(app: App, vendor_bot: str = "", *, bot: Any = None) -> web.AppRunner | None:
     """Start the license server in the bot process when this is the seller's bot."""
     if not bl.is_vendor(app):
         return None
@@ -831,7 +881,7 @@ async def start(app: App, vendor_bot: str = "") -> web.AppRunner | None:
         await load_public_url(app)
     except Exception:  # a settings hiccup must never stop the license server from listening
         logger.warning("Could not load the public license-server address", exc_info=True)
-    runner = web.AppRunner(create_web_app(app, vendor_bot or ""), access_log=None)
+    runner = web.AppRunner(create_web_app(app, vendor_bot or "", bot=bot), access_log=None)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", app.config.license_server_port)  # noqa: S104 - served to customers
     await site.start()

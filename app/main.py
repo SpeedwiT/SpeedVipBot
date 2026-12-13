@@ -41,7 +41,7 @@ async def main() -> None:
             with contextlib.suppress(Exception):
                 if (await app.settings.get(_K.BOT_USERNAME)) != me.username:
                     await app.settings.set(_K.BOT_USERNAME, me.username)
-        license_server = await licserver.start(app, me.username or "")
+        license_server = await licserver.start(app, me.username or "", bot=bot)
         watcher = license_watch.start(app, bot)
         await bot.delete_webhook(drop_pending_updates=False)
 

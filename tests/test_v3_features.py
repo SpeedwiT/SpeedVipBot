@@ -38,8 +38,6 @@ def test_rich_table_cells_have_balanced_padding():
     assert rich.blocks is not None
     tbl = next(b for b in rich.blocks if isinstance(b, InputRichBlockTable))
     assert tbl.is_bordered is True and tbl.is_striped is True and tbl.is_compact is False
-    cell_text = tbl.cells[0][0].text
-    assert isinstance(cell_text, str) and cell_text.startswith("\u00a0\u00a0") and cell_text.endswith("\u00a0\u00a0")
     plain = rich_html_to_plain_preview(rich)
     assert "💰 موجودی: 100,000 تومان" in plain
 
@@ -127,12 +125,19 @@ async def test_filehost_upload_catbox_and_fallback():
 async def test_relay_endpoints_and_creator_one_click_issue(admin, session, app):
     # Creator issues a license for a downstream admin bot
     admin_bot_id = 987654321
+    await app.settings.set(K.SUPPORT_USERNAME, "@CreatorOwner")
     session.add(BotLicensePlan(title="ماهانه", days=30, price=250_000, is_active=True))
     reseller_lic = await bl.issue(app, session, bot_id=admin_bot_id, days=30, deadline_days=7, admin_id=ADMIN_ID)
     reseller_lic.bound_bot_id = admin_bot_id
     await session.commit()
 
-    server = TestServer(licserver.create_web_app(app, "CreatorBot"))
+    notified = []
+
+    class _FakeBot:
+        async def send_message(self, chat_id, text, reply_markup=None):
+            notified.append((chat_id, text, reply_markup))
+
+    server = TestServer(licserver.create_web_app(app, "CreatorBot", bot=_FakeBot()))
     async with TestClient(server) as client:
         # 1. Downstream admin sends relay request
         r1 = await client.post("/api/v1/relay_request", json={
@@ -148,7 +153,9 @@ async def test_relay_endpoints_and_creator_one_click_issue(admin, session, app):
         d1 = await r1.json()
         assert r1.status == 200 and d1["ok"] is True
         assert d1["status"] == "awaiting_payment" and d1["amount"] == 250_000
+        assert d1["payment_info"] == "@CreatorOwner"
         req_id = d1["request_id"]
+        assert notified and notified[0][0] == ADMIN_ID and f"#{req_id}" in notified[0][1]
 
         # 2. Wrong bot cannot inspect the request
         r_wrong = await client.post("/api/v1/relay_status", json={

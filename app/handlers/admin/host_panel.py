@@ -68,7 +68,7 @@ def _cron_command(app: App) -> tuple[str, str]:
     base = (app.config.webhook_base_url or "").rstrip("/")
     secret = app.config.resolved_cron_secret
     url = f"{base}/cron/tick?key={secret}" if base else f"https://YOUR-DOMAIN/cron/tick?key={secret}"
-    cmd = f'curl -fsS --max-time 30 "{url}" >/dev/null 2>&1'
+    cmd = f'curl -fsSkL --max-time 45 "{url}" >/dev/null 2>&1'
     return url, cmd
 
 

@@ -498,22 +498,11 @@ class _RichHtmlParser(HTMLParser):
 
         if tag in {"td", "th"} and self._current_row is not None and self._in_cell:
             cell_text = self._flush_inline_frames_if_unclosed()
-            # Add balanced non-breaking padding inside table cells so Telegram sizes bordered tables
-            # proportionally to the inline keyboard underneath (`.strip()` removes NBSP in plain previews).
-            pad = "\u00a0\u00a0"
-            if cell_text == "":
-                padded: Any = pad
-            elif isinstance(cell_text, str):
-                padded = f"{pad}{cell_text}{pad}"
-            elif isinstance(cell_text, list):
-                padded = [pad, *cell_text, pad]
-            else:
-                padded = [pad, cell_text, pad]
             self._current_row.append(
                 RichBlockTableCell(
                     align="center",
                     valign="middle",
-                    text=padded,
+                    text=cell_text if cell_text != "" else " ",
                     is_header=True if self._cell_is_header else None,
                 )
             )
