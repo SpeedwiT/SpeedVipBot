@@ -19,7 +19,7 @@ from app.db.models import Category, Product, Service, User
 from app.filters import IsPrivate
 from app.keyboards import virtual as kb
 from app.keyboards.common import MenuCB, ServiceCB, insufficient_balance
-from app.services import rates
+from app.services import filehost, rates
 from app.services import virtual as vs
 from app.services.notify import notify_admins, safe_send
 from app.services.purchase import DiscountError, InsufficientBalance, Quote, quote_price
@@ -226,8 +226,9 @@ async def _show_product(
         usd_line=t.USD_LINE.format(usd=rates.format_usd(product.price_usd)) if product.price_usd is not None else "",
         description=t.DESCRIPTION_BLOCK.format(description=esc(product.description)) if product.description else "",
         discount=discount,
-        delivery=t.NUMBER_DELIVERY.format(app=vs.NUMBER_APPS[app_key]) if (app_key := vs.number_app(product))
-        else t.DELIVERY_DEFAULT,
+        delivery=t.DELIVERY_INSTANT_BADGE if vs.instant_ready(product)
+        else (t.NUMBER_DELIVERY.format(app=vs.NUMBER_APPS[app_key]) if (app_key := vs.number_app(product))
+              else t.DELIVERY_DEFAULT),
     )
     if note:
         text = f"{note}\n\n{text}"
@@ -397,23 +398,58 @@ async def _pay(
         await render(call, app, text, insufficient_balance(exc.missing, kb.GsCB(action="prod", id=product.id)))
         return
     service_id, invoice_code, title, amount = service.id, result.invoice.code, product.title, quote.final_price
+    auto_delivered = service.status == ServiceStatus.ACTIVE.value
+    dl_url = vs.delivery_url(product) if auto_delivered else ""
+    d_file_id, d_file_kind, _ = vs.delivery_file(product) if auto_delivered else (None, "document", "")
+    d_body = ""
+    if auto_delivered:
+        parts = []
+        if note_txt := vs.delivery_note(product):
+            parts.append(esc(note_txt))
+        if dl_url:
+            parts.append(f"🔗 لینک دانلود:\n{esc(dl_url)}")
+        if parts:
+            d_body = "\n\n" + "\n\n".join(parts)
     await session.commit()
     await state.update_data(vs_code=None)
     if result.referrer_id:
         await safe_send(bot, result.referrer_id, reseller_texts.REFERRAL_REWARD.format(amount=money(result.referral_amount)))
-    text = t.ORDER_REGISTERED.format(title=esc(title), amount=money(amount), code=esc(invoice_code))
-    await render(call, app, text, kb.order_registered(service_id))
+    if auto_delivered:
+        text = t.ORDER_INSTANT_DELIVERED.format(
+            title=esc(title), amount=money(amount), code=esc(invoice_code), delivery_body=d_body
+        )
+        await render(call, app, text, kb.order_registered(service_id, download_url=dl_url))
+        if d_file_id:
+            await filehost.send_delivery_media(
+                bot, user.id, d_file_id, d_file_kind,
+                caption=f"📎 {title}"[:1024],
+            )
+    else:
+        text = t.ORDER_REGISTERED.format(title=esc(title), amount=money(amount), code=esc(invoice_code))
+        await render(call, app, text, kb.order_registered(service_id))
     handle = f" @{esc(user.username)}" if user.username else ""
-    note = t.NEW_ORDER.format(
-        id=service_id,
-        user=f"{esc(user.full_name or '—')}{handle} (<code>{user.id}</code>)",
-        title=esc(title),
-        input_line=t.ORDER_INPUT_LINE.format(value=esc(value)) if value else "",
-        amount=money(amount),
-        code=esc(invoice_code),
-        time=jdatetime_str(datetime.now(app.config.tz), app.config.tz),
-    )
-    await notify_admins(bot, app, note, kb.notify_order(service_id))
+    if auto_delivered:
+        note = t.NEW_INSTANT_ORDER.format(
+            id=service_id,
+            user=f"{esc(user.full_name or '—')}{handle} (<code>{user.id}</code>)",
+            title=esc(title),
+            input_line=t.ORDER_INPUT_LINE.format(value=esc(value)) if value else "",
+            amount=money(amount),
+            code=esc(invoice_code),
+            time=jdatetime_str(datetime.now(app.config.tz), app.config.tz),
+        )
+        await notify_admins(bot, app, note)
+    else:
+        note = t.NEW_ORDER.format(
+            id=service_id,
+            user=f"{esc(user.full_name or '—')}{handle} (<code>{user.id}</code>)",
+            title=esc(title),
+            input_line=t.ORDER_INPUT_LINE.format(value=esc(value)) if value else "",
+            amount=money(amount),
+            code=esc(invoice_code),
+            time=jdatetime_str(datetime.now(app.config.tz), app.config.tz),
+        )
+        await notify_admins(bot, app, note, kb.notify_order(service_id))
 
 
 # ---------------------------------------------------------------------------- my order
@@ -468,9 +504,10 @@ async def _show_order(event: Event, app: App, session: AsyncSession, service: Se
         order is not None and bool(order.delivery_file_id)
         and service.status != ServiceStatus.CANCELLED.value
     )
+    dl_url = vs.delivery_url(product) if service.status != ServiceStatus.CANCELLED.value else ""
     await render(
         event, app, order_text(app, service, number),
-        kb.order_view(service.id, get_code=get_code, has_file=has_file),
+        kb.order_view(service.id, get_code=get_code, has_file=has_file, download_url=dl_url),
     )
 
 
@@ -487,12 +524,11 @@ async def cb_get_file(
     if order is None or not order.delivery_file_id or service.status == ServiceStatus.CANCELLED.value:
         await call.answer(t.FILE_NONE, show_alert=True)
         return
-    try:
-        if order.delivery_file_type == "photo":
-            await bot.send_photo(user.id, order.delivery_file_id)
-        else:
-            await bot.send_document(user.id, order.delivery_file_id)
-    except TelegramBadRequest:
+    product = await session.get(Product, service.product_id) if service.product_id else None
+    _, prod_kind, _ = vs.delivery_file(product)
+    kind = prod_kind if product is not None and order.delivery_file_id == (product.specs or {}).get("delivery_file_id") else (order.delivery_file_type or "document")
+    sent = await filehost.send_delivery_media(bot, user.id, order.delivery_file_id, kind)
+    if not sent:
         await call.answer(t.FILE_NONE, show_alert=True)
         return
     with contextlib.suppress(TelegramBadRequest):

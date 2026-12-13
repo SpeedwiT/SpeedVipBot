@@ -118,12 +118,14 @@ async def show_home(event: Event, app: App, session: AsyncSession, note: str = "
     )
     await licserver.load_public_url(app)
     command = licserver.install_command(app)
+    relays = await app.settings.get(K.VENDOR_RELAY_REQUESTS) or {}
+    pending_relays = sum(1 for v in relays.values() if isinstance(v, dict) and v.get("status") == "awaiting_payment")
     text = t.VD_HOME.format(
         fingerprint=bl.fingerprint(), server=t.VD_SERVER_ON.format(port=app.config.license_server_port),
         command=t.VD_COMMAND.format(command=esc(command)) if command else t.VD_COMMAND_UNSET,
         issued=issued or 0, bound=bound or 0, plans=plans or 0,
     )
-    await render(event, app, _with_note(note, text), kb.vendor_home())
+    await render(event, app, _with_note(note, text), kb.vendor_home(pending_relays=pending_relays))
 
 
 @router.callback_query(AdminCB.filter(F.section == "vendor"))
@@ -773,3 +775,94 @@ async def cb_address_detect(call: CallbackQuery, app: App) -> None:
         return
     ip, _ = await licserver.refresh_public_ip(app)
     await show_address(call, app, t.VD_ADDRESS_DETECTED.format(ip=ip) if ip else t.VD_ADDRESS_FAILED)
+
+
+# ---------------------------------------------------------------------------- downstream admin relay requests
+
+
+async def _show_relays(event: Event, app: App, note: str = "") -> None:
+    from app.ui.buttons import red
+
+    reqs = await app.settings.get(K.VENDOR_RELAY_REQUESTS) or {}
+    items = [dict(v) for v in reqs.values() if isinstance(v, dict)]
+    items.sort(key=lambda x: int(x.get("id") or 0), reverse=True)
+    if not items:
+        await render(event, app, _with_note(note, "📥 <b>درخواست‌های لایسنس ادمین‌ها</b>\n\nدرخواستی ثبت نشده است."), kb.vd_back())
+        return
+    builder = Kb()
+    lines: list[str] = ["📥 <b>درخواست‌های لایسنس ادمین‌ها</b>\n"]
+    for item in items[:10]:
+        rid = int(item.get("id") or 0)
+        st = str(item.get("status") or "awaiting_payment")
+        icon = {"awaiting_payment": "⏳", "issued": "✅", "rejected": "❌"}.get(st, "•")
+        bot_tag = f"@{esc(item['bot_username'])}" if item.get("bot_username") else f"<code>{item.get('bot_id')}</code>"
+        lines.append(
+            f"{icon} درخواست #{rid} · {bot_tag} · {kb.kind(int(item.get('days') or 0))} · هزینه: {money(int(item.get('amount') or 0))}"
+        )
+        if st == "awaiting_payment":
+            builder.row(
+                green(f"✅ تایید و صدور #{rid}", kb.VdCB(action="relay_ok", id=rid)),
+                red(f"❌ رد #{rid}", kb.VdCB(action="relay_no", id=rid)),
+            )
+    builder.back(kb.VdCB(action="home"), t.BTN_VD_BACK)
+    await render(event, app, _with_note(note, "\n".join(lines)), builder.markup())
+
+
+@router.callback_query(kb.VdCB.filter(F.action == "relays"))
+async def cb_relays(call: CallbackQuery, app: App) -> None:
+    if not _allowed(app, call):
+        await _deny(call, app)
+        return
+    await _show_relays(call, app)
+
+
+@router.callback_query(kb.VdCB.filter(F.action == "relay_ok"))
+async def cb_relay_approve(call: CallbackQuery, callback_data: kb.VdCB, app: App, session: AsyncSession) -> None:
+    """One-click approve payment & issue a new signed license for a downstream admin's customer."""
+    if not _allowed(app, call):
+        await _deny(call, app)
+        return
+    reqs = dict(await app.settings.get(K.VENDOR_RELAY_REQUESTS) or {})
+    entry = reqs.get(str(callback_data.id))
+    if not isinstance(entry, dict):
+        await call.answer("درخواست یافت نشد.", show_alert=True)
+        return
+    if entry.get("status") == "issued":
+        await call.answer("این درخواست قبلاً صادر شده است.", show_alert=True)
+        await _show_relays(call, app)
+        return
+    days = int(entry.get("days") or 30)
+    note = f"Relay #{callback_data.id} (bot {entry.get('bot_id')})"
+    item = await bl.issue(
+        app, session, bot_id=0, days=days, deadline_days=7,
+        admin_id=call.from_user.id if call.from_user else None,
+        note=note,
+    )
+    await session.commit()
+    await licserver.load_public_url(app)
+    entry["status"] = "issued"
+    entry["license_code"] = item.code
+    entry["install_command"] = licserver.install_command(app)
+    reqs[str(callback_data.id)] = entry
+    await app.settings.set(K.VENDOR_RELAY_REQUESTS, reqs)
+    await _show_relays(
+        call, app,
+        f"✅ درخواست #{callback_data.id} تایید شد و لایسنس صادر گردید.\n<code>{esc(item.code)}</code>",
+    )
+
+
+@router.callback_query(kb.VdCB.filter(F.action == "relay_no"))
+async def cb_relay_reject(call: CallbackQuery, callback_data: kb.VdCB, app: App) -> None:
+    if not _allowed(app, call):
+        await _deny(call, app)
+        return
+    reqs = dict(await app.settings.get(K.VENDOR_RELAY_REQUESTS) or {})
+    entry = reqs.get(str(callback_data.id))
+    if not isinstance(entry, dict):
+        await call.answer("درخواست یافت نشد.", show_alert=True)
+        return
+    entry["status"] = "rejected"
+    entry["reject_reason"] = "توسط سازنده رد شد."
+    reqs[str(callback_data.id)] = entry
+    await app.settings.set(K.VENDOR_RELAY_REQUESTS, reqs)
+    await _show_relays(call, app, f"❌ درخواست #{callback_data.id} رد شد.")

@@ -19,7 +19,7 @@ from app.db.models import Category, Product, Service, User
 from app.filters import IsAdmin
 from app.keyboards import virtual as kb
 from app.keyboards.common import AdminCB
-from app.services import rates
+from app.services import filehost, rates
 from app.services import virtual as vs
 from app.services.settings import K
 from app.services.notify import safe_send
@@ -257,11 +257,28 @@ async def show_product(event: Event, app: App, session: AsyncSession, product: P
         )
     )
     stock = t.STOCK_UNLIMITED if product.stock is None else t.STOCK_VALUE.format(stock=product.stock)
+    mode = vs.delivery_mode(product)
+    if mode == "instant":
+        f_id, f_kind, f_name = vs.delivery_file(product)
+        f_label = filehost.FILE_KIND_LABELS.get(f_kind, f_kind)
+        url = vs.delivery_url(product)
+        note_txt = vs.delivery_note(product)
+        info_lines = [f"⚡ حالت تحویل: آنی و خودکار {'✅' if vs.instant_ready(product) else '(ناقص — فایل یا لینک تنظیم کنید)'}"]
+        if f_id:
+            info_lines.append(f"📎 فایل: {f_label}{f' ({esc(fit(f_name, 30))})' if f_name else ''}")
+        if url:
+            info_lines.append(f"🌐 لینک دانلود: {esc(fit(url, 60))}")
+        if note_txt:
+            info_lines.append(f"📝 متن تحویل: {esc(fit(note_txt, 60))}")
+        delivery_info = "\n".join(info_lines) + "\n"
+    else:
+        delivery_info = "👤 حالت تحویل: دستی (تایید ادمین)\n"
     text = t.PRODUCT_CARD.format(
         title=esc(product.title), category=esc(cat.title) if cat else t.NONE,
         state=t.STATE_ACTIVE if product.is_active else t.STATE_INACTIVE,
         price=_price_text(product.price, product.price_usd),
         days=_days(product.days), stock=stock, prompt=esc(vs.input_prompt(product)) or t.NONE,
+        delivery_info=delivery_info,
         number_type=t.NUMBER_TYPE.format(app=vs.NUMBER_APPS[app_key]) if (app_key := vs.number_app(product)) else "",
         description=esc(fit(product.description, 600)) if product.description else t.NONE, sold=sold or 0,
     )
@@ -318,6 +335,103 @@ async def cb_product_number(call: CallbackQuery, callback_data: kb.AgsCB, app: A
     product.specs = specs
     await session.flush()
     await show_product(call, app, session, product)
+
+
+@router.callback_query(kb.AgsCB.filter(F.action == "prod_mode"))
+async def cb_product_mode(call: CallbackQuery, callback_data: kb.AgsCB, app: App, session: AsyncSession) -> None:
+    """Toggle product delivery mode between manual and instant (auto file/link delivery)."""
+    product = await _product(session, callback_data.id)
+    if product is None:
+        await show_categories(call, app, session)
+        return
+    specs = dict(product.specs or {})
+    specs["delivery_mode"] = "manual" if specs.get("delivery_mode") == "instant" else "instant"
+    product.specs = specs
+    await session.flush()
+    await show_product(call, app, session, product, t.SAVED)
+
+
+@router.callback_query(kb.AgsCB.filter(F.action == "dfile"))
+async def cb_dfile(call: CallbackQuery, callback_data: kb.AgsCB, app: App, session: AsyncSession, state: FSMContext) -> None:
+    product = await _product(session, callback_data.id)
+    if product is None:
+        await show_categories(call, app, session)
+        return
+    await state.clear()
+    await state.set_state(VirtualAdmin.delivery_file)
+    await state.update_data(edit_id=product.id)
+    await render(call, app, t.ASK_DFILE, kb.form_step(kb.AgsCB(action="prod", id=product.id), clear=True))
+
+
+@router.callback_query(VirtualAdmin.delivery_file, kb.AgsCB.filter(F.action == "clear"))
+async def cb_dfile_clear(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
+    prod_id = int((await state.get_data()).get("edit_id") or 0)
+    await state.clear()
+    product = await _product(session, prod_id)
+    if product is None:
+        await show_categories(call, app, session)
+        return
+    specs = dict(product.specs or {})
+    for k in ("delivery_file_id", "delivery_file_kind", "delivery_file_name"):
+        specs.pop(k, None)
+    product.specs = specs
+    await session.flush()
+    await show_product(call, app, session, product, t.SAVED)
+
+
+@router.message(VirtualAdmin.delivery_file, F.document | F.photo | F.video | F.audio | F.voice | F.animation)
+async def msg_dfile(message: Message, app: App, session: AsyncSession, state: FSMContext) -> None:
+    prod_id = int((await state.get_data()).get("edit_id") or 0)
+    media = filehost.extract_media(message)
+    if media is None:
+        await render(message, app, _with_note(t.ERR_DFILE, t.ASK_DFILE), kb.form_step(kb.AgsCB(action="prod", id=prod_id), clear=True))
+        return
+    await state.clear()
+    product = await _product(session, prod_id)
+    if product is None:
+        await show_categories(message, app, session)
+        return
+    file_id, file_kind, file_name = media
+    specs = dict(product.specs or {})
+    specs["delivery_mode"] = "instant"
+    specs["delivery_file_id"] = file_id
+    specs["delivery_file_kind"] = file_kind
+    specs["delivery_file_name"] = file_name[:120]
+    product.specs = specs
+    await session.flush()
+    await show_product(message, app, session, product, t.SAVED)
+
+
+@router.message(VirtualAdmin.delivery_file, NOT_COMMAND)
+async def msg_dfile_invalid(message: Message, app: App, state: FSMContext) -> None:
+    prod_id = int((await state.get_data()).get("edit_id") or 0)
+    await render(message, app, _with_note(t.ERR_DFILE, t.ASK_DFILE), kb.form_step(kb.AgsCB(action="prod", id=prod_id), clear=True))
+
+
+@router.callback_query(kb.AgsCB.filter(F.action == "prod_to_link"))
+async def cb_product_to_link(call: CallbackQuery, callback_data: kb.AgsCB, app: App, session: AsyncSession, bot: Bot) -> None:
+    """Automatically upload the attached Telegram file to a public host and store its download URL."""
+    product = await _product(session, callback_data.id)
+    if product is None:
+        await show_categories(call, app, session)
+        return
+    file_id, _, file_name = vs.delivery_file(product)
+    if not file_id:
+        await call.answer(t.LINK_NO_FILE, show_alert=True)
+        return
+    await call.answer(t.LINK_UPLOADING)
+    url, provider, err = await filehost.telegram_file_to_link(bot, app.http, file_id, file_name or "file.bin")
+    if err == "too_large":
+        await show_product(call, app, session, product, t.LINK_ERR_TOO_LARGE)
+        return
+    if not url:
+        await show_product(call, app, session, product, t.LINK_ERR_FAILED)
+        return
+    specs = dict(product.specs or {})
+    specs["delivery_url"] = url
+    product.specs = specs
+    await session.flush()
+    await show_product(call, app, session, product, t.LINK_CREATED.format(provider=provider or "cloud", url=esc(url)))
 
 
 @router.callback_query(kb.AgsCB.filter(F.action == "prod_del"))
@@ -518,8 +632,8 @@ async def cb_ok(call: CallbackQuery, app: App, session: AsyncSession, state: FSM
 # ---------------------------------------------------------------------------- edit one field
 
 CAT_FIELDS = {"ctitle", "cicon", "cdesc"}
-PROD_FIELDS = {"title", "price", "days", "prompt", "photo", "desc", "stock"}
-CLEARABLE = {"prompt", "photo", "desc", "stock", "cicon", "cdesc"}
+PROD_FIELDS = {"title", "price", "days", "prompt", "photo", "desc", "stock", "durl", "dnote"}
+CLEARABLE = {"prompt", "photo", "desc", "stock", "cicon", "cdesc", "durl", "dnote"}
 
 
 def _edit_back(field: str, item_id: int) -> kb.AgsCB:
@@ -560,7 +674,11 @@ def _parse_field(field: str, text: str) -> tuple[Any, str | None]:
         return (stock, None) if stock is not None and 0 <= stock <= MAX_STOCK else (None, t.ERR_STOCK)
     if field == "cicon":
         return (value, None) if value and len(value) <= 8 else (None, t.ERR_ICON)
-    limit = {"prompt": PROMPT_MAX, "desc": PROD_DESC_MAX, "cdesc": CAT_DESC_MAX}[field]
+    if field == "durl":
+        if value.startswith(("http://", "https://")) and " " not in value and len(value) <= 500:
+            return value, None
+        return None, t.ERR_DURL
+    limit = {"prompt": PROMPT_MAX, "desc": PROD_DESC_MAX, "cdesc": CAT_DESC_MAX, "dnote": 1500}[field]
     return (value, None) if value and len(value) <= limit else (None, t.ERR_LONG.format(max=limit))
 
 
@@ -612,6 +730,20 @@ async def _apply_edit(event: Event, app: App, session: AsyncSession, state: FSMC
             specs["photo_file_id"] = value
         else:
             specs.pop("photo_file_id", None)
+        product.specs = specs
+    elif field == "durl":
+        specs = dict(product.specs or {})
+        if value:
+            specs["delivery_url"] = value
+        else:
+            specs.pop("delivery_url", None)
+        product.specs = specs
+    elif field == "dnote":
+        specs = dict(product.specs or {})
+        if value:
+            specs["delivery_note"] = value
+        else:
+            specs.pop("delivery_note", None)
         product.specs = specs
     await session.flush()
     await show_product(event, app, session, product, t.SAVED)

@@ -130,6 +130,8 @@ class K:
     LICENSE_PRICE = "license_price"  # price of a bot license (Toman; 0 = not set)
     LICENSE_DAYS = "license_days"  # length of one bot license in days (0 = permanent)
     BOT_SHOP_INFO = "bot_shop_info"  # seller's bot: text of the «خرید ربات» screen
+    VENDOR_RELAY_REQUESTS = "vendor_relay_requests"  # seller's bot: downstream admin license relay requests
+    RELAY_ORDERS = "relay_orders"  # downstream admin's bot: pending customer bot-license orders sent to creator
     UPDATE_PENDING = "update_pending"  # in-bot updater: {"id", "action", "by"} of the request being processed
 
     # ---- website (SpeedShop) ----
@@ -415,6 +417,8 @@ DEFAULTS: dict[str, Any] = {
         "فروش خودکار VPN، سرور مجازی، دامنه، پنل نمایندگی و خدمات مجازی با پنل مدیریت کامل داخل تلگرام.\n"
         "بعد از خرید، کد لایسنس و دستور نصب تک‌خطی روی سرور برای شما ارسال می‌شود."
     ),
+    K.VENDOR_RELAY_REQUESTS: {},
+    K.RELAY_ORDERS: {},
     K.UPDATE_PENDING: None,
     K.BOT_SITE_ENABLED: False,
     K.BOT_SITE_VERIFIED_AT: 0,

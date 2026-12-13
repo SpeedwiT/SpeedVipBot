@@ -106,7 +106,7 @@ async def start_from_customer_bot(message: Message, app: App, session: AsyncSess
 @router.callback_query(kb.BsCB.filter(F.action == "plans"))
 async def cb_plans(call: CallbackQuery, app: App, session: AsyncSession, user: User, state: FSMContext) -> None:
     await state.clear()
-    if not bl.is_vendor(app):
+    if not bl.is_vendor(app) and not await active_plans(session):
         await call.answer(t.SHOP_UNAVAILABLE, show_alert=True)
         return
     await show_plans(call, app, session, user)
@@ -116,7 +116,7 @@ async def cb_plans(call: CallbackQuery, app: App, session: AsyncSession, user: U
 async def cb_plan(call: CallbackQuery, callback_data: kb.BsCB, app: App, session: AsyncSession, user: User,
                   state: FSMContext) -> None:
     plan = await session.get(BotLicensePlan, callback_data.id)
-    if not bl.is_vendor(app) or plan is None or not plan.is_active:
+    if plan is None or not plan.is_active:
         await call.answer(t.SHOP_UNAVAILABLE, show_alert=True)
         return
     token = secrets.token_hex(4)
@@ -162,8 +162,72 @@ async def cb_pay(call: CallbackQuery, callback_data: kb.BsCB, app: App, session:
 
 async def _pay(call: CallbackQuery, callback_data: kb.BsCB, app: App, session: AsyncSession, user: User, bot: Bot) -> None:
     plan = await session.get(BotLicensePlan, callback_data.id)
-    if not bl.is_vendor(app) or plan is None or not plan.is_active:
+    if plan is None or not plan.is_active:
         await call.answer(t.SHOP_UNAVAILABLE, show_alert=True)
+        return
+    if not bl.is_vendor(app):
+        # Downstream reseller bot: charge customer, save pending relay order, offer "ارسال به سازنده" to admin.
+        from app.services import relay
+
+        title, days, price = plan.title, plan.days, plan.price
+        try:
+            async with session.begin_nested():
+                invoice = await create_invoice(
+                    session, user_id=user.id, kind=InvoiceKind.BOT_LICENSE, method=PaymentMethod.WALLET,
+                    amount=price, status=InvoiceStatus.PAID, description=f"{t.SHOP_WHAT_NEW}: {title}",
+                )
+                if price > 0:
+                    await change_balance(
+                        session, user.id, -price, reason=InvoiceKind.BOT_LICENSE.value,
+                        description=invoice.description, invoice_id=invoice.id,
+                    )
+                service = await create_service(
+                    session, user_id=user.id, kind=KIND, title=t.SERVICE_TITLE.format(plan=title)[:128],
+                    price=price, status=ServiceStatus.PENDING,
+                )
+                invoice.service_id = service.id
+        except InsufficientBalance as exc:
+            text = common.INSUFFICIENT_BALANCE.format(
+                balance=money(exc.balance), price=money(exc.required), missing=money(exc.missing)
+            )
+            await render(call, app, text, insufficient_balance(exc.missing, kb.BsCB(action="plans")))
+            return
+        await session.commit()
+        order = {
+            "service_id": service.id,
+            "customer_id": user.id,
+            "customer_name": user.full_name or "",
+            "days": days,
+            "customer_paid": price,
+            "status": "pending",
+            "invoice_code": invoice.code,
+        }
+        await relay.save_relay_order(app, service.id, order)
+        await render(
+            call, app,
+            f"✅ <b>سفارش لایسنس ربات شما ثبت شد (#{service.id})</b>\n\n"
+            f"📦 پلن: <b>{esc(title)}</b> ({kb.kind(days)})\n"
+            f"💰 مبلغ پرداختی: {money(price)}\n"
+            f"🧾 کد پیگیری: <code>{esc(invoice.code)}</code>\n\n"
+            "⏳ سفارش شما برای صدور لایسنس به مدیریت ارسال شد و پس از تایید، کد لایسنس به‌صورت خودکار برای شما ارسال می‌شود.",
+            Kb().row(blue(common.BTN_MY_SERVICES, MenuCB(action="services"))).markup(),
+        )
+        handle = f" @{esc(user.username)}" if user.username else ""
+        admin_kb = (
+            Kb()
+            .row(green("📤 ارسال به سازنده", kb.BlRelayCB(action="send", id=service.id)))
+            .markup()
+        )
+        await notify_admins(
+            bot, app,
+            f"🤖 <b>سفارش جدید لایسنس ربات (#{service.id})</b>\n\n"
+            f"👤 مشتری: {esc(user.full_name or '—')}{handle} (<code>{user.id}</code>)\n"
+            f"📦 پلن: <b>{esc(title)}</b> ({kb.kind(days)})\n"
+            f"💰 مبلغ دریافتی: {money(price)}\n"
+            f"🧾 فاکتور: <code>{esc(invoice.code)}</code>\n\n"
+            "برای دریافت لایسنس از سازنده و تحویل خودکار به مشتری، روی «ارسال به سازنده» بزنید 👇",
+            admin_kb,
+        )
         return
     renew_of: Service | None = None
     bound: IssuedBotLicense | None = None
@@ -244,6 +308,75 @@ async def _pay(call: CallbackQuery, callback_data: kb.BsCB, app: App, session: A
 
 
 # ---------------------------------------------------------------------------- «سرویس‌های من»
+
+
+@router.callback_query(kb.BlRelayCB.filter(F.action == "send"))
+async def cb_relay_send(
+    call: CallbackQuery, callback_data: kb.BlRelayCB, app: App, session: AsyncSession, bot: Bot, is_admin: bool = False
+) -> None:
+    """Admin clicks «ارسال به سازنده» to forward a paid customer license order to the creator."""
+    if not is_admin:
+        await call.answer(common.ERROR, show_alert=True)
+        return
+    from app.services import relay
+
+    order = await relay.get_relay_order(app, callback_data.id)
+    if order is None:
+        await call.answer("سفارش یافت نشد.", show_alert=True)
+        return
+    ok, updated, err = await relay.send_to_creator(app, session, bot, order)
+    if not ok:
+        await call.answer(err[:200], show_alert=True)
+        return
+    cost = int(updated.get("vendor_amount") or 0)
+    pay_info = esc(str(updated.get("payment_info") or "هماهنگی با سازنده"))
+    await render(
+        call, app,
+        f"📤 <b>درخواست برای سازنده ارسال شد! (#{updated.get('request_id')})</b>\n\n"
+        f"🛍 سفارش مشتری: #{updated['service_id']}\n"
+        f"⏳ مدت: {kb.kind(int(updated.get('days') or 0))}\n"
+        f"💰 هزینه قابل پرداخت به سازنده: <b>{money(cost) if cost else 'طبق توافق'}</b>\n"
+        f"💳 اطلاعات تماس / پرداخت سازنده: {pay_info}\n\n"
+        "پس از پرداخت و تایید سازنده، با زدن دکمه زیر لایسنس دریافت و به‌صورت خودکار به مشتری تحویل داده می‌شود 👇",
+        Kb().row(green("🔄 بررسی پرداخت و تحویل خودکار", kb.BlRelayCB(action="poll", id=int(updated["service_id"])))).markup(),
+    )
+
+
+@router.callback_query(kb.BlRelayCB.filter(F.action == "poll"))
+async def cb_relay_poll(
+    call: CallbackQuery, callback_data: kb.BlRelayCB, app: App, session: AsyncSession, bot: Bot, is_admin: bool = False
+) -> None:
+    """Admin polls creator status; once issued, license is auto-delivered to the customer."""
+    if not is_admin:
+        await call.answer(common.ERROR, show_alert=True)
+        return
+    from app.services import relay
+
+    order = await relay.get_relay_order(app, callback_data.id)
+    if order is None:
+        await call.answer("سفارش یافت نشد.", show_alert=True)
+        return
+    ok, status, updated = await relay.poll_creator(app, session, bot, order)
+    if not ok:
+        await call.answer("خطا در بررسی وضعیت از سرور سازنده.", show_alert=True)
+        return
+    if status == "issued":
+        await session.commit()
+        await render(
+            call, app,
+            f"✅ <b>لایسنس دریافت و به‌صورت خودکار برای مشتری ارسال شد!</b>\n\n"
+            f"🛍 سفارش: #{updated['service_id']}\n"
+            f"🔑 کد لایسنس:\n<code>{esc(updated.get('license_code') or '')}</code>",
+            Kb().row(blue(common.BTN_HOME, MenuCB(action="home"))).markup(),
+        )
+    elif status == "rejected":
+        await render(
+            call, app,
+            f"❌ <b>درخواست توسط سازنده رد شد.</b>\nعلت: {esc(updated.get('reject_reason') or '—')}",
+            Kb().row(blue(common.BTN_HOME, MenuCB(action="home"))).markup(),
+        )
+    else:
+        await call.answer("⏳ هنوز در انتظار تایید پرداخت توسط سازنده است.", show_alert=True)
 
 
 async def _own_service(session: AsyncSession, user: User, service_id: int) -> Service | None:

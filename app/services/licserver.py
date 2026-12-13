@@ -560,6 +560,96 @@ async def managed_update(request: web.Request, app: App, data: dict[str, Any]) -
 
 
 @_guarded
+async def relay_request(request: web.Request, app: App, data: dict[str, Any]) -> web.Response:
+    """A downstream admin bot forwards a paid customer license order to the creator."""
+    bot_id = _bot_id(data.get("bot_id"))
+    if bot_id is None:
+        return _error("bad_request")
+    code, item = await _issued(app, data.get("code"))
+    problem = _usable(code, item, bot_id)
+    if problem:
+        return _error(problem)
+    try:
+        days = max(0, int(data.get("days") or 30))
+        order_id = int(data.get("order_id") or 0)
+        customer_id = int(data.get("customer_id") or 0)
+        customer_paid = max(0, int(data.get("customer_paid") or 0))
+    except (TypeError, ValueError):
+        return _error("bad_request")
+    from app.db.models import BotLicensePlan
+    from app.services.settings import K
+
+    async with app.session_factory() as session:
+        plan = await session.scalar(
+            select(BotLicensePlan)
+            .where(BotLicensePlan.is_active.is_(True), BotLicensePlan.days == days)
+            .order_by(BotLicensePlan.price)
+            .limit(1)
+        )
+        amount = int(plan.price) if plan is not None else 0
+    reqs = dict(await app.settings.get(K.VENDOR_RELAY_REQUESTS) or {})
+    next_id = max([int(k) for k in reqs.keys() if str(k).isdigit()] or [0]) + 1
+    entry = {
+        "id": next_id,
+        "bot_id": bot_id,
+        "bot_username": str(data.get("bot_username") or "")[:64],
+        "order_id": order_id,
+        "days": days,
+        "customer_id": customer_id,
+        "customer_name": str(data.get("customer_name") or "")[:80],
+        "customer_paid": customer_paid,
+        "amount": amount,
+        "status": "awaiting_payment",
+        "license_code": "",
+        "install_command": "",
+        "reject_reason": "",
+        "created_at": int(time.time()),
+    }
+    reqs[str(next_id)] = entry
+    await app.settings.set(K.VENDOR_RELAY_REQUESTS, reqs)
+    seller_info = await _seller_contact(app)
+    payment_info = str(seller_info.get("username") or seller_info.get("phone") or "")
+    return _json_response({
+        "ok": True,
+        "request_id": next_id,
+        "status": "awaiting_payment",
+        "amount": amount,
+        "payment_info": payment_info,
+    })
+
+
+@_guarded
+async def relay_status(request: web.Request, app: App, data: dict[str, Any]) -> web.Response:
+    """A downstream admin bot polls for the creator's decision & issued license code."""
+    bot_id = _bot_id(data.get("bot_id"))
+    if bot_id is None:
+        return _error("bad_request")
+    code, item = await _issued(app, data.get("code"))
+    problem = _usable(code, item, bot_id)
+    if problem:
+        return _error(problem)
+    try:
+        req_id = int(data.get("request_id") or 0)
+    except (TypeError, ValueError):
+        return _error("bad_request")
+    from app.services.settings import K
+
+    reqs = await app.settings.get(K.VENDOR_RELAY_REQUESTS) or {}
+    entry = reqs.get(str(req_id))
+    if not isinstance(entry, dict) or int(entry.get("bot_id") or 0) != bot_id:
+        return _error("unknown", 404)
+    return _json_response({
+        "ok": True,
+        "request_id": req_id,
+        "status": str(entry.get("status") or "awaiting_payment"),
+        "license_code": str(entry.get("license_code") or ""),
+        "days": int(entry.get("days") or 0),
+        "install_command": str(entry.get("install_command") or ""),
+        "reject_reason": str(entry.get("reject_reason") or ""),
+    })
+
+
+@_guarded
 async def managed_site(request: web.Request, app: App, data: dict[str, Any]) -> web.Response:
     """A hosted tenant sets (or clears) the domain for its own website. We verify the license + bot
     id, find the tenant, and enqueue a site job for the provider's agent — the agent runs the
@@ -728,6 +818,8 @@ def create_web_app(app: App, vendor_bot: str = "") -> web.Application:
     webapp.router.add_post("/api/v1/version", version)
     webapp.router.add_post("/api/v1/managed_update", managed_update)
     webapp.router.add_post("/api/v1/managed_site", managed_site)
+    webapp.router.add_post("/api/v1/relay_request", relay_request)
+    webapp.router.add_post("/api/v1/relay_status", relay_status)
     return webapp
 
 

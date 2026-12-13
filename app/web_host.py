@@ -105,6 +105,8 @@ class HostApplication:
             ("POST", "/api/v1/version"): licserver.version,
             ("POST", "/api/v1/managed_update"): licserver.managed_update,
             ("POST", "/api/v1/managed_site"): licserver.managed_site,
+            ("POST", "/api/v1/relay_request"): licserver.relay_request,
+            ("POST", "/api/v1/relay_status"): licserver.relay_status,
         }
 
     def webhook_url(self, base_url: str | None = None) -> str | None:

@@ -27,3 +27,4 @@ class VirtualAdmin(StatesGroup):
     deliver = State()
     reject = State()
     code = State()  # a virtual number's login code
+    delivery_file = State()  # instant delivery attachment (any Telegram media)

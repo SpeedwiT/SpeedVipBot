@@ -113,18 +113,26 @@ def confirm(product_id: int) -> InlineKeyboardMarkup:
     return Kb().row(green(t.BTN_VS_PAY, GsCB(action="pay", id=product_id))).back(GsCB(action="prod", id=product_id)).markup()
 
 
-def order_registered(service_id: int) -> InlineKeyboardMarkup:
+def order_registered(service_id: int, *, download_url: str = "") -> InlineKeyboardMarkup:
+    from app.ui.buttons import button
+
+    kb = Kb()
+    if download_url and download_url.startswith(("http://", "https://")):
+        kb.row(button(t.BTN_VS_DOWNLOAD_LINK, url=download_url))
     return (
-        Kb()
+        kb
         .row(blue(t.BTN_VS_VIEW_ORDER, ServiceCB(kind="virtual", id=service_id)))
         .row(blue(common.BTN_HOME, MenuCB(action="home")))
         .markup()
     )
 
 
-def order_view(service_id: int = 0, *, get_code: bool = False, has_file: bool = False) -> InlineKeyboardMarkup:
+def order_view(service_id: int = 0, *, get_code: bool = False, has_file: bool = False, download_url: str = "") -> InlineKeyboardMarkup:
+    from app.ui.buttons import button
+
     return (
         Kb()
+        .row(button(t.BTN_VS_DOWNLOAD_LINK, url=download_url) if download_url and download_url.startswith(("http://", "https://")) else None)
         .row(green(t.BTN_VS_GET_CODE, GsCB(action="code", id=service_id)) if get_code else None)
         .row(blue(t.BTN_VS_GET_FILE, GsCB(action="file", id=service_id)) if has_file else None)
         .row(blue(t.BTN_VS_SUPPORT, MenuCB(action="support")))
@@ -188,13 +196,27 @@ def product_card(item: Product) -> InlineKeyboardMarkup:
         return blue(label, AgsCB(action="edit", id=item.id, arg=field))
 
     back = AgsCB(action="prods", id=item.category_id) if item.category_id else AgsCB(action="cats")
-    return (
+    specs = item.specs or {}
+    is_instant = specs.get("delivery_mode") == "instant"
+    has_file = bool(specs.get("delivery_file_id"))
+    kb = (
         Kb()
         .row(edit(t.BTN_AVS_EDIT_TITLE, "title"), edit(t.BTN_AVS_EDIT_PRICE, "price"))
         .row(edit(t.BTN_AVS_EDIT_DAYS, "days"), edit(t.BTN_AVS_EDIT_STOCK, "stock"))
         .row(edit(t.BTN_AVS_EDIT_PROMPT, "prompt"), edit(t.BTN_AVS_EDIT_PHOTO, "photo"))
         .row(edit(t.BTN_AVS_EDIT_DESC, "desc"))
-        .row(blue(t.BTN_AVS_NUMBER_ON if (item.specs or {}).get("number_app") else t.BTN_AVS_NUMBER_OFF,
+        .row((green if is_instant else blue)(t.BTN_AVS_MODE_INSTANT if is_instant else t.BTN_AVS_MODE_MANUAL,
+                                             AgsCB(action="prod_mode", id=item.id)))
+    )
+    if is_instant:
+        kb.row(blue(t.BTN_AVS_DFILE, AgsCB(action="dfile", id=item.id)), edit(t.BTN_AVS_DURL, "durl"))
+        if has_file:
+            kb.row(green(t.BTN_AVS_TO_LINK, AgsCB(action="prod_to_link", id=item.id)), edit(t.BTN_AVS_DNOTE, "dnote"))
+        else:
+            kb.row(edit(t.BTN_AVS_DNOTE, "dnote"))
+    return (
+        kb
+        .row(blue(t.BTN_AVS_NUMBER_ON if specs.get("number_app") else t.BTN_AVS_NUMBER_OFF,
                   AgsCB(action="prod_number", id=item.id)))
         .row(blue(t.BTN_AVS_DEACTIVATE if item.is_active else t.BTN_AVS_ACTIVATE, AgsCB(action="prod_toggle", id=item.id)),
              red(t.BTN_AVS_DELETE, AgsCB(action="prod_del", id=item.id)))

@@ -37,6 +37,13 @@ class BsCB(CallbackData, prefix="bs"):
     svc: int = 0
 
 
+class BlRelayCB(CallbackData, prefix="blr"):
+    """Downstream admin bot relay. action: send | poll."""
+
+    action: str
+    id: int = 0
+
+
 def kind(days: int) -> str:
     return t.PERMANENT if days == 0 else t.DAYS.format(days=days)
 
@@ -98,12 +105,14 @@ def lock_reason() -> InlineKeyboardMarkup:
 # ---------------------------------------------------------------------------- seller panel
 
 
-def vendor_home() -> InlineKeyboardMarkup:
+def vendor_home(*, pending_relays: int = 0) -> InlineKeyboardMarkup:
+    relay_label = f"درخواست‌های ادمین‌ها ({pending_relays}) 📥" if pending_relays else "درخواست‌های ادمین‌ها 📥"
     return (
         Kb()
         .row(green(t.BTN_VD_ISSUE, VdCB(action="issue")), blue(t.BTN_VD_ISSUED, VdCB(action="issued")))
         .row(blue(t.BTN_VD_PLANS, VdCB(action="plans")), blue(t.BTN_VD_SHOP_INFO, VdCB(action="shopinfo")))
         .row(blue(t.BTN_VD_TOKEN, VdCB(action="token")), blue(t.BTN_VD_ADDRESS, VdCB(action="addr")))
+        .row((green if pending_relays else blue)(relay_label, VdCB(action="relays")))
         .back(AdminCB(section="home"))
         .markup()
     )

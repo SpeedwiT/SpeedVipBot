@@ -82,6 +82,52 @@ def product_photo(product: Product) -> str | None:
     return str((product.specs or {}).get("photo_file_id") or "").strip() or None
 
 
+def delivery_mode(product: Product | None) -> str:
+    """`"instant"` (automatic file/link delivery) or `"manual"` (admin approval)."""
+    value = str(((product.specs or {}) if product is not None else {}).get("delivery_mode") or "manual")
+    return "instant" if value == "instant" else "manual"
+
+
+def delivery_file(product: Product | None) -> tuple[str | None, str, str]:
+    """Return `(file_id, file_kind, file_name)` configured for instant delivery."""
+    specs = (product.specs or {}) if product is not None else {}
+    file_id = str(specs.get("delivery_file_id") or "").strip() or None
+    file_kind = str(specs.get("delivery_file_kind") or "document").strip().lower() or "document"
+    file_name = str(specs.get("delivery_file_name") or "").strip()
+    return file_id, file_kind, file_name
+
+
+def delivery_url(product: Product | None) -> str:
+    return str(((product.specs or {}) if product is not None else {}).get("delivery_url") or "").strip()
+
+
+def delivery_note(product: Product | None) -> str:
+    return str(((product.specs or {}) if product is not None else {}).get("delivery_note") or "").strip()
+
+
+def instant_ready(product: Product | None) -> bool:
+    """True when instant delivery is enabled and at least a file, link, or note is attached."""
+    if delivery_mode(product) != "instant":
+        return False
+    file_id, _, _ = delivery_file(product)
+    return bool(file_id or delivery_url(product) or delivery_note(product))
+
+
+def build_instant_delivery_text(product: Product) -> str:
+    parts: list[str] = []
+    note = delivery_note(product)
+    if note:
+        parts.append(note)
+    url = delivery_url(product)
+    if url:
+        parts.append(f"🔗 لینک دانلود مستقیم:\n{url}")
+    if not parts:
+        file_id, _, file_name = delivery_file(product)
+        if file_id:
+            parts.append(f"📎 فایل سفارش شما ارسال شد{f' ({file_name})' if file_name else ''}.")
+    return "\n\n".join(parts)[:DELIVERY_MAX]
+
+
 def _sellable_clause():  # noqa: ANN202 - SQLAlchemy expression
     return (
         Product.kind == KIND.value,
@@ -145,12 +191,29 @@ async def place_order(
         result = await checkout(
             session, app, user_id=user_id, kind=KIND, quote=quote, title=product.title, product_id=product.id
         )
+        auto = instant_ready(product)
+        moment = now()
         service = await create_service(
             session, user_id=user_id, kind=KIND, title=product.title, price=quote.final_price,
-            product_id=product.id, status=ServiceStatus.PENDING,
+            product_id=product.id, status=ServiceStatus.ACTIVE if auto else ServiceStatus.PENDING,
         )
+        if auto:
+            service.expires_at = moment + timedelta(days=product.days) if product.days > 0 else None
         result.invoice.service_id = service.id
-        session.add(VirtualOrder(service_id=service.id, customer_input=(customer_input or None)))
+        if auto:
+            file_id, file_kind, _ = delivery_file(product)
+            session.add(
+                VirtualOrder(
+                    service_id=service.id,
+                    customer_input=(customer_input or None),
+                    delivery_text=build_instant_delivery_text(product),
+                    delivery_file_id=file_id,
+                    delivery_file_type=("photo" if file_kind == "photo" else "document") if file_id else None,
+                    delivered_at=moment,
+                )
+            )
+        else:
+            session.add(VirtualOrder(service_id=service.id, customer_input=(customer_input or None)))
         if product.stock is not None:
             product.stock -= 1
         await session.flush()
