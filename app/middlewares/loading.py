@@ -20,7 +20,7 @@ from app.services.settings import K
 
 Handler = Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]]
 
-LOADING_DELAY = 0.35
+LOADING_DELAY = 0.0
 _ENTRY_COMMANDS = frozenset({"/start", "/menu", "/admin"})
 
 
@@ -78,9 +78,8 @@ class ButtonLoadingMiddleware(BaseMiddleware):
         try:
             if loading_msg is not None and LOADING_DELAY > 0:
                 await asyncio.sleep(LOADING_DELAY)
+            return await handler(event, data)
         finally:
             if loading_msg is not None:
                 with contextlib.suppress(Exception):
                     await bot.delete_message(chat_id=chat_id, message_id=loading_msg.message_id)
-
-        return await handler(event, data)
