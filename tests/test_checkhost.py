@@ -147,7 +147,7 @@ def test_speedtest_png_and_webapp_button():
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
     assert len(png) > 10_000
 
-    btn = green("⚡️ تست سرعت با نت من", web_app="https://speedit.tr/webapp/speedtest")
+    btn = green("⚡️ اسپید تست", web_app="https://speedit.tr/webapp/speedtest")
     assert btn.web_app is not None
     assert btn.web_app.url == "https://speedit.tr/webapp/speedtest"
 
@@ -158,7 +158,21 @@ async def test_main_menu_shows_speedtest_webapp_when_https_site_url(app, tg, ses
     await app.settings.set(K.SITE_URL, "https://speedit.tr")
     await tg.send("/start")
     labels = tg.screen().labels()
-    assert "⚡️ تست سرعت با نت من" in labels
+    assert "⚡️ اسپید تست" in labels
+
+
+def test_brand_name_persian_and_stylized_unicode_render():
+    nodes = [NodeResult("ASIA & MIDDLE EAST", "IR", "Iran · Tehran", 5.0, 4)]
+    for name in ("𝑺𝒑𝒆𝒆𝒅 𝒊𝑻", "اسپید آی‌تی"):
+        rep = CheckHostReport(
+            target="1.1.1.1", target_kind="IP", probe_label="ICMP PING",
+            resolved_ip="1.1.1.1", network_name="Cloudflare", asn="AS13335",
+            country="US · United States", prefix="1.1.1.0/24", risk_label="LOW  0/100",
+            timestamp_str="2026-12-14 · 21:30 UTC", brand_name=name,
+            bot_handle="@SpeediT_Bot", elapsed_sec=1.0, nodes=nodes,
+        )
+        png = render_report_png(rep)
+        assert png[:8] == b"\x89PNG\r\n\x1a\n"
 
 
 def test_verify_tg_init_data_hmac():

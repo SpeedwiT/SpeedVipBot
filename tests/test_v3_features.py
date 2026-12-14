@@ -263,6 +263,21 @@ def test_colored_buttons_toggle_and_schemes():
     m_green = apply_to_markup(mk, EMPTY, colored_buttons=True, color_scheme="all_green")
     assert [b.style for b in m_green.inline_keyboard[0]] == ["success", "success", "success"]
 
+    # modern_clean on sub-menus (has back button) clears styles
+    m_sub = apply_to_markup(mk, EMPTY, colored_buttons=True, color_scheme="modern_clean")
+    assert [b.style for b in m_sub.inline_keyboard[0]] == [None, None, None]
+
+    # modern_clean on main menu makes top blue and bottom green
+    home_mk = (
+        Kb()
+        .row(green("خرید", MenuCB(action="buy")), red("سرویس‌ها", MenuCB(action="services")))
+        .row(blue("آموزش", MenuCB(action="tutorials")), green("وبسایت", url="https://speedit.tr"))
+        .markup()
+    )
+    m_home = apply_to_markup(home_mk, EMPTY, colored_buttons=True, color_scheme="modern_clean")
+    assert [b.style for b in m_home.inline_keyboard[0]] == ["primary", "primary"]
+    assert [b.style for b in m_home.inline_keyboard[1]] == ["success", "success"]
+
 
 async def test_admin_theme_colors_toggle_and_scheme(app, tg, session):
     await make_user(session, ADMIN_ID, balance=0)

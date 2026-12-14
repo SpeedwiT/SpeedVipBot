@@ -7,6 +7,7 @@ with automatic bot name & @username branding.
 from __future__ import annotations
 
 import io
+import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -24,22 +25,158 @@ def _cc_to_flag(cc: str) -> str:
     return chr(0x1F1E6 + ord(code[0]) - ord("A")) + chr(0x1F1E6 + ord(code[1]) - ord("A"))
 
 
+def _clean_brand(text: str, fallback: str = "Speed iT") -> str:
+    """Normalize stylized Unicode letters (e.g. mathematical bold) and strip unsupported symbols."""
+    norm = unicodedata.normalize("NFKC", text or "").strip()
+    cleaned = "".join(
+        ch for ch in norm
+        if ch.isascii() and ch.isprintable() or ("\u0600" <= ch <= "\u06FF") or ch in " ·-_"
+    ).strip()
+    return cleaned or fallback
+
+
+def _draw_brand_text(
+    draw: ImageDraw.ImageDraw,
+    pos: tuple[int, int],
+    text: str,
+    size: int,
+    fill: str,
+    *,
+    uppercase: bool = False,
+) -> int:
+    """Draw brand name using Vazirmatn for Persian/Arabic or Outfit for Latin; return text width."""
+    txt = _clean_brand(text)
+    has_persian = any("\u0600" <= ch <= "\u06FF" for ch in txt)
+    if has_persian:
+        try:
+            import arabic_reshaper
+            from bidi.algorithm import get_display
+            from app.utils.qrcard import _font_bytes
+
+            shaped = get_display(arabic_reshaper.reshape(txt))
+            vf = ImageFont.truetype(io.BytesIO(_font_bytes("Vazirmatn-Bold")), size=size)
+            draw.text(pos, shaped, font=vf, fill=fill)
+            return int(draw.textbbox((0, 0), shaped, font=vf)[2])
+        except Exception:
+            pass
+    latin = txt.upper() if uppercase else txt
+    f = _font("Outfit-Bold.ttf", size, 700)
+    draw.text(pos, latin, font=f, fill=fill)
+    return int(draw.textbbox((0, 0), latin, font=f)[2])
+
+
+def _vector_flag(cc: str, w: int = 22, h: int = 16) -> Image.Image | None:
+    """Crisp fallback mini-flag for environments without NotoColorEmoji.ttf (e.g. cPanel)."""
+    code = (cc or "").strip().upper()
+    im = Image.new("RGBA", (w, h), (226, 232, 240, 255))
+    d = ImageDraw.Draw(im)
+    # Horizontal 3-band flags
+    h_tri = {
+        "DE": ("#111827", "#DC2626", "#FACC15"),
+        "IR": ("#16A34A", "#FFFFFF", "#DC2626"),
+        "HU": ("#DC2626", "#FFFFFF", "#16A34A"),
+        "BG": ("#FFFFFF", "#16A34A", "#DC2626"),
+        "AT": ("#DC2626", "#FFFFFF", "#DC2626"),
+        "NL": ("#DC2626", "#FFFFFF", "#1D4ED8"),
+        "RU": ("#FFFFFF", "#1D4ED8", "#DC2626"),
+        "ES": ("#DC2626", "#FACC15", "#DC2626"),
+        "AZ": ("#0284C7", "#DC2626", "#16A34A"),
+        "IN": ("#F97316", "#FFFFFF", "#16A34A"),
+        "RS": ("#DC2626", "#1D4ED8", "#FFFFFF"),
+        "SI": ("#FFFFFF", "#1D4ED8", "#DC2626"),
+        "LU": ("#DC2626", "#FFFFFF", "#38BDF8"),
+    }
+    # Vertical 3-band flags
+    v_tri = {
+        "FR": ("#1D4ED8", "#FFFFFF", "#DC2626"),
+        "IT": ("#16A34A", "#FFFFFF", "#DC2626"),
+        "RO": ("#1D4ED8", "#FACC15", "#DC2626"),
+        "MD": ("#1D4ED8", "#FACC15", "#DC2626"),
+        "BE": ("#111827", "#FACC15", "#DC2626"),
+        "IE": ("#16A34A", "#FFFFFF", "#F97316"),
+        "CA": ("#DC2626", "#FFFFFF", "#DC2626"),
+    }
+    if code in h_tri:
+        c1, c2, c3 = h_tri[code]
+        b = h // 3
+        d.rectangle((0, 0, w, b), fill=c1)
+        d.rectangle((0, b, w, b * 2), fill=c2)
+        d.rectangle((0, b * 2, w, h), fill=c3)
+        return im
+    if code in v_tri:
+        c1, c2, c3 = v_tri[code]
+        b = w // 3
+        d.rectangle((0, 0, b, h), fill=c1)
+        d.rectangle((b, 0, b * 2, h), fill=c2)
+        d.rectangle((b * 2, 0, w, h), fill=c3)
+        return im
+    if code in ("PL", "ID", "MC", "SG"):
+        top = "#FFFFFF" if code == "PL" else "#DC2626"
+        bot = "#DC2626" if code == "PL" else "#FFFFFF"
+        d.rectangle((0, 0, w, h // 2), fill=top)
+        d.rectangle((0, h // 2, w, h), fill=bot)
+        return im
+    if code == "UA":
+        d.rectangle((0, 0, w, h // 2), fill="#0284C7")
+        d.rectangle((0, h // 2, w, h), fill="#FACC15")
+        return im
+    if code in ("SE", "FI", "NO", "DK", "CH", "GB"):
+        bg = {"SE": "#0284C7", "FI": "#FFFFFF", "NO": "#DC2626", "DK": "#DC2626", "CH": "#DC2626", "GB": "#1E3A8A"}[code]
+        fg = {"SE": "#FACC15", "FI": "#1D4ED8", "NO": "#FFFFFF", "DK": "#FFFFFF", "CH": "#FFFFFF", "GB": "#DC2626"}[code]
+        d.rectangle((0, 0, w, h), fill=bg)
+        if code == "CH":
+            d.rectangle((w // 2 - 2, 3, w // 2 + 2, h - 3), fill=fg)
+            d.rectangle((6, h // 2 - 2, w - 6, h // 2 + 2), fill=fg)
+        else:
+            d.rectangle((6, 0, 9, h), fill=fg)
+            d.rectangle((0, h // 2 - 2, w, h // 2 + 2), fill=fg)
+        return im
+    if code in ("TR", "VN", "HK", "CN"):
+        d.rectangle((0, 0, w, h), fill="#DC2626")
+        col = "#FFFFFF" if code in ("TR", "HK") else "#FACC15"
+        d.ellipse((w // 2 - 4, h // 2 - 4, w // 2 + 4, h // 2 + 4), fill=col)
+        return im
+    if code == "JP":
+        d.rectangle((0, 0, w, h), fill="#FFFFFF")
+        d.ellipse((w // 2 - 4, h // 2 - 4, w // 2 + 4, h // 2 + 4), fill="#DC2626")
+        return im
+    if code == "US":
+        for i in range(0, h, 2):
+            d.rectangle((0, i, w, i + 1), fill="#DC2626" if (i // 2) % 2 == 0 else "#FFFFFF")
+        d.rectangle((0, 0, w // 2, h // 2), fill="#1E3A8A")
+        return im
+    if code == "BR":
+        d.rectangle((0, 0, w, h), fill="#16A34A")
+        d.polygon([(w // 2, 2), (w - 3, h // 2), (w // 2, h - 2), (3, h // 2)], fill="#FACC15")
+        d.ellipse((w // 2 - 3, h // 2 - 3, w // 2 + 3, h // 2 + 3), fill="#1D4ED8")
+        return im
+    if code in ("PT", "KZ", "IL", "AE"):
+        bg = {"PT": "#16A34A", "KZ": "#0EA5E9", "IL": "#FFFFFF", "AE": "#16A34A"}[code]
+        d.rectangle((0, 0, w, h), fill=bg)
+        if code == "IL":
+            d.rectangle((0, 2, w, 4), fill="#1D4ED8")
+            d.rectangle((0, h - 4, w, h - 2), fill="#1D4ED8")
+        elif code == "PT":
+            d.rectangle((0, 0, w // 3, h), fill="#16A34A")
+            d.rectangle((w // 3, 0, w, h), fill="#DC2626")
+        return im
+    return None
+
+
 @lru_cache(maxsize=128)
 def _flag_icon(cc: str, w: int = 22, h: int = 16) -> Image.Image | None:
-    if not EMOJI_FONT_PATH.exists():
-        return None
-    try:
-        ef = ImageFont.truetype(str(EMOJI_FONT_PATH), size=109)
-        tmp = Image.new("RGBA", (160, 130), (0, 0, 0, 0))
-        d = ImageDraw.Draw(tmp)
-        d.text((0, 0), _cc_to_flag(cc), font=ef, embedded_color=True)
-        bbox = tmp.getbbox()
-        if not bbox:
-            return None
-        cropped = tmp.crop(bbox)
-        return cropped.resize((w, h), Image.Resampling.LANCZOS)
-    except Exception:
-        return None
+    if EMOJI_FONT_PATH.exists():
+        try:
+            ef = ImageFont.truetype(str(EMOJI_FONT_PATH), size=109)
+            tmp = Image.new("RGBA", (160, 130), (0, 0, 0, 0))
+            d = ImageDraw.Draw(tmp)
+            d.text((0, 0), _cc_to_flag(cc), font=ef, embedded_color=True)
+            bbox = tmp.getbbox()
+            if bbox:
+                return tmp.crop(bbox).resize((w, h), Image.Resampling.LANCZOS)
+        except Exception:
+            pass
+    return _vector_flag(cc, w, h)
 
 
 def _font(name: str, size: int, weight: int | None = None) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -237,11 +374,9 @@ def render_report_png(report: CheckHostReport) -> bytes:
     draw.rectangle((0, 0, W, 4), fill="#F59E0B")
     draw.line([(0, HEADER_H - 1), (W, HEADER_H - 1)], fill="#D97706", width=2)
 
-    # Fixed sleek logo + auto-detected brand name
+    # Fixed sleek logo + auto-detected brand name (supports Latin, stylized Unicode, and Persian)
     _draw_fixed_emblem(draw, PAD, 20, size=38)
-    brand_title = (report.brand_name or "SPEED iT").strip().upper()[:24]
-    draw.text((PAD + 50, 22), brand_title, font=f_brand, fill="#FDE68A")
-    bt_w = draw.textbbox((0, 0), brand_title, font=f_brand)[2]
+    bt_w = _draw_brand_text(draw, (PAD + 50, 22), report.brand_name, 20, "#FDE68A", uppercase=True)
     draw.text((PAD + 50 + bt_w + 16, 27), "NETWORK REPORT  ·  CHECK-HOST", font=f_sub_brand, fill="#A8A29E")
 
     # Timestamp (top-right)
@@ -445,7 +580,8 @@ def render_report_png(report: CheckHostReport) -> bytes:
     fy = H - FOOTER_H + 10
     draw.line([(PAD, fy - 8), (W - PAD, fy - 8)], fill="#CBD5E1", width=1)
     handle = report.bot_handle if report.bot_handle.startswith("@") else f"@{report.bot_handle}"
-    draw.text((PAD, fy + 4), f"{handle}  ·  {report.brand_name}", font=f_footer, fill="#334155")
+    hw = _draw_brand_text(draw, (PAD, fy + 4), f"{handle}  ·  {_clean_brand(report.brand_name)}", 12, "#334155")
+    _ = hw
     legend_right = "● dot = latency status   ·   ▪▪▪▪ blocks = packets received (of 4)   ·   network diagnostics"
     rb = draw.textbbox((0, 0), legend_right, font=f_footer)
     draw.text((W - PAD - (rb[2] - rb[0]), fy + 4), legend_right, font=f_footer, fill="#64748B")

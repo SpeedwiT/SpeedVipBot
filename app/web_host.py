@@ -199,6 +199,99 @@ class HostApplication:
                 }
             )
 
+        if m == "GET" and norm_path == "/webapp/speedtest":
+            from app.services.speedtest_render import SPEEDTEST_HTML
+
+            return (
+                200,
+                [("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-store")],
+                SPEEDTEST_HTML.encode("utf-8"),
+            )
+
+        if m == "GET" and norm_path == "/api/speedtest/ping":
+            return _json_reply({"ok": True})
+
+        if m == "GET" and norm_path == "/api/speedtest/down":
+            qs = parse_qs(query or "")
+            try:
+                req_bytes = int((qs.get("bytes") or ["6291456"])[0])
+            except ValueError:
+                req_bytes = 6_291_456
+            total = max(65_536, min(req_bytes, 8_388_608))
+            return (
+                200,
+                [("Content-Type", "application/octet-stream"), ("Cache-Control", "no-store")],
+                b"\x55" * total,
+            )
+
+        if m == "POST" and norm_path == "/api/speedtest/up":
+            return _json_reply({"bytes": len(body)})
+
+        if m == "POST" and norm_path == "/api/speedtest/report":
+            import asyncio as _asyncio
+            from datetime import datetime, timezone
+            from aiogram.types import BufferedInputFile
+            from app.services import checkhost as ch
+            from app.services.speedtest_render import SpeedtestReport, render_speedtest_png, verify_tg_init_data
+            from app.ui.buttons import Kb, green
+            from app.utils.text import esc
+
+            try:
+                payload = json.loads(body.decode("utf-8"))
+            except Exception:
+                return _json_reply({"ok": False, "error": "invalid_json"}, 400)
+            uid = verify_tg_init_data(str(payload.get("init_data") or ""), self.config.bot_token.get_secret_value())
+            if uid is None:
+                return _json_reply({"ok": False, "error": "forbidden"}, 403)
+            xff = (hdrs.get("x-forwarded-for") or "").split(",")[0].strip()
+            ip = xff or hdrs.get("x-real-ip") or remote
+            info = await ch.fetch_host_info(ip, "IP") if ip else {}
+            country_str = info.get("country") or "—"
+            cc = country_str.split("·", 1)[0].strip()[:2] if "·" in country_str else ""
+            try:
+                me = await self.bot.me()
+                brand_name = (me.first_name or "Speed iT").strip()
+                bot_handle = f"@{me.username}" if me.username else "@SpeediT_Bot"
+            except Exception:
+                brand_name, bot_handle = "Speed iT", "@SpeediT_Bot"
+            dl = round(float(payload.get("download_mbps") or 0), 1)
+            ul = round(float(payload.get("upload_mbps") or 0), 1)
+            ping = round(float(payload.get("ping_ms") or 0), 1)
+            jit = round(float(payload.get("jitter_ms") or 0), 1)
+            rep = SpeedtestReport(
+                title="Client Network Speedtest",
+                client_ip=ip,
+                isp_name=info.get("network_name") or "—",
+                country_cc=cc,
+                country_label=country_str,
+                download_mbps=dl,
+                upload_mbps=ul,
+                ping_ms=ping,
+                jitter_ms=jit,
+                timestamp_str=datetime.now(timezone.utc).strftime("%Y-%m-%d · %H:%M UTC"),
+                brand_name=brand_name,
+                bot_handle=bot_handle,
+                config_label="User Device · Live",
+            )
+            png_bytes = await _asyncio.to_thread(render_speedtest_png, rep)
+            req_host = host or hdrs.get("host", "")
+            kb = Kb().row(green("🔄 تست مجدد", web_app=f"https://{req_host}/webapp/speedtest")).markup() if req_host else None
+            caption = (
+                f"⚡️ <b>گزارش اسپید تست اینترنت شما</b>\n\n"
+                f"📥 دانلود: <b>{dl:.1f} Mbps</b>\n"
+                f"📤 آپلود: <b>{ul:.1f} Mbps</b>\n"
+                f"🏓 پینگ: <b>{ping:.1f} ms</b> · جیتر: <b>{jit:.1f} ms</b>\n"
+                f"🌐 آی‌پی فعلی: <code>{esc(ip or '—')}</code> ({esc(country_str)})\n\n"
+                f"🤖 <b>Bot:</b> {esc(bot_handle)}"
+            )
+            await self.bot.send_photo(
+                chat_id=uid,
+                photo=BufferedInputFile(png_bytes, filename="speedtest-report.png"),
+                caption=caption,
+                reply_markup=kb,
+            )
+            return _json_reply({"ok": True})
+
         if m in ("GET", "POST") and norm_path == "/cron/tick":
             if not self._valid_cron_secret(query, hdrs):
                 return _json_reply({"ok": False, "error": "forbidden"}, 403)

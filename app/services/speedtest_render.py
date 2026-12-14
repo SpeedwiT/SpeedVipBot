@@ -12,11 +12,46 @@ import hmac
 import io
 import json
 from dataclasses import dataclass
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlparse
 
 from PIL import Image, ImageDraw
 
-from app.services.checkhost_render import _draw_fixed_emblem, _draw_pill, _draw_rrect, _flag_icon, _font
+from app.services.checkhost_render import (
+    _clean_brand,
+    _draw_brand_text,
+    _draw_fixed_emblem,
+    _draw_pill,
+    _draw_rrect,
+    _flag_icon,
+    _font,
+)
+
+
+async def resolve_speedtest_url(app) -> str | None:
+    """Resolve the best live HTTPS `/webapp/speedtest` URL for both cPanel hosting and Linux."""
+    from app.services.settings import K
+
+    candidates: list[str] = []
+    if getattr(app.config, "webhook_base_url", None):
+        candidates.append(str(app.config.webhook_base_url))
+    site_url = str(await app.settings.get(K.SITE_URL) or "").strip()
+    if site_url:
+        candidates.append(site_url)
+    lic_srv = str(getattr(app.config, "license_server", "") or "").strip()
+    if lic_srv:
+        p = urlparse(lic_srv)
+        if p.scheme == "https" and p.netloc:
+            candidates.append(f"{p.scheme}://{p.netloc}")
+
+    for raw in candidates:
+        p = urlparse(raw.strip())
+        if p.scheme == "https" and p.netloc:
+            host_low = p.netloc.lower()
+            # Skip known dead tunnel domains
+            if host_low.endswith(".web.id") or host_low.endswith(".trycloudflare.com"):
+                continue
+            return f"https://{p.netloc}/webapp/speedtest"
+    return None
 
 
 def verify_tg_init_data(init_data: str, bot_token: str) -> int | None:
@@ -124,9 +159,7 @@ def render_speedtest_png(report: SpeedtestReport) -> bytes:
     draw.line([(0, HEADER_H - 1), (W, HEADER_H - 1)], fill="#D97706", width=2)
 
     _draw_fixed_emblem(draw, PAD, 20, size=40)
-    brand_title = (report.brand_name or "SPEED iT").strip().upper()[:24]
-    draw.text((PAD + 52, 22), brand_title, font=f_brand, fill="#FDE68A")
-    bt_w = draw.textbbox((0, 0), brand_title, font=f_brand)[2]
+    bt_w = _draw_brand_text(draw, (PAD + 52, 22), report.brand_name, 20, "#FDE68A", uppercase=True)
     draw.text((PAD + 52 + bt_w + 16, 27), "SPEEDTEST REPORT  ·  CLIENT NETWORK", font=f_sub, fill="#A8A29E")
 
     ts_b = draw.textbbox((0, 0), report.timestamp_str, font=f_sub)
@@ -256,7 +289,7 @@ def render_speedtest_png(report: SpeedtestReport) -> bytes:
     fy = H - FOOTER_H + 10
     draw.line([(PAD, fy - 8), (W - PAD, fy - 8)], fill="#CBD5E1", width=1)
     handle = report.bot_handle if report.bot_handle.startswith("@") else f"@{report.bot_handle}"
-    draw.text((PAD, fy + 4), f"{handle}  ·  {report.brand_name}", font=f_sub, fill="#334155")
+    _draw_brand_text(draw, (PAD, fy + 4), f"{handle}  ·  {_clean_brand(report.brand_name)}", 12, "#334155")
     r_txt = "Measured directly from user device internet   ·   Green = Optimal  |  Yellow = Moderate  |  Red = Poor"
     rb = draw.textbbox((0, 0), r_txt, font=f_sub)
     draw.text((W - PAD - (rb[2] - rb[0]), fy + 4), r_txt, font=f_sub, fill="#64748B")
@@ -264,3 +297,138 @@ def render_speedtest_png(report: SpeedtestReport) -> bytes:
     buf = io.BytesIO()
     img.convert("RGB").save(buf, format="PNG", optimize=True)
     return buf.getvalue()
+
+
+SPEEDTEST_HTML = """<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>اسپید تست</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root { --bg:#09090b; --card:#141210; --gold:#f59e0b; --gold2:#fde68a; --green:#10b981; --red:#ef4444; --txt:#fafaf9; --muted:#a8a29e; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,sans-serif; }
+  body { background:var(--bg); color:var(--txt); min-height:100vh; display:flex; align-items:center; justify-content:center; padding:18px; }
+  .wrap { width:100%; max-width:420px; background:var(--card); border:1px solid #78350f; border-radius:20px; padding:22px; box-shadow:0 20px 50px rgba(0,0,0,.6); }
+  .top { display:flex; align-items:center; justify-content:space-between; margin-bottom:18px; border-bottom:1px solid #292524; padding-bottom:12px; }
+  .brand { font-weight:800; font-size:17px; color:var(--gold2); letter-spacing:.5px; }
+  .badge { font-size:11px; padding:4px 10px; border-radius:999px; background:#1c1917; border:1px solid #78350f; color:var(--gold); }
+  .gauge { text-align:center; padding:18px 0; }
+  .speed { font-size:52px; font-weight:800; color:var(--gold2); line-height:1; }
+  .unit { font-size:13px; color:var(--muted); margin-top:6px; }
+  .phase { font-size:14px; color:var(--gold); margin-top:10px; min-height:20px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:16px 0; }
+  .box { background:#1c1917; border:1px solid #292524; border-radius:12px; padding:12px; text-align:center; }
+  .lbl { font-size:11px; color:var(--muted); margin-bottom:4px; }
+  .val { font-size:19px; font-weight:700; color:#fff; }
+  .btn { width:100%; padding:14px; border:0; border-radius:12px; background:linear-gradient(135deg,#f59e0b,#d97706); color:#111; font-weight:800; font-size:15px; cursor:pointer; }
+  .btn:disabled { opacity:.55; cursor:wait; }
+  .note { text-align:center; font-size:12px; color:var(--muted); margin-top:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="brand">⚡ اسپید تست</div>
+    <div class="badge" id="statusBadge">آماده تست</div>
+  </div>
+  <div class="gauge">
+    <div class="speed" id="mainSpeed">0.0</div>
+    <div class="unit" id="mainUnit">Mbps</div>
+    <div class="phase" id="phaseText">برای تست سرعت واقعی با نت خودتان دکمه زیر را بزنید</div>
+  </div>
+  <div class="grid">
+    <div class="box"><div class="lbl">دانلود (Download)</div><div class="val" id="dlVal">—</div></div>
+    <div class="box"><div class="lbl">آپلود (Upload)</div><div class="val" id="ulVal">—</div></div>
+    <div class="box"><div class="lbl">پینگ (Ping)</div><div class="val" id="pingVal">—</div></div>
+    <div class="box"><div class="lbl">جیتر (Jitter)</div><div class="val" id="jitVal">—</div></div>
+  </div>
+  <button class="btn" id="startBtn" onclick="runTest()">🚀 شروع اسپید تست</button>
+  <div class="note" id="noteText">پس از پایان تست، تصویر گزارش به‌صورت خودکار در چت ربات ارسال می‌شود.</div>
+</div>
+<script>
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+
+async function measurePing() {
+  const times = [];
+  for (let i = 0; i < 7; i++) {
+    const t0 = performance.now();
+    await fetch('/api/speedtest/ping?t=' + Date.now() + '_' + i, { cache: 'no-store' });
+    const dt = performance.now() - t0;
+    if (i > 0) times.push(dt);
+  }
+  const avg = times.reduce((a, b) => a + b, 0) / times.length;
+  let jit = 0;
+  for (let i = 1; i < times.length; i++) jit += Math.abs(times[i] - times[i - 1]);
+  jit = times.length > 1 ? jit / (times.length - 1) : 0;
+  return { ping: avg, jitter: jit };
+}
+
+async function measureDownload() {
+  const t0 = performance.now();
+  const resp = await fetch('/api/speedtest/down?bytes=6291456&t=' + Date.now(), { cache: 'no-store' });
+  const reader = resp.body.getReader();
+  let received = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.length;
+    const sec = Math.max((performance.now() - t0) / 1000, 0.05);
+    const mbps = (received * 8) / (sec * 1e6);
+    document.getElementById('mainSpeed').textContent = mbps.toFixed(1);
+    document.getElementById('dlVal').textContent = mbps.toFixed(1) + ' Mbps';
+  }
+  const sec = Math.max((performance.now() - t0) / 1000, 0.05);
+  return (received * 8) / (sec * 1e6);
+}
+
+async function measureUpload() {
+  const buf = new Uint8Array(2 * 1024 * 1024);
+  const t0 = performance.now();
+  await fetch('/api/speedtest/up?t=' + Date.now(), { method: 'POST', body: buf, cache: 'no-store' });
+  const sec = Math.max((performance.now() - t0) / 1000, 0.05);
+  return (buf.byteLength * 8) / (sec * 1e6);
+}
+
+async function runTest() {
+  const btn = document.getElementById('startBtn');
+  btn.disabled = true;
+  document.getElementById('statusBadge').textContent = 'در حال تست...';
+  try {
+    document.getElementById('phaseText').textContent = '🏓 در حال اندازه‌گیری پینگ و جیتر...';
+    const { ping, jitter } = await measurePing();
+    document.getElementById('pingVal').textContent = ping.toFixed(1) + ' ms';
+    document.getElementById('jitVal').textContent = jitter.toFixed(1) + ' ms';
+
+    document.getElementById('phaseText').textContent = '📥 در حال تست سرعت دانلود...';
+    const dl = await measureDownload();
+    document.getElementById('dlVal').textContent = dl.toFixed(1) + ' Mbps';
+
+    document.getElementById('phaseText').textContent = '📤 در حال تست سرعت آپلود...';
+    const ul = await measureUpload();
+    document.getElementById('ulVal').textContent = ul.toFixed(1) + ' Mbps';
+    document.getElementById('mainSpeed').textContent = dl.toFixed(1);
+
+    document.getElementById('phaseText').textContent = '🖼 در حال ارسال تصویر گزارش به ربات...';
+    const initData = (tg && tg.initData) ? tg.initData : '';
+    const r = await fetch('/api/speedtest/report', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ init_data: initData, download_mbps: dl, upload_mbps: ul, ping_ms: ping, jitter_ms: jitter })
+    });
+    if (!r.ok) throw new Error('report_failed');
+    document.getElementById('statusBadge').textContent = 'تکمیل شد ✅';
+    document.getElementById('phaseText').textContent = '✅ تصویر گزارش در چت ربات ارسال شد!';
+    if (tg) setTimeout(() => tg.close(), 1200);
+  } catch (e) {
+    document.getElementById('statusBadge').textContent = 'خطا ❌';
+    document.getElementById('phaseText').textContent = '❗️ خطا در اجرای تست. دوباره تلاش کنید.';
+  } finally {
+    btn.disabled = false;
+  }
+}
+</script>
+</body>
+</html>"""

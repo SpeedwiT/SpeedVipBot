@@ -28,6 +28,7 @@ ITEMS: tuple[tuple[str, str, str], ...] = (
     ("account", common.BTN_ACCOUNT, "account"),
     ("tutorials", common.BTN_TUTORIALS, "tutorials"),
     ("support", common.BTN_SUPPORT, "support"),
+    ("speedtest", "⚡️ اسپید تست", "speedtest"),
 )
 LABELS = {key: label for key, label, _ in ITEMS}
 ACTIONS = {action: key for key, _, action in ITEMS}

@@ -64,6 +64,7 @@ EMPTY = EmojiMap({}, None)
 STYLES = ("success", "primary", "danger")
 
 COLOR_SCHEMES: dict[str, tuple[str, dict[str, str | None]]] = {
+    "modern_clean": ("مدرن (منوی آبی/سبز + داخلی کلاسیک) ✨", {}),
     "default": ("استاندارد (آبی / سبز / قرمز)", {}),
     "all_blue": ("آبی یکدست 🔵", {"success": "primary", "primary": "primary", "danger": "primary"}),
     "all_green": ("سبز یکدست 🟢", {"success": "success", "primary": "success", "danger": "success"}),
@@ -71,6 +72,9 @@ COLOR_SCHEMES: dict[str, tuple[str, dict[str, str | None]]] = {
     "green_red": ("سبز و قرمز 🟢🔴", {"success": "success", "primary": "success", "danger": "danger"}),
     "classic": ("کلاسیک (بدون رنگ) ⚪️", {"success": None, "primary": None, "danger": None}),
 }
+
+_MAIN_MENU_GREEN_CB = {"m:tutorials:0", "m:botlic:0", "adm:home"}
+_MAIN_MENU_CORE_CB = {"m:buy:0", "m:services:0", "m:wallet:0", "m:support:0"}
 
 
 def normalize_label(text: str) -> str:
@@ -187,6 +191,11 @@ def apply_to_markup(
     markup = markup.model_copy(deep=True)
     scheme_map = COLOR_SCHEMES.get(color_scheme, ("", {}))[1]
     rows = markup.inline_keyboard if isinstance(markup, InlineKeyboardMarkup) else markup.keyboard
+    is_main_menu = False
+    if color_scheme == "modern_clean" and isinstance(markup, InlineKeyboardMarkup):
+        cbs = {getattr(b, "callback_data", None) or "" for r in rows for b in r}
+        is_main_menu = bool(cbs & _MAIN_MENU_CORE_CB) and not any("بازگشت" in b.text or "لغو" in b.text for r in rows for b in r)
+
     for row in rows:
         for btn in row:
             override = (theme or {}).get(normalize_label(btn.text)) if theme else None
@@ -205,6 +214,13 @@ def apply_to_markup(
                     btn.icon_custom_emoji_id = icon
             if not colored_buttons or color_scheme == "classic":
                 btn.style = None
+            elif color_scheme == "modern_clean" and isinstance(markup, InlineKeyboardMarkup):
+                if is_main_menu:
+                    cb = getattr(btn, "callback_data", None) or ""
+                    is_bottom = bool(getattr(btn, "url", None) or getattr(btn, "web_app", None) or cb in _MAIN_MENU_GREEN_CB)
+                    btn.style = "success" if is_bottom else "primary"
+                else:
+                    btn.style = None
             elif scheme_map and btn.style in scheme_map:
                 btn.style = scheme_map[btn.style]
             style = btn.style

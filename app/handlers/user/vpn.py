@@ -1371,8 +1371,11 @@ async def cb_service_view(
     if callback_data.action == "refresh":
         with contextlib.suppress(TelegramBadRequest):
             await call.answer(texts.REFRESHED if result is not None and result.info is not None else texts.REFRESH_FAILED)
-    site_url = str(await app.settings.get(K.SITE_URL) or "").strip()
-    st_url = f"{site_url.rstrip('/')}/webapp/speedtest" if site_url.startswith("https://") else None
+    from app.services import menu_items
+    from app.services.speedtest_render import resolve_speedtest_url
+
+    st_on = menu_items.is_on(await menu_items.disabled(app), "speedtest")
+    st_url = await resolve_speedtest_url(app) if st_on else None
     await render(call, app, _view_text(app, service, account, plan, result), keyboards.service_view(service, account, speedtest_url=st_url))
 
 
