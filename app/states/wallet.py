@@ -56,6 +56,11 @@ class FestivalForm(StatesGroup):
     range_end = State()
 
 
+class FirstOfferForm(StatesGroup):
+    title = State()
+    value = State()
+
+
 class ReferralForm(StatesGroup):
     percent = State()
 

@@ -105,6 +105,8 @@ async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> I
     site_on = botlicense.is_vendor(app) or bool(await app.settings.get(K.BOT_SITE_ENABLED))
     site_btn = button(common.BTN_OPEN_SITE, url=site_url) if (site_url and site_on) else None
     kb.row(bot_shop_btn, site_btn)
+    if site_url.startswith("https://"):
+        kb.row(green("⚡️ تست سرعت با نت من", web_app=f"{site_url.rstrip('/')}/webapp/speedtest"))
     if is_admin:
         kb.row(blue(common.BTN_ADMIN, AdminCB(section="home")))
     return kb.markup()

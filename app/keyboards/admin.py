@@ -377,9 +377,20 @@ def force_join_cancel() -> InlineKeyboardMarkup:
 # ---------------------------------------------------------------- theme
 
 
-def theme_home(rich_ui: bool = True, loading: bool = True) -> InlineKeyboardMarkup:
+def theme_home(
+    rich_ui: bool = True,
+    loading: bool = True,
+    colored_buttons: bool = True,
+    scheme_label: str = "استاندارد",
+) -> InlineKeyboardMarkup:
     return (
         Kb()
+        .row(
+            green("🎨 دکمه‌های رنگی: روشن ✅", ThemeCB(action="colors_toggle"))
+            if colored_buttons
+            else red("🎨 دکمه‌های رنگی: خاموش ❌", ThemeCB(action="colors_toggle"))
+        )
+        .row(blue(f"🖌 پالت رنگ: {scheme_label}", ThemeCB(action="scheme_menu")))
         .row(blue(t.BTN_THEME_BUTTONS, ThemeCB(action="groups")))
         .row(blue(t.BTN_THEME_QR, ThemeCB(action="qr")))
         .row(green(t.BTN_RICH_UI_ON, ThemeCB(action="rich_toggle")) if rich_ui else blue(t.BTN_RICH_UI_OFF, ThemeCB(action="rich_toggle")))

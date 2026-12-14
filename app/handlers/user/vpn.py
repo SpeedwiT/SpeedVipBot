@@ -146,9 +146,25 @@ async def _quote(session: AsyncSession, user_id: int, order: vpn.Order, app: App
 # ---------------------------------------------------------------- buy: categories and plans
 
 
-async def _show_categories(event: Message | CallbackQuery, app: App, session: AsyncSession) -> None:
+async def _show_categories(event: Message | CallbackQuery, app: App, session: AsyncSession, user_id: int | None = None) -> None:
+    from app.services import festival
+
     categories = await vpn.buy_categories(session)
     cfg = await vpn.custom_config(app)
+    uid = user_id or (event.from_user.id if event.from_user else None)
+    first_offer_label: str | None = None
+    first_cfg = await festival.get_first_vpn_offer(app)
+    if (
+        uid
+        and first_cfg.get("enabled")
+        and (int(first_cfg.get("percent") or 0) > 0 or int(first_cfg.get("amount") or 0) > 0)
+        and await festival.is_first_vpn_buyer(session, uid)
+    ):
+        pct = int(first_cfg.get("percent") or 0)
+        amt = int(first_cfg.get("amount") or 0)
+        badge = f"{pct}% تخفیف" if pct > 0 else f"{money(amt)} تخفیف"
+        first_offer_label = f"🎁 پیشنهاد ویژه اولین خرید ({badge})"
+
     if categories:
         if await app.settings.get(K.RICH_UI_ENABLED):
             rows = [
@@ -157,16 +173,53 @@ async def _show_categories(event: Message | CallbackQuery, app: App, session: As
             ]
             if cfg.enabled:
                 rows.append(["⚙️ ساخت پلن دلخواه", "✅ فعال"])
-            text = "\n\n".join([
+            parts = [
                 rich_ui.heading("🛒 خرید اشتراک VPN"),
                 rich_ui.grid_table(["🌍 دسته‌بندی", "📊 وضعیت"], rows),
-                rich_ui.quote("یک دسته‌بندی انتخاب کنید:"),
-            ])
+            ]
+            if first_offer_label:
+                parts.append(rich_ui.blockquote(f"{first_offer_label}\nاین تخفیف فقط یک‌بار روی اولین خرید VPN شما به‌صورت خودکار اعمال می‌شود."))
+            parts.append(rich_ui.quote("یک دسته‌بندی انتخاب کنید:"))
+            text = "\n\n".join(parts)
         else:
             text = texts.BUY_CATEGORIES
+            if first_offer_label:
+                text = f"{first_offer_label}\n(فقط یک‌بار برای اولین خرید VPN شما)\n\n{text}"
     else:
         text = texts.BUY_EMPTY_CUSTOM if cfg.enabled else texts.BUY_EMPTY
-    await render(event, app, text, keyboards.categories(categories, cfg.enabled))
+    await render(event, app, text, keyboards.categories(categories, cfg.enabled, first_offer_label=first_offer_label))
+
+
+@router.callback_query(VFlowCB.filter(F.action == "first_offer"))
+async def cb_first_offer_info(call: CallbackQuery, app: App, session: AsyncSession, user: User) -> None:
+    from app.services import festival
+    from app.ui.buttons import Kb, green, red
+
+    cfg = await festival.get_first_vpn_offer(app)
+    eligible = await festival.is_first_vpn_buyer(session, user.id)
+    if not cfg.get("enabled") or not eligible:
+        await _alert(call, "ℹ️ این پیشنهاد ویژه فقط برای اولین خرید VPN قابل استفاده است.")
+        await _show_categories(call, app, session, user.id)
+        return
+    title = str(cfg.get("title") or "🎁 پیشنهاد ویژه اولین خرید")
+    pct = int(cfg.get("percent") or 0)
+    amt = int(cfg.get("amount") or 0)
+    val_txt = f"{pct}% تخفیف" if pct > 0 else money(amt)
+    text = (
+        f"<b>{esc(title)}</b>\n\n"
+        f"💎 مقدار تخفیف: <b>{val_txt}</b>\n"
+        "📌 شرایط استفاده:\n"
+        "• این پیشنهاد ویژه مخصوص کاربران جدید است و <b>فقط یک‌بار</b> روی اولین خرید اشتراک VPN شما قابل استفاده می‌باشد.\n"
+        "• به محض انتخاب هر پلن VPN، تخفیف به‌صورت خودکار روی قیمت نهایی محاسبه و اعمال می‌شود.\n\n"
+        "برای استفاده، روی دکمه زیر بزنید و پلن دلخواه خود را انتخاب کنید 👇"
+    )
+    markup = (
+        Kb()
+        .row(green("🛒 مشاهده پلن‌ها و خرید با تخفیف", MenuCB(action="buy")))
+        .row(red(texts.BTN_BACK, MenuCB(action="home")))
+        .markup()
+    )
+    await render(call, app, text, markup)
 
 
 @router.callback_query(MenuCB.filter(F.action == "buy"))
@@ -1318,7 +1371,51 @@ async def cb_service_view(
     if callback_data.action == "refresh":
         with contextlib.suppress(TelegramBadRequest):
             await call.answer(texts.REFRESHED if result is not None and result.info is not None else texts.REFRESH_FAILED)
-    await render(call, app, _view_text(app, service, account, plan, result), keyboards.service_view(service, account))
+    site_url = str(await app.settings.get(K.SITE_URL) or "").strip()
+    st_url = f"{site_url.rstrip('/')}/webapp/speedtest" if site_url.startswith("https://") else None
+    await render(call, app, _view_text(app, service, account, plan, result), keyboards.service_view(service, account, speedtest_url=st_url))
+
+
+@router.callback_query(ServiceCB.filter((F.kind == "vpn") & (F.action == "pinghost")))
+async def cb_service_pinghost(
+    call: CallbackQuery, callback_data: ServiceCB, app: App, session: AsyncSession, user: User, bot: Bot
+) -> None:
+    owned = await _owned_service(call, session, user, callback_data.id)
+    if owned is None:
+        return
+    _, account = owned
+    from urllib.parse import urlparse
+    from app.db.models import Panel
+    from app.handlers.user.checkhost import _bot_identity, _caption, _kb
+    from app.services import checkhost as ch
+    from app.services.checkhost_render import render_report_png
+    from aiogram.types import BufferedInputFile
+
+    raw_host = ""
+    if account.panel_id:
+        panel = await session.get(Panel, account.panel_id)
+        if panel is not None and panel.base_url:
+            raw_host = urlparse(panel.base_url).hostname or ""
+    if not raw_host:
+        link = vpn.service_link(account)
+        if link:
+            raw_host = urlparse(link).hostname or ""
+    parsed = ch.extract_target(raw_host)
+    if parsed is None:
+        await _alert(call, "❗️ آدرس سرور برای این سرویس یافت نشد.")
+        return
+    await call.answer("🔄 در حال بررسی پینگ سرور...")
+    target, kind = parsed
+    brand_name, bot_handle = await _bot_identity(bot)
+    report, detail_lines, raw = await ch.run_check(app, target, kind, mode="ping", brand_name=brand_name, bot_handle=bot_handle)
+    png_bytes = await asyncio.to_thread(render_report_png, report)
+    token = await ch.save_session_cache(app, target, kind, raw["info"], detail_lines)
+    if call.message:
+        await call.message.reply_photo(
+            photo=BufferedInputFile(png_bytes, filename=f"checkhost-{target}.png"),
+            caption=_caption(report.probe_label, target, raw["info"], bot_handle),
+            reply_markup=_kb(token, "ping"),
+        )
 
 
 @router.callback_query(ServiceCB.filter((F.kind == "vpn") & (F.action == "qr")))

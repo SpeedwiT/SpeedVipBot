@@ -29,6 +29,9 @@ class K:
     WELCOME_TEXT = "welcome_text"
     MAINTENANCE = "maintenance"  # only admins can use the bot
     BUTTON_COLOR_MODE = "button_color_mode"  # native | emoji | both
+    COLORED_BUTTONS = "colored_buttons"  # global on/off toggle for Telegram colored buttons
+    COLOR_SCHEME = "color_scheme"  # default | all_blue | all_green | blue_green | green_red | classic
+    VPN_FIRST_OFFER = "vpn_first_offer"  # one-time special offer for new VPN buyers
     # Per-button overrides edited in the admin panel ("ظاهر دکمه‌ها"):
     # {normalized label: {"style": "success|primary|danger", "text": "...", "icon": "<custom emoji id>"}}
     BUTTON_THEME = "button_theme"
@@ -460,6 +463,9 @@ DEFAULTS: dict[str, Any] = {
     K.MONITOR_CARD_STYLE: "intel",
     K.KEYBOARD_MODE: "inline",
     K.KEYBOARD_PERSISTENT: False,  # collapsible by default, so users can hide the keyboard and type freely
+    K.COLORED_BUTTONS: True,
+    K.COLOR_SCHEME: "default",
+    K.VPN_FIRST_OFFER: {},
     K.MANAGED_HOSTING_ENABLED: False,
     K.MANAGED_CAPACITY: 0,
     K.MANAGED_IMAGE: "",

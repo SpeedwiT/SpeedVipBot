@@ -24,7 +24,7 @@ from app.filters import IsAdmin
 from app.keyboards import wallet as kb
 from app.keyboards.common import AdminCB
 from app.services import festival as fest_svc
-from app.states.wallet import DiscountForm, FestivalForm
+from app.states.wallet import DiscountForm, FestivalForm, FirstOfferForm
 from app.texts import common
 from app.texts import wallet as texts
 from app.ui.buttons import Kb, red
@@ -658,6 +658,120 @@ async def msg_festival_end(message: Message, app: App, state: FSMContext) -> Non
         cfg["enabled"] = True
     await fest_svc.save_festival(app, cfg)
     await _show_festival(message, app, "✅ بازه تاریخ جشنواره با موفقیت تنظیم شد.")
+
+
+# ---------------------------------------------------------------------------- First-time VPN Offer
+
+
+async def _show_first_offer(event: Event, app: App, note: str = "") -> None:
+    from app.ui.buttons import blue, green
+
+    cfg = await fest_svc.get_first_vpn_offer(app)
+    enabled = bool(cfg.get("enabled"))
+    title = str(cfg.get("title") or "🎁 پیشنهاد ویژه اولین خرید")
+    percent = int(cfg.get("percent") or 0)
+    amount = int(cfg.get("amount") or 0)
+    val_str = f"{percent}%" if percent > 0 else (money(amount) if amount > 0 else "تنظیم نشده")
+
+    text = (
+        f"🎁 <b>پیشنهاد ویژه کاربران جدید (اولین خرید VPN)</b>\n\n"
+        f"• وضعیت: <b>{'فعال ✅' if enabled else 'غیرفعال ⏸'}</b>\n"
+        f"• عنوان: <b>{esc(title)}</b>\n"
+        f"• مقدار تخفیف: <b>{val_str}</b>\n\n"
+        "ℹ️ این تخفیف فقط <b>یک‌بار</b> برای کاربرانی که هنوز هیچ خرید VPN انجام نداده‌اند اعمال می‌شود "
+        "و در منوی خرید VPN یک بخش ویژه و جداگانه با توضیحات به آن‌ها نمایش داده می‌شود."
+    )
+    markup = (
+        Kb()
+        .row(
+            red("⏸ غیرفعال‌سازی", kb.DiscountAdminCB(action="fo_toggle"))
+            if enabled
+            else green("▶️ فعال‌سازی پیشنهاد", kb.DiscountAdminCB(action="fo_toggle"))
+        )
+        .row(
+            blue("✏️ عنوان", kb.DiscountAdminCB(action="fo_title")),
+            blue("💰 مقدار تخفیف (٪ یا تومان)", kb.DiscountAdminCB(action="fo_val")),
+        )
+        .row(red(common.BTN_BACK, AdminCB(section="discounts")))
+        .markup()
+    )
+    await render(event, app, _with_note(note, text), markup)
+
+
+@router.callback_query(kb.DiscountAdminCB.filter(F.action == "first_offer"))
+async def cb_first_offer(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.clear()
+    await _show_first_offer(call, app)
+
+
+@router.callback_query(kb.DiscountAdminCB.filter(F.action == "fo_toggle"))
+async def cb_fo_toggle(call: CallbackQuery, app: App) -> None:
+    cfg = await fest_svc.get_first_vpn_offer(app)
+    if not cfg.get("enabled") and int(cfg.get("percent") or 0) <= 0 and int(cfg.get("amount") or 0) <= 0:
+        await call.answer("ابتدا مقدار تخفیف (٪ یا تومان) را تنظیم کنید.", show_alert=True)
+        return
+    cfg["enabled"] = not bool(cfg.get("enabled"))
+    await fest_svc.save_first_vpn_offer(app, cfg)
+    await _show_first_offer(call, app)
+
+
+@router.callback_query(kb.DiscountAdminCB.filter(F.action == "fo_title"))
+async def cb_fo_title(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.set_state(FirstOfferForm.title)
+    await render(
+        call, app,
+        "✏️ عنوان پیشنهاد ویژه اولین خرید را وارد کنید:\nمثال: <code>🎁 تخفیف خوش‌آمدگویی اولین خرید</code>",
+        Kb().cancel(kb.DiscountAdminCB(action="first_offer")).markup(),
+    )
+
+
+@router.message(FirstOfferForm.title, F.text, NOT_COMMAND)
+async def msg_fo_title(message: Message, app: App, state: FSMContext) -> None:
+    title = (message.text or "").strip()[:80]
+    if not title:
+        await render(message, app, "❗️ عنوان نمی‌تواند خالی باشد.", Kb().cancel(kb.DiscountAdminCB(action="first_offer")).markup())
+        return
+    await state.clear()
+    cfg = await fest_svc.get_first_vpn_offer(app)
+    cfg["title"] = title
+    await fest_svc.save_first_vpn_offer(app, cfg)
+    await _show_first_offer(message, app, "✅ عنوان پیشنهاد ذخیره شد.")
+
+
+@router.callback_query(kb.DiscountAdminCB.filter(F.action == "fo_val"))
+async def cb_fo_val(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.set_state(FirstOfferForm.value)
+    await render(
+        call, app,
+        "💰 مقدار تخفیف اولین خرید VPN را وارد کنید:\n\n"
+        "• برای <b>درصدی</b> علامت <code>%</code> بگذارید (مثلاً <code>30%</code>)\n"
+        "• برای <b>مبلغی (تومان)</b> عدد را بنویسید (مثلاً <code>50000</code>)",
+        Kb().cancel(kb.DiscountAdminCB(action="first_offer")).markup(),
+    )
+
+
+@router.message(FirstOfferForm.value, F.text, NOT_COMMAND)
+async def msg_fo_val(message: Message, app: App, state: FSMContext) -> None:
+    raw = to_en_digits((message.text or "").strip())
+    cfg = await fest_svc.get_first_vpn_offer(app)
+    if "%" in raw:
+        pct = parse_int(raw.replace("%", "").strip())
+        if pct is None or not (1 <= pct <= 100):
+            await render(message, app, "❗️ درصد تخفیف باید بین ۱ تا ۱۰۰ باشد.", Kb().cancel(kb.DiscountAdminCB(action="first_offer")).markup())
+            return
+        cfg["percent"] = pct
+        cfg["amount"] = 0
+    else:
+        amt = parse_int(raw)
+        if amt is None or amt < MIN_FIXED_AMOUNT:
+            await render(message, app, f"❗️ مبلغ تخفیف باید حداقل {money(MIN_FIXED_AMOUNT)} باشد.", Kb().cancel(kb.DiscountAdminCB(action="first_offer")).markup())
+            return
+        cfg["percent"] = 0
+        cfg["amount"] = amt
+    cfg["enabled"] = True
+    await state.clear()
+    await fest_svc.save_first_vpn_offer(app, cfg)
+    await _show_first_offer(message, app, "✅ مقدار تخفیف ذخیره و پیشنهاد فعال شد.")
 
 
 __all__ = ["router", "show_discounts"]

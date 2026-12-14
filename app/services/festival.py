@@ -7,7 +7,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.core.context import App
+from app.db.enums import ProductKind, ServiceStatus
+from app.db.models import Service
 from app.services.settings import K
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from app.utils.text import to_en_digits
 
 try:
@@ -143,3 +147,52 @@ def make_duration_festival(
         "starts_at": start.isoformat(),
         "ends_at": end.isoformat(),
     }
+
+
+# ------------------------------------------------------------------ First-time VPN buyer offer
+
+
+async def get_first_vpn_offer(app: App) -> dict[str, Any]:
+    raw = await app.settings.get(K.VPN_FIRST_OFFER)
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+async def save_first_vpn_offer(app: App, data: dict[str, Any]) -> None:
+    await app.settings.set(K.VPN_FIRST_OFFER, data)
+
+
+async def is_first_vpn_buyer(session: AsyncSession, user_id: int) -> bool:
+    """True iff the user has zero non-free, non-failed VPN services (one-time per user)."""
+    paid_count = (
+        await session.execute(
+            select(func.count())
+            .select_from(Service)
+            .where(
+                Service.user_id == user_id,
+                Service.kind == ProductKind.VPN.value,
+                Service.price > 0,
+                Service.status != ServiceStatus.FAILED.value,
+            )
+        )
+    ).scalar_one()
+    return int(paid_count or 0) == 0
+
+
+async def apply_first_vpn_offer(
+    app: App,
+    session: AsyncSession,
+    user_id: int,
+    base_price: int,
+) -> tuple[int, int, dict[str, Any] | None]:
+    """Return `(final_price, discount_amount, offer_cfg_or_none)` if user is eligible."""
+    if base_price <= 0:
+        return base_price, 0, None
+    cfg = await get_first_vpn_offer(app)
+    if not cfg.get("enabled"):
+        return base_price, 0, None
+    if not await is_first_vpn_buyer(session, user_id):
+        return base_price, 0, None
+    disc = compute_festival_discount(cfg, base_price)
+    if disc <= 0:
+        return base_price, 0, None
+    return max(0, base_price - disc), disc, cfg

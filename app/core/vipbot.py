@@ -83,7 +83,14 @@ def transform_method(bot: Bot, method: TelegramMethod[Any], style: UiStyle) -> T
     if "reply_markup" in fields:
         markup = getattr(method, "reply_markup", None)
         if markup is not None:
-            new_markup = apply_to_markup(markup, emojis, style.color_mode, style.theme)
+            new_markup = apply_to_markup(
+                markup,
+                emojis,
+                style.color_mode,
+                style.theme,
+                colored_buttons=style.colored_buttons,
+                color_scheme=style.color_scheme,
+            )
             if new_markup is not markup:
                 update["reply_markup"] = new_markup
 
@@ -164,7 +171,7 @@ class PremiumEmojiMiddleware(BaseRequestMiddleware):
             logger.exception("Could not load premium emoji settings")
             return await make_request(bot, method)
         if time.monotonic() < self._disabled_until:
-            style = UiStyle(EMPTY, style.color_mode, _without_icons(style.theme), rich_ui=style.rich_ui)
+            style = UiStyle(EMPTY, style.color_mode, _without_icons(style.theme), rich_ui=style.rich_ui, colored_buttons=style.colored_buttons, color_scheme=style.color_scheme)
         transformed = transform_method(bot, method, style)
         if transformed is method:
             return await make_request(bot, method)
@@ -184,7 +191,7 @@ class PremiumEmojiMiddleware(BaseRequestMiddleware):
             elif not converted_to_rich:
                 raise
             # Rich payload rejected by Telegram: retry with classic SendMessage / EditMessageText.
-            classic_style = UiStyle(style.emojis, style.color_mode, style.theme, rich_ui=False)
+            classic_style = UiStyle(style.emojis, style.color_mode, style.theme, rich_ui=False, colored_buttons=style.colored_buttons, color_scheme=style.color_scheme)
             classic = transform_method(bot, method, classic_style)
             try:
                 return await make_request(bot, classic)
@@ -225,7 +232,7 @@ class PremiumEmojiMiddleware(BaseRequestMiddleware):
             logger.warning("Premium emojis %s rejected by Telegram (%s); left out", bad, reason)
             theme = {k: v for k, v in style.theme.items() if str(v.get("icon") or "") not in unknown}
             retry = transform_method(
-                bot, method, UiStyle((await service.current()).emojis, style.color_mode, theme, rich_ui=style.rich_ui)
+                bot, method, UiStyle((await service.current()).emojis, style.color_mode, theme, rich_ui=style.rich_ui, colored_buttons=style.colored_buttons, color_scheme=style.color_scheme)
             )
             try:
                 response = await make_request(bot, retry)
@@ -240,7 +247,7 @@ class PremiumEmojiMiddleware(BaseRequestMiddleware):
         if suspect is not None:
             mapping = {k: v for k, v in current.emojis.mapping.items() if k != suspect}
             retry = transform_method(
-                bot, method, UiStyle(EmojiMap.build(mapping), style.color_mode, style.theme, rich_ui=style.rich_ui)
+                bot, method, UiStyle(EmojiMap.build(mapping), style.color_mode, style.theme, rich_ui=style.rich_ui, colored_buttons=style.colored_buttons, color_scheme=style.color_scheme)
             )
             if used_custom_ids(retry):
                 try:
@@ -254,7 +261,7 @@ class PremiumEmojiMiddleware(BaseRequestMiddleware):
                     return response
         # 3) this message with normal emojis
         plain = transform_method(
-            bot, method, UiStyle(EMPTY, style.color_mode, _without_icons(style.theme), rich_ui=style.rich_ui)
+            bot, method, UiStyle(EMPTY, style.color_mode, _without_icons(style.theme), rich_ui=style.rich_ui, colored_buttons=style.colored_buttons, color_scheme=style.color_scheme)
         )
         response = await make_request(bot, plain)
         self._plain_fallbacks += 1

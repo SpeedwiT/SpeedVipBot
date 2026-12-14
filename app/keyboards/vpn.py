@@ -75,8 +75,15 @@ def service_label(service: Service) -> str:
 # ---------------------------------------------------------------- buy
 
 
-def categories(items: Sequence[Category], custom_enabled: bool) -> InlineKeyboardMarkup:
+def categories(
+    items: Sequence[Category],
+    custom_enabled: bool,
+    *,
+    first_offer_label: str | None = None,
+) -> InlineKeyboardMarkup:
     kb = Kb()
+    if first_offer_label:
+        kb.row(green(first_offer_label, VFlowCB(action="first_offer")))
     for category in items:
         kb.row(blue(category_label(category), VCatCB(id=category.id)))
     if custom_enabled:
@@ -213,7 +220,7 @@ def test_categories(items: Sequence[Category]) -> InlineKeyboardMarkup:
 # ---------------------------------------------------------------- service view
 
 
-def service_view(service: Service, account: VpnAccount | None) -> InlineKeyboardMarkup:
+def service_view(service: Service, account: VpnAccount | None, *, speedtest_url: str | None = None) -> InlineKeyboardMarkup:
     from app.services.vpn import is_config_capable, service_link, share_links
 
     kb = Kb()
@@ -238,6 +245,11 @@ def service_view(service: Service, account: VpnAccount | None) -> InlineKeyboard
     if link or links:
         from app.texts import monitor as mon_texts
         kb.row(blue(mon_texts.BTN_USER_MONITOR, ServiceCB(kind="vpn", id=service.id, action="monitor")))
+    if link or links or (account is not None and account.panel_id):
+        kb.row(
+            green("⚡️ تست سرعت با نت من", web_app=speedtest_url) if speedtest_url else None,
+            blue("📡 بررسی پینگ سرور", ServiceCB(kind="vpn", id=service.id, action="pinghost")),
+        )
     if account is not None and not account.is_test and service.status in ("active", "expired"):
         kb.row(green(texts.BTN_RENEW, ServiceCB(kind="vpn", id=service.id, action="renew")))
     return kb.back(MenuCB(action="services"), texts.BTN_BACK).markup()

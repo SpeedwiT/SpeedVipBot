@@ -32,7 +32,7 @@ from app.states.admin import AdminShell
 from app.texts import admin as t
 from app.texts import common
 from app.ui.buttons import MAX_LABEL, Kb, Style, blue, button, green, red
-from app.ui.emoji import COLOR_MODES, STYLES
+from app.ui.emoji import COLOR_MODES, COLOR_SCHEMES, STYLES
 from app.ui.screen import render
 from app.utils.jalali import jdate
 from app.utils.text import esc, fit
@@ -94,6 +94,10 @@ async def show_theme_home(event: Message | CallbackQuery, app: App) -> None:
     rich_ui = bool(await app.settings.get(K.RICH_UI_ENABLED))
     loading = bool(await app.settings.get(K.BUTTON_LOADING_ENABLED))
     loading_emoji = str(await app.settings.get(K.BUTTON_LOADING_EMOJI) or "⏳")
+    raw_colored = await app.settings.get(K.COLORED_BUTTONS)
+    colored_buttons = True if raw_colored is None else bool(raw_colored)
+    scheme = str(await app.settings.get(K.COLOR_SCHEME) or "default")
+    scheme_label = COLOR_SCHEMES.get(scheme, COLOR_SCHEMES["default"])[0]
     text = t.THEME_HOME.format(
         total=len(theme.known_buttons()),
         custom=len(overrides),
@@ -102,7 +106,67 @@ async def show_theme_home(event: Message | CallbackQuery, app: App) -> None:
         rich_ui=t.ON if rich_ui else t.OFF,
         loading=f"{t.ON} ({loading_emoji})" if loading else t.OFF,
     )
-    await render(event, app, text, kb.theme_home(rich_ui=rich_ui, loading=loading))
+    text += (
+        f"\n\n🎨 <b>دکمه‌های رنگی کل ربات:</b> {'روشن ✅' if colored_buttons else 'خاموش ❌'}"
+        f"\n🖌 <b>پالت رنگ فعال:</b> {esc(scheme_label)}"
+    )
+    await render(
+        event,
+        app,
+        text,
+        kb.theme_home(
+            rich_ui=rich_ui,
+            loading=loading,
+            colored_buttons=colored_buttons,
+            scheme_label=scheme_label,
+        ),
+    )
+
+
+@router.callback_query(ThemeCB.filter(F.action == "colors_toggle"))
+async def theme_colors_toggle(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.clear()
+    raw = await app.settings.get(K.COLORED_BUTTONS)
+    cur = True if raw is None else bool(raw)
+    new_val = not cur
+    await app.settings.set(K.COLORED_BUTTONS, new_val)
+    await call.answer("🎨 دکمه‌های رنگی روشن شد ✅" if new_val else "🎨 دکمه‌های رنگی خاموش شد ❌")
+    await show_theme_home(call, app)
+
+
+@router.callback_query(ThemeCB.filter(F.action == "scheme_menu"))
+async def theme_scheme_menu(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.clear()
+    current = str(await app.settings.get(K.COLOR_SCHEME) or "default")
+    markup = Kb()
+    for key, (label, _) in COLOR_SCHEMES.items():
+        mark = " ✅" if key == current else ""
+        markup.row(
+            green(f"{label}{mark}", ThemeCB(action="scheme_set", key=key))
+            if key == current
+            else blue(f"{label}", ThemeCB(action="scheme_set", key=key))
+        )
+    markup.back(ThemeCB(action="home"))
+    await render(
+        call,
+        app,
+        "🖌 <b>انتخاب پالت رنگ دکمه‌های ربات</b>\n\n"
+        "با انتخاب هر پالت، رنگ تمام دکمه‌های ربات بلافاصله تغییر می‌کند:",
+        markup.markup(),
+    )
+
+
+@router.callback_query(ThemeCB.filter(F.action == "scheme_set"))
+async def theme_scheme_set(call: CallbackQuery, callback_data: ThemeCB, state: FSMContext, app: App) -> None:
+    await state.clear()
+    key = callback_data.key or "default"
+    if key not in COLOR_SCHEMES:
+        key = "default"
+    await app.settings.set(K.COLOR_SCHEME, key)
+    if key != "classic":
+        await app.settings.set(K.COLORED_BUTTONS, True)
+    await call.answer(f"🖌 پالت «{COLOR_SCHEMES[key][0]}» فعال شد")
+    await show_theme_home(call, app)
 
 
 @router.callback_query(AdminCB.filter(F.section == "theme"))

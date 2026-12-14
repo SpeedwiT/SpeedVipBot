@@ -116,6 +116,14 @@ async def quote_price(
         _, fest_disc, fest_cfg = await festival.apply_festival_price(app, base_price, kind=kind.value)
         if fest_cfg is not None and fest_disc > 0:
             fest_label = str(fest_cfg.get("title") or "جشنواره")
+        if kind == ProductKind.VPN:
+            _, first_disc, first_cfg = await festival.apply_first_vpn_offer(
+                app, session, user_id, max(0, base_price - fest_disc)
+            )
+            if first_cfg is not None and first_disc > 0:
+                fest_disc = min(base_price, fest_disc + first_disc)
+                first_title = str(first_cfg.get("title") or "اولین خرید")
+                fest_label = f"{fest_label} + {first_title}" if fest_label else first_title
 
     if not code:
         return Quote(base_price=base_price, discount_amount=fest_disc, code=fest_label if fest_disc > 0 else None)

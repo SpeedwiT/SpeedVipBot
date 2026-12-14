@@ -42,7 +42,7 @@ def get_routers() -> list[Router]:
     from app.handlers.admin import virtual as admin_virtual
     from app.handlers.admin import vpn as admin_vpn
     from app.handlers.admin import vps as admin_vps
-    from app.handlers.user import ai, botshop, domain, keyboard_mode, kyc, referral, reseller, start, support, tutorials, virtual, vpn, vps, wallet
+    from app.handlers.user import ai, botshop, checkhost, domain, keyboard_mode, kyc, referral, reseller, start, support, tutorials, virtual, vpn, vps, wallet
 
     return [
         botlicense.router,
@@ -98,5 +98,6 @@ def get_routers() -> list[Router]:
         ai.router,
         tutorials.router,
         start.router,
+        checkhost.router,
         fallback.router,
     ]

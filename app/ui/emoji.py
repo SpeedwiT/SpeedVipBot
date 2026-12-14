@@ -63,6 +63,15 @@ EMPTY = EmojiMap({}, None)
 
 STYLES = ("success", "primary", "danger")
 
+COLOR_SCHEMES: dict[str, tuple[str, dict[str, str | None]]] = {
+    "default": ("استاندارد (آبی / سبز / قرمز)", {}),
+    "all_blue": ("آبی یکدست 🔵", {"success": "primary", "primary": "primary", "danger": "primary"}),
+    "all_green": ("سبز یکدست 🟢", {"success": "success", "primary": "success", "danger": "success"}),
+    "blue_green": ("آبی و سبز 🔵🟢", {"success": "success", "primary": "primary", "danger": "primary"}),
+    "green_red": ("سبز و قرمز 🟢🔴", {"success": "success", "primary": "success", "danger": "danger"}),
+    "classic": ("کلاسیک (بدون رنگ) ⚪️", {"success": None, "primary": None, "danger": None}),
+}
+
 
 def normalize_label(text: str) -> str:
     """Button identity for theming: letters/digits/marks only (emojis, symbols and markers dropped)."""
@@ -85,10 +94,19 @@ class UiStyle:
     color_mode: str = "native"
     theme: dict[str, dict[str, Any]] = field(default_factory=dict)
     rich_ui: bool = False
+    colored_buttons: bool = True
+    color_scheme: str = "default"
 
     @property
     def is_noop(self) -> bool:
-        return not self.emojis and self.color_mode == "native" and not self.theme and not self.rich_ui
+        return (
+            not self.emojis
+            and self.color_mode == "native"
+            and not self.theme
+            and not self.rich_ui
+            and self.colored_buttons
+            and self.color_scheme == "default"
+        )
 
 
 def _strip_edge_emojis(text: str) -> str:
@@ -157,13 +175,17 @@ def apply_to_markup(
     emojis: EmojiMap,
     color_mode: str = "native",
     theme: dict[str, dict[str, Any]] | None = None,
+    *,
+    colored_buttons: bool = True,
+    color_scheme: str = "default",
 ) -> object:
     """Return a transformed deep copy of an inline/reply keyboard (other markups are returned as-is)."""
     if not isinstance(markup, (InlineKeyboardMarkup, ReplyKeyboardMarkup)):
         return markup
-    if not emojis and color_mode == "native" and not theme:
+    if not emojis and color_mode == "native" and not theme and colored_buttons and color_scheme == "default":
         return markup
     markup = markup.model_copy(deep=True)
+    scheme_map = COLOR_SCHEMES.get(color_scheme, ("", {}))[1]
     rows = markup.inline_keyboard if isinstance(markup, InlineKeyboardMarkup) else markup.keyboard
     for row in rows:
         for btn in row:
@@ -181,6 +203,10 @@ def apply_to_markup(
                 if icon:
                     btn.text = text
                     btn.icon_custom_emoji_id = icon
+            if not colored_buttons or color_scheme == "classic":
+                btn.style = None
+            elif scheme_map and btn.style in scheme_map:
+                btn.style = scheme_map[btn.style]
             style = btn.style
             if color_mode in ("emoji", "both") and style in COLOR_MARKERS:
                 marker = COLOR_MARKERS[style]

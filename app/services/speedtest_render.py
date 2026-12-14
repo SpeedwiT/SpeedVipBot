@@ -1,0 +1,266 @@
+"""Branded Speedtest report image renderer (Pillow).
+
+Matches the Black & Gold Check-Host theme: fixed twin-chevron speed crest,
+Outfit + Plus Jakarta Sans + IBM Plex Mono fonts, Green/Yellow/Red status system,
+full-color country flags, and automatic bot name & @username branding.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import io
+import json
+from dataclasses import dataclass
+from urllib.parse import parse_qsl
+
+from PIL import Image, ImageDraw
+
+from app.services.checkhost_render import _draw_fixed_emblem, _draw_pill, _draw_rrect, _flag_icon, _font
+
+
+def verify_tg_init_data(init_data: str, bot_token: str) -> int | None:
+    """Verify Telegram WebApp `initData` signature and return `user.id` or None."""
+    if not init_data or not bot_token:
+        return None
+    pairs = dict(parse_qsl(init_data, keep_blank_values=True))
+    received_hash = pairs.pop("hash", None)
+    if not received_hash:
+        return None
+    data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(pairs.items()))
+    secret_key = hmac.new(b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256).digest()
+    calc_hash = hmac.new(secret_key, data_check_string.encode("utf-8"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(calc_hash, received_hash):
+        return None
+    try:
+        user_obj = json.loads(pairs.get("user") or "{}")
+        uid = int(user_obj.get("id") or 0)
+        return uid if uid > 0 else None
+    except Exception:
+        return None
+
+
+@dataclass(slots=True)
+class SpeedtestReport:
+    title: str               # e.g. "Client Network Speedtest" or config title
+    client_ip: str           # e.g. "91.107.142.18"
+    isp_name: str            # e.g. "Hetzner Online GmbH" or "MCI (Hamrah-e Aval)"
+    country_cc: str          # 2-letter ISO code e.g. "DE", "IR"
+    country_label: str       # e.g. "DE · Germany"
+    download_mbps: float
+    upload_mbps: float
+    ping_ms: float
+    jitter_ms: float
+    timestamp_str: str
+    brand_name: str
+    bot_handle: str
+    config_label: str = "User Device · Live"
+
+
+def _grade(dl: float, ping: float) -> tuple[str, str, str, str]:
+    """Return `(grade_label, color_hex, pill_bg, pill_fg)` using Green/Yellow/Red."""
+    if dl >= 25.0 and ping < 120.0:
+        return "EXCELLENT", "#10B981", "#064E3B", "#6EE7B7"
+    if dl >= 8.0 and ping < 250.0:
+        return "MODERATE", "#F59E0B", "#78350F", "#FDE68A"
+    return "POOR", "#EF4444", "#7F1D1D", "#FCA5A5"
+
+
+def _draw_arc_gauge(
+    draw: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    r: int,
+    ratio: float,
+    color: str,
+    value_str: str,
+    unit_str: str,
+    f_val,
+    f_unit,
+) -> None:
+    ratio = max(0.0, min(1.0, ratio))
+    draw.arc((cx - r, cy - r, cx + r, cy + r), start=135, end=405, fill="#E2E8F0", width=14)
+    if ratio > 0:
+        end_ang = 135 + int(270 * ratio)
+        draw.arc((cx - r, cy - r, cx + r, cy + r), start=135, end=end_ang, fill=color, width=14)
+    vb = draw.textbbox((0, 0), value_str, font=f_val)
+    draw.text((cx - (vb[2] - vb[0]) // 2, cy - 22), value_str, font=f_val, fill="#0F172A")
+    ub = draw.textbbox((0, 0), unit_str, font=f_unit)
+    draw.text((cx - (ub[2] - ub[0]) // 2, cy + 16), unit_str, font=f_unit, fill="#64748B")
+
+
+def render_speedtest_png(report: SpeedtestReport) -> bytes:
+    """Render a high-resolution (1440x860) Black & Gold Speedtest report card to PNG bytes."""
+    W, H = 1440, 860
+    PAD = 36
+    HEADER_H = 228
+    FOOTER_H = 52
+
+    f_brand = _font("Outfit-Bold.ttf", 20, 700)
+    f_sub = _font("PlusJakartaSans.ttf", 12, 600)
+    f_title = _font("Outfit-Bold.ttf", 40, 700)
+    f_pill = _font("PlusJakartaSans.ttf", 12, 700)
+    f_card_lbl = _font("PlusJakartaSans.ttf", 11, 700)
+    f_card_val = _font("Outfit-Bold.ttf", 16, 700)
+    f_sec = _font("Outfit-Bold.ttf", 16, 700)
+    f_gauge_val = _font("Outfit-Bold.ttf", 36, 700)
+    f_gauge_unit = _font("IBMPlexMono-Bold.ttf", 14)
+    f_stat_big = _font("Outfit-Bold.ttf", 28, 700)
+    f_stat_sub = _font("PlusJakartaSans.ttf", 12, 500)
+    f_badge = _font("PlusJakartaSans.ttf", 13, 600)
+
+    img = Image.new("RGBA", (W, H), "#F1F5F9")
+    draw = ImageDraw.Draw(img)
+
+    # ------------------------------------------------------------ 1. Black & Gold Header
+    for y in range(HEADER_H):
+        t = y / max(HEADER_H - 1, 1)
+        r = int(9 + (24 - 9) * t)
+        g = int(9 + (20 - 9) * t)
+        b = int(11 + (15 - 11) * t)
+        draw.line([(0, y), (W, y)], fill=(r, g, b))
+
+    draw.rectangle((0, 0, W, 4), fill="#F59E0B")
+    draw.line([(0, HEADER_H - 1), (W, HEADER_H - 1)], fill="#D97706", width=2)
+
+    _draw_fixed_emblem(draw, PAD, 20, size=40)
+    brand_title = (report.brand_name or "SPEED iT").strip().upper()[:24]
+    draw.text((PAD + 52, 22), brand_title, font=f_brand, fill="#FDE68A")
+    bt_w = draw.textbbox((0, 0), brand_title, font=f_brand)[2]
+    draw.text((PAD + 52 + bt_w + 16, 27), "SPEEDTEST REPORT  ·  CLIENT NETWORK", font=f_sub, fill="#A8A29E")
+
+    ts_b = draw.textbbox((0, 0), report.timestamp_str, font=f_sub)
+    draw.text((W - PAD - (ts_b[2] - ts_b[0]), 27), report.timestamp_str, font=f_sub, fill="#D6D3D1")
+
+    draw.text((PAD, 78), report.title[:34], font=f_title, fill="#FFFFFF")
+
+    grade, g_col, g_bg, g_fg = _grade(report.download_mbps, report.ping_ms)
+    px, py = PAD, 148
+    px = _draw_pill(draw, px, py, "LIVE SPEEDTEST", f_pill, bg="#292524", fg="#FDE68A", border="#D97706") + 10
+    px = _draw_pill(draw, px, py, f"● {grade}", f_pill, bg=g_bg, fg=g_fg, border=g_col) + 10
+    if report.client_ip:
+        _draw_pill(draw, px, py, f"IP  {report.client_ip}", f_pill, bg="#1C1917", fg="#E7E5E4", border="#44403C")
+
+    # Right 2x2 Black & Gold info cards
+    cw1, cw2, ch = 310, 210, 64
+    gx2 = W - PAD - cw2
+    gx1 = gx2 - 14 - cw1
+    gy1, gy2 = 68, 68 + ch + 12
+
+    cards = [
+        (gx1, gy1, cw1, "ISP / OPERATOR", report.isp_name[:28] or "—", "#FEF3C7"),
+        (gx2, gy1, cw2, "QUALITY GRADE", grade, g_col),
+        (gx1, gy2, cw1, "EXIT LOCATION", report.country_label[:26] or "—", "#FEF3C7"),
+        (gx2, gy2, cw2, "SOURCE", report.config_label[:20], "#FDE68A"),
+    ]
+    for cx, cy, cw, lbl, val, vcol in cards:
+        _draw_rrect(draw, (cx, cy, cx + cw, cy + ch), radius=12, fill="#181512", outline="#78350F", width=1)
+        draw.text((cx + 14, cy + 11), lbl, font=f_card_lbl, fill="#A8A29E")
+        if lbl == "EXIT LOCATION":
+            flag_im = _flag_icon(report.country_cc, 22, 16)
+            if flag_im is not None:
+                img.alpha_composite(flag_im, (cx + 14, cy + 33))
+                draw.text((cx + 44, cy + 31), val, font=f_card_val, fill=vcol)
+                continue
+        draw.text((cx + 14, cy + 31), val, font=f_card_val, fill=vcol)
+
+    # ------------------------------------------------------------ 2. 3 Speed & Latency Bento Cards
+    by = HEADER_H + 22
+    gap = 20
+    card_w = (W - PAD * 2 - gap * 2) // 3
+    card_h = 330
+
+    # Card 1: Download
+    x1 = PAD
+    _draw_rrect(draw, (x1, by, x1 + card_w, by + card_h), radius=16, fill="#FFFFFF", outline="#E2E8F0", width=1)
+    draw.text((x1 + 24, by + 20), "DOWNLOAD SPEED", font=f_sec, fill="#0F172A")
+    dl_col = "#10B981" if report.download_mbps >= 25 else ("#F59E0B" if report.download_mbps >= 8 else "#EF4444")
+    _draw_arc_gauge(
+        draw, x1 + card_w // 2, by + 168, 84,
+        min(report.download_mbps / 150.0, 1.0), dl_col,
+        f"{report.download_mbps:.1f}", "Mbps", f_gauge_val, f_gauge_unit,
+    )
+    _draw_rrect(draw, (x1 + 24, by + 266, x1 + card_w - 24, by + 306), radius=10, fill="#F8FAFC", outline="#E2E8F0", width=1)
+    dl_status = "Fast (4K / Streaming Ready)" if report.download_mbps >= 25 else ("Moderate (HD Ready)" if report.download_mbps >= 8 else "Slow Connection")
+    sb = draw.textbbox((0, 0), dl_status, font=f_badge)
+    draw.text((x1 + (card_w - (sb[2] - sb[0])) // 2, by + 277), dl_status, font=f_badge, fill=dl_col)
+
+    # Card 2: Upload
+    x2 = x1 + card_w + gap
+    _draw_rrect(draw, (x2, by, x2 + card_w, by + card_h), radius=16, fill="#FFFFFF", outline="#E2E8F0", width=1)
+    draw.text((x2 + 24, by + 20), "UPLOAD SPEED", font=f_sec, fill="#0F172A")
+    ul_col = "#10B981" if report.upload_mbps >= 15 else ("#F59E0B" if report.upload_mbps >= 5 else "#EF4444")
+    _draw_arc_gauge(
+        draw, x2 + card_w // 2, by + 168, 84,
+        min(report.upload_mbps / 100.0, 1.0), ul_col,
+        f"{report.upload_mbps:.1f}", "Mbps", f_gauge_val, f_gauge_unit,
+    )
+    _draw_rrect(draw, (x2 + 24, by + 266, x2 + card_w - 24, by + 306), radius=10, fill="#F8FAFC", outline="#E2E8F0", width=1)
+    ul_status = "Optimal (Video & Calls)" if report.upload_mbps >= 15 else ("Moderate Upload" if report.upload_mbps >= 5 else "Limited Upload")
+    sb = draw.textbbox((0, 0), ul_status, font=f_badge)
+    draw.text((x2 + (card_w - (sb[2] - sb[0])) // 2, by + 277), ul_status, font=f_badge, fill=ul_col)
+
+    # Card 3: Ping & Jitter
+    x3 = x2 + card_w + gap
+    _draw_rrect(draw, (x3, by, x3 + card_w, by + card_h), radius=16, fill="#FFFFFF", outline="#E2E8F0", width=1)
+    draw.text((x3 + 24, by + 20), "LATENCY & STABILITY", font=f_sec, fill="#0F172A")
+
+    p_col = "#10B981" if report.ping_ms < 100 else ("#F59E0B" if report.ping_ms < 220 else "#EF4444")
+    j_col = "#10B981" if report.jitter_ms < 20 else ("#F59E0B" if report.jitter_ms < 60 else "#EF4444")
+
+    _draw_rrect(draw, (x3 + 24, by + 64, x3 + card_w - 24, by + 148), radius=12, fill="#F8FAFC", outline="#E2E8F0", width=1)
+    draw.text((x3 + 40, by + 76), "PING (ROUND-TRIP)", font=f_card_lbl, fill="#64748B")
+    draw.text((x3 + 40, by + 98), f"{report.ping_ms:.1f} ms", font=f_stat_big, fill=p_col)
+
+    _draw_rrect(draw, (x3 + 24, by + 162, x3 + card_w - 24, by + 246), radius=12, fill="#F8FAFC", outline="#E2E8F0", width=1)
+    draw.text((x3 + 40, by + 174), "JITTER (VARIATION)", font=f_card_lbl, fill="#64748B")
+    draw.text((x3 + 40, by + 196), f"{report.jitter_ms:.1f} ms", font=f_stat_big, fill=j_col)
+
+    # 3-color status pill bar at bottom of Card 3
+    _draw_rrect(draw, (x3 + 24, by + 266, x3 + card_w - 24, by + 306), radius=10, fill="#ECFDF5" if p_col == "#10B981" else ("#FFFBEB" if p_col == "#F59E0B" else "#FEF2F2"), outline=p_col, width=1)
+    st_lbl = "● OPTIMAL LATENCY" if p_col == "#10B981" else ("● MODERATE LATENCY" if p_col == "#F59E0B" else "● HIGH LATENCY")
+    sb = draw.textbbox((0, 0), st_lbl, font=f_badge)
+    draw.text((x3 + (card_w - (sb[2] - sb[0])) // 2, by + 277), st_lbl, font=f_badge, fill=p_col)
+
+    # ------------------------------------------------------------ 3. Readiness Strip
+    ry = by + card_h + 18
+    _draw_rrect(draw, (PAD, ry, W - PAD, ry + 186), radius=14, fill="#FFFFFF", outline="#E2E8F0", width=1)
+    draw.text((PAD + 24, ry + 18), "EXPERIENCE & READINESS", font=f_sec, fill="#0F172A")
+
+    # Green / Yellow / Red 3-segment visual bar
+    bar_x1, bar_x2 = PAD + 24, W - PAD - 24
+    bar_y = ry + 52
+    seg_w = (bar_x2 - bar_x1 - 16) // 3
+    _draw_rrect(draw, (bar_x1, bar_y, bar_x1 + seg_w, bar_y + 10), radius=5, fill="#10B981")
+    _draw_rrect(draw, (bar_x1 + seg_w + 8, bar_y, bar_x1 + seg_w * 2 + 8, bar_y + 10), radius=5, fill="#F59E0B")
+    _draw_rrect(draw, (bar_x1 + seg_w * 2 + 16, bar_y, bar_x2, bar_y + 10), radius=5, fill="#EF4444")
+
+    # 4 readiness cards
+    r_gap = 16
+    r_w = (W - PAD * 2 - 48 - r_gap * 3) // 4
+    r_y = ry + 80
+    items = [
+        ("WEB & TELEGRAM", "Instant" if report.ping_ms < 180 else "Moderate", "#10B981" if report.ping_ms < 180 else "#F59E0B"),
+        ("4K STREAMING", "Smooth" if report.download_mbps >= 25 else ("HD Only" if report.download_mbps >= 8 else "Buffering"), dl_col),
+        ("GAMING / VOIP", "Low Lag" if report.ping_ms < 100 and report.jitter_ms < 25 else ("Playable" if report.ping_ms < 180 else "High Ping"), p_col),
+        ("LARGE FILES", f"~{report.download_mbps / 8:.1f} MB/s", dl_col),
+    ]
+    for idx, (lbl, val, col) in enumerate(items):
+        rx = PAD + 24 + idx * (r_w + r_gap)
+        _draw_rrect(draw, (rx, r_y, rx + r_w, r_y + 82), radius=10, fill="#F8FAFC", outline="#E2E8F0", width=1)
+        draw.ellipse((rx + 14, r_y + 17, rx + 22, r_y + 25), fill=col)
+        draw.text((rx + 30, r_y + 14), lbl, font=f_card_lbl, fill="#64748B")
+        draw.text((rx + 14, r_y + 40), val, font=_font("Outfit-Bold.ttf", 20, 700), fill="#0F172A")
+
+    # ------------------------------------------------------------ 4. Footer
+    fy = H - FOOTER_H + 10
+    draw.line([(PAD, fy - 8), (W - PAD, fy - 8)], fill="#CBD5E1", width=1)
+    handle = report.bot_handle if report.bot_handle.startswith("@") else f"@{report.bot_handle}"
+    draw.text((PAD, fy + 4), f"{handle}  ·  {report.brand_name}", font=f_sub, fill="#334155")
+    r_txt = "Measured directly from user device internet   ·   Green = Optimal  |  Yellow = Moderate  |  Red = Poor"
+    rb = draw.textbbox((0, 0), r_txt, font=f_sub)
+    draw.text((W - PAD - (rb[2] - rb[0]), fy + 4), r_txt, font=f_sub, fill="#64748B")
+
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, format="PNG", optimize=True)
+    return buf.getvalue()

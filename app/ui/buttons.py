@@ -41,11 +41,12 @@ def button(
     style: Style | None = Style.BLUE,
     url: str | None = None,
     copy_text: str | None = None,
+    web_app: str | None = None,
     icon_custom_emoji_id: str | None = None,
 ) -> InlineKeyboardButton:
-    """One inline button. Exactly one of `callback`, `url` or `copy_text` must be given."""
-    if sum(x is not None for x in (callback, url, copy_text)) != 1:
-        raise ValueError("button() needs exactly one of callback, url, copy_text")
+    """One inline button. Exactly one of `callback`, `url`, `copy_text` or `web_app` must be given."""
+    if sum(x is not None for x in (callback, url, copy_text, web_app)) != 1:
+        raise ValueError("button() needs exactly one of callback, url, copy_text, web_app")
     kwargs: dict = {"text": fit(text, MAX_LABEL)}
     if style is not None:
         kwargs["style"] = style.value
@@ -55,6 +56,10 @@ def button(
         kwargs["callback_data"] = callback.pack() if isinstance(callback, CallbackData) else callback
     elif url is not None:
         kwargs["url"] = url
+    elif web_app is not None:
+        from aiogram.types import WebAppInfo
+
+        kwargs["web_app"] = WebAppInfo(url=web_app)
     else:
         from aiogram.types import CopyTextButton
 

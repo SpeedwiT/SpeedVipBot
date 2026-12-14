@@ -12,7 +12,7 @@ from web.core.config import get_settings
 from app.db.base import Base
 from web.db.session import Session, engine
 from app.db.models import WebIdentity
-from web.routers import account, admin, auth, checkout, domain, kara_api, pages, prefs, support
+from web.routers import account, admin, auth, checkout, domain, kara_api, pages, prefs, speedtest, support
 
 settings = get_settings()
 
@@ -65,7 +65,7 @@ app.mount("/static", StaticFiles(directory="web/static"), name="static")
 # Paths that stay reachable even when the website add-on is not licensed.
 # `/api` is the KARA mobile app's JSON API: the app is a separate product from the website
 # add-on, so a customer whose bot has no website license must still be able to use the app.
-_LICENSE_EXEMPT = ("/static", "/healthz", "/license", "/lang/", "/theme/")
+_LICENSE_EXEMPT = ("/static", "/healthz", "/license", "/lang/", "/theme/", "/webapp/")
 
 
 def _license_exempt(path: str) -> bool:
@@ -118,6 +118,7 @@ app.include_router(domain.router, dependencies=[Depends(load_context)])
 app.include_router(support.router, dependencies=[Depends(load_context)])
 # The KARA mobile app's JSON API (mounted at /api).
 app.include_router(kara_api.router)
+app.include_router(speedtest.router)
 app.include_router(admin.router, dependencies=[Depends(load_context)])
 
 

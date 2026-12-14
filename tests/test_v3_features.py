@@ -11,14 +11,17 @@ from sqlalchemy import select
 
 from app.bot_setup import create_bot, create_dispatcher
 from app.core.context import build_app
-from app.db.enums import ProductKind, ServiceStatus
-from app.db.models import Admin, Service
+from app.db.enums import InvoiceKind, InvoiceStatus, PaymentMethod, ProductKind, ServiceStatus
+from app.db.models import Admin, Invoice, Service
+from app.keyboards.admin import ThemeCB
 from app.keyboards.botlicense import VdCB
 from app.keyboards.common import MenuCB, ServiceCB
 from app.services import botlicense as bl
 from app.services import festival, purchase, relay
 from app.services.settings import K
 from app.texts import common
+from app.ui.buttons import Kb, blue, green, red
+from app.ui.emoji import EMPTY, apply_to_markup
 from tests.conftest import TEST_SIGNING_KEY
 from tests.factories import make_user
 from tests.tg import TEXT_METHODS, MockSession, TgClient, msg_text
@@ -235,3 +238,88 @@ async def test_creator_relay_approve_has_no_customer_install_buttons(app, tg, se
     assert not any("دریافت فایل نصبی هاست" in lbl for lbl in labels)
     assert not any("راهنمای نصب هاست" in lbl for lbl in labels)
     assert any("کپی کد لایسنس" in lbl for lbl in labels)
+
+
+# ------------------------------------------------------------------ 5. Colored buttons toggle & schemes
+
+
+def test_colored_buttons_toggle_and_schemes():
+    mk = Kb().row(green("تایید", "ok"), blue("جزئیات", "det"), red("بازگشت", "back")).markup()
+
+    # Default keeps styles
+    m_def = apply_to_markup(mk, EMPTY, colored_buttons=True, color_scheme="default")
+    styles = [b.style for b in m_def.inline_keyboard[0]]
+    assert styles == ["success", "primary", "danger"]
+
+    # Toggle OFF clears all button styles
+    m_off = apply_to_markup(mk, EMPTY, colored_buttons=False, color_scheme="default")
+    assert [b.style for b in m_off.inline_keyboard[0]] == [None, None, None]
+
+    # All blue scheme
+    m_blue = apply_to_markup(mk, EMPTY, colored_buttons=True, color_scheme="all_blue")
+    assert [b.style for b in m_blue.inline_keyboard[0]] == ["primary", "primary", "primary"]
+
+    # All green scheme
+    m_green = apply_to_markup(mk, EMPTY, colored_buttons=True, color_scheme="all_green")
+    assert [b.style for b in m_green.inline_keyboard[0]] == ["success", "success", "success"]
+
+
+async def test_admin_theme_colors_toggle_and_scheme(app, tg, session):
+    await make_user(session, ADMIN_ID, balance=0)
+    await session.commit()
+
+    admin_tg = tg.as_user(ADMIN_ID, first_name="Admin", username="boss")
+    await admin_tg.send("/start")
+    await admin_tg.click_data(ThemeCB(action="home").pack())
+    assert "دکمه‌های رنگی کل ربات" in admin_tg.screen().text
+
+    await admin_tg.click_data(ThemeCB(action="colors_toggle").pack())
+    assert await app.settings.get(K.COLORED_BUTTONS) is False
+
+    await admin_tg.click_data(ThemeCB(action="scheme_set", key="all_blue").pack())
+    assert await app.settings.get(K.COLOR_SCHEME) == "all_blue"
+    assert await app.settings.get(K.COLORED_BUTTONS) is True
+
+
+# ------------------------------------------------------------------ 6. First-time VPN buyer special offer
+
+
+async def test_first_vpn_offer_one_time_only(app, session):
+    uid = USER_ID + 50
+    await make_user(session, uid, balance=500_000)
+    await session.commit()
+
+    await festival.save_first_vpn_offer(
+        app, {"enabled": True, "title": "🎁 هدیه اولین خرید", "percent": 30, "amount": 0}
+    )
+
+    # First-time buyer gets 30% off VPN
+    q1 = await purchase.quote_price(
+        session, user_id=uid, kind=ProductKind.VPN, base_price=100_000, code=None, app=app
+    )
+    assert q1.discount_amount == 30_000
+    assert q1.final_price == 70_000
+
+    # Non-VPN product does NOT get the VPN first-purchase offer
+    q_vps = await purchase.quote_price(
+        session, user_id=uid, kind=ProductKind.VPS, base_price=100_000, code=None, app=app
+    )
+    assert q_vps.discount_amount == 0
+
+    # After 1 paid VPN service, offer is no longer applied
+    session.add(
+        Service(
+            user_id=uid,
+            kind=ProductKind.VPN.value,
+            title="VPN 1",
+            price=70_000,
+            status=ServiceStatus.ACTIVE.value,
+        )
+    )
+    await session.commit()
+
+    q2 = await purchase.quote_price(
+        session, user_id=uid, kind=ProductKind.VPN, base_price=100_000, code=None, app=app
+    )
+    assert q2.discount_amount == 0
+    assert q2.final_price == 100_000
