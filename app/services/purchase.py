@@ -99,17 +99,35 @@ async def _check_code(
 
 
 async def quote_price(
-    session: AsyncSession, *, user_id: int, kind: ProductKind, base_price: int, code: str | None = None
+    session: AsyncSession,
+    *,
+    user_id: int,
+    kind: ProductKind,
+    base_price: int,
+    code: str | None = None,
+    app: App | None = None,
 ) -> Quote:
-    """Price for the user, with an optional discount code (raises DiscountError if the code is invalid)."""
+    """Price for the user, applying active timed festival discount and/or discount code."""
+    fest_disc = 0
+    fest_label: str | None = None
+    if app is not None:
+        from app.services import festival
+
+        _, fest_disc, fest_cfg = await festival.apply_festival_price(app, base_price, kind=kind.value)
+        if fest_cfg is not None and fest_disc > 0:
+            fest_label = str(fest_cfg.get("title") or "جشنواره")
+
     if not code:
-        return Quote(base_price=base_price)
+        return Quote(base_price=base_price, discount_amount=fest_disc, code=fest_label if fest_disc > 0 else None)
+
     normalized = code.strip().upper()
     found = (await session.execute(select(DiscountCode).where(DiscountCode.code == normalized))).scalar_one_or_none()
     checked = await _check_code(session, found, user_id=user_id, kind=kind)
+    code_disc = _discount_value(checked, max(0, base_price - fest_disc))
+    total_disc = min(base_price, fest_disc + code_disc)
     return Quote(
         base_price=base_price,
-        discount_amount=_discount_value(checked, base_price),
+        discount_amount=total_disc,
         discount_code_id=checked.id,
         code=checked.code,
     )

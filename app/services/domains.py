@@ -440,7 +440,7 @@ async def create_order(
     if existing is not None:
         raise DomainStateError("duplicate", existing)
     quote = await purchase.quote_price(
-        session, user_id=user_id, kind=ProductKind.DOMAIN, base_price=order_price(tld, years), code=code
+        session, user_id=user_id, kind=ProductKind.DOMAIN, base_price=order_price(tld, years), code=code, app=app
     )
     display = to_unicode(domain)
     # checkout() inserts the invoice before charging; the savepoint drops it if the balance is too low.
@@ -687,7 +687,7 @@ async def renew_domain(
     if tld is None:
         raise DomainStateError("no_price", service)
     quote = await purchase.quote_price(
-        session, user_id=user_id, kind=ProductKind.DOMAIN, base_price=tld.renew_price * years, code=code
+        session, user_id=user_id, kind=ProductKind.DOMAIN, base_price=tld.renew_price * years, code=code, app=app
     )
     async with session.begin_nested():
         result = await purchase.checkout(

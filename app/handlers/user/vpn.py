@@ -127,16 +127,19 @@ def _price_block(quote: Quote) -> str:
     return texts.PRICE.format(price=money(quote.base_price))
 
 
-async def _quote(session: AsyncSession, user_id: int, order: vpn.Order) -> tuple[Quote, str]:
-    """Price of the order with its discount code; an invalid code is dropped (error text returned)."""
-    if order.code and order.base_price > 0:
+async def _quote(session: AsyncSession, user_id: int, order: vpn.Order, app: App | None = None) -> tuple[Quote, str]:
+    """Price of the order with festival/discount code; an invalid code is dropped (error text returned)."""
+    if order.base_price > 0:
         try:
             quote = await purchase.quote_price(
-                session, user_id=user_id, kind=ProductKind.VPN, base_price=order.base_price, code=order.code
+                session, user_id=user_id, kind=ProductKind.VPN, base_price=order.base_price, code=order.code, app=app
             )
             return quote, ""
         except DiscountError as exc:
-            return Quote(base_price=order.base_price), common.DISCOUNT_ERRORS.get(exc.reason, common.ERROR)
+            quote = await purchase.quote_price(
+                session, user_id=user_id, kind=ProductKind.VPN, base_price=order.base_price, code=None, app=app
+            )
+            return quote, common.DISCOUNT_ERRORS.get(exc.reason, common.ERROR)
     return Quote(base_price=order.base_price), ""
 
 
@@ -255,7 +258,7 @@ async def _show_details(
     assert product is not None
     data = await state.get_data()
     code = data.get("code") if data.get("code_for") == f"p{product_id}" else None
-    quote, error = await _quote(session, user.id, replace(order, code=code))
+    quote, error = await _quote(session, user.id, replace(order, code=code), app)
     if error:
         await state.update_data(code=None, code_for=None)
         notice = error
@@ -332,7 +335,7 @@ async def msg_discount(
         return
     try:
         quote = await purchase.quote_price(
-            session, user_id=user.id, kind=ProductKind.VPN, base_price=order.base_price, code=message.text.strip()[:64]
+            session, user_id=user.id, kind=ProductKind.VPN, base_price=order.base_price, code=message.text.strip()[:64], app=app
         )
     except DiscountError as exc:
         error = common.DISCOUNT_ERRORS.get(exc.reason, common.ERROR)
@@ -576,7 +579,7 @@ async def _show_confirm(
         await state.clear()
         await render(event, app, texts.ORDER_EXPIRED, keyboards.back_only(MenuCB(action="buy")))
         return
-    quote, error = await _quote(session, user.id, order)
+    quote, error = await _quote(session, user.id, order, app)
     if error:
         data["code"] = None
         notice = error
@@ -716,7 +719,7 @@ async def _pay_purchase(
             if recipient is None or recipient.id == user.id or recipient.is_banned:
                 raise vpn.OrderError(texts.GIFT_BANNED_RECIPIENT if (recipient and recipient.is_banned) else texts.GIFT_RECIPIENT_NOT_FOUND)
         quote = await purchase.quote_price(
-            session, user_id=user.id, kind=ProductKind.VPN, base_price=order.base_price, code=order.code
+            session, user_id=user.id, kind=ProductKind.VPN, base_price=order.base_price, code=order.code, app=app
         )
         placed = await vpn.place_order(app, session, user_id=user.id, order=order, quote=quote)
     except vpn.OrderError as exc:
@@ -854,7 +857,7 @@ async def _pay_renewal(
     try:
         order = await vpn.load_order(app, session, user.id, data)
         quote = await purchase.quote_price(
-            session, user_id=user.id, kind=ProductKind.VPN, base_price=order.base_price, code=order.code
+            session, user_id=user.id, kind=ProductKind.VPN, base_price=order.base_price, code=order.code, app=app
         )
         async with session.begin_nested():  # nothing is written if the wallet is short
             result = await purchase.checkout(

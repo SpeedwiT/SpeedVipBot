@@ -193,14 +193,14 @@ def _code_for(data: dict, product_id: int) -> str | None:
     return entry.get("code") if entry.get("id") == product_id else None
 
 
-async def _quote(session: AsyncSession, state: FSMContext, user: User, product: Product) -> Quote:
+async def _quote(session: AsyncSession, state: FSMContext, user: User, product: Product, app: App | None = None) -> Quote:
     code = _code_for(await state.get_data(), product.id)
     if code:
         try:
-            return await quote_price(session, user_id=user.id, kind=vs.KIND, base_price=product.price, code=code)
+            return await quote_price(session, user_id=user.id, kind=vs.KIND, base_price=product.price, code=code, app=app)
         except DiscountError:
             await state.update_data(vs_code=None)
-    return Quote(base_price=product.price)
+    return await quote_price(session, user_id=user.id, kind=vs.KIND, base_price=product.price, code=None, app=app)
 
 
 def _days(days: int) -> str:
@@ -216,7 +216,7 @@ def _stock(product: Product) -> str:
 async def _show_product(
     event: Event, app: App, session: AsyncSession, state: FSMContext, user: User, product: Product, note: str = ""
 ) -> None:
-    quote = await _quote(session, state, user, product)
+    quote = await _quote(session, state, user, product, app)
     discount = ""
     if quote.discount_amount:
         applied = common.DISCOUNT_APPLIED.format(code=esc(quote.code), amount=money(quote.discount_amount))
@@ -280,7 +280,7 @@ async def msg_discount(message: Message, app: App, session: AsyncSession, state:
         await render(message, app, f"{common.SEND_TEXT}\n\n{common.ENTER_DISCOUNT}", cancel)
         return
     try:
-        quote = await quote_price(session, user_id=user.id, kind=vs.KIND, base_price=product.price, code=message.text[:64])
+        quote = await quote_price(session, user_id=user.id, kind=vs.KIND, base_price=product.price, code=message.text[:64], app=app)
     except DiscountError as exc:
         error = common.DISCOUNT_ERRORS.get(exc.reason, common.DISCOUNT_ERRORS["not_found"])
         await render(message, app, f"{error}\n\n{common.ENTER_DISCOUNT}", cancel)
@@ -296,7 +296,7 @@ async def msg_discount(message: Message, app: App, session: AsyncSession, state:
 async def _show_confirm(
     event: Event, app: App, session: AsyncSession, state: FSMContext, user: User, product: Product, value: str | None
 ) -> None:
-    quote = await _quote(session, state, user, product)
+    quote = await _quote(session, state, user, product, app)
     text = t.CONFIRM.format(
         title=esc(product.title),
         input_line=t.CONFIRM_INPUT_LINE.format(value=esc(value)) if value else "",
@@ -378,7 +378,7 @@ async def _pay(
     value = pending.get("input") if vs.input_prompt(product) else None
     code = _code_for(await state.get_data(), product.id)
     try:
-        quote = await quote_price(session, user_id=user.id, kind=vs.KIND, base_price=product.price, code=code)
+        quote = await quote_price(session, user_id=user.id, kind=vs.KIND, base_price=product.price, code=code, app=app)
         service, result = await vs.place_order(
             session, app, user_id=user.id, product_id=product.id, quote=quote, customer_input=value
         )

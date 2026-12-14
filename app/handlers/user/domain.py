@@ -267,14 +267,16 @@ async def _render_details(
 ) -> None:
     years = int(data["dom_years"])
     base = domains.order_price(tld, years)
-    quote = Quote(base_price=base)
     code = data.get("dom_code")
     if code:
         try:
-            quote = await quote_price(session, user_id=user.id, kind=ProductKind.DOMAIN, base_price=base, code=code)
+            quote = await quote_price(session, user_id=user.id, kind=ProductKind.DOMAIN, base_price=base, code=code, app=app)
         except DiscountError as exc:  # the code became invalid meanwhile
             await state.update_data(dom_code=None)
             notice = f"{_discount_error(exc.reason)}\n\n"
+            quote = await quote_price(session, user_id=user.id, kind=ProductKind.DOMAIN, base_price=base, code=None, app=app)
+    else:
+        quote = await quote_price(session, user_id=user.id, kind=ProductKind.DOMAIN, base_price=base, code=None, app=app)
     discount = (
         texts.DISCOUNT_LINE.format(code=esc(quote.code), amount=money(quote.discount_amount))
         if quote.discount_amount
@@ -335,7 +337,7 @@ async def discount_input(message: Message, state: FSMContext, app: App, session:
     base = domains.order_price(tld, int(data["dom_years"]))
     try:
         quote = await quote_price(
-            session, user_id=user.id, kind=ProductKind.DOMAIN, base_price=base, code=message.text.strip()
+            session, user_id=user.id, kind=ProductKind.DOMAIN, base_price=base, code=message.text.strip(), app=app
         )
     except DiscountError as exc:
         text = f"{_discount_error(exc.reason)}\n\n{common.ENTER_DISCOUNT}"
@@ -726,13 +728,15 @@ async def _render_renew_details(
     data = await state.get_data()
     code = data.get("dom_rn_code") if data.get("dom_rn_svc") == service.id else None
     base = tld.renew_price * years
-    quote = Quote(base_price=base)
     if code:
         try:
-            quote = await quote_price(session, user_id=user.id, kind=ProductKind.DOMAIN, base_price=base, code=code)
+            quote = await quote_price(session, user_id=user.id, kind=ProductKind.DOMAIN, base_price=base, code=code, app=app)
         except DiscountError as exc:
             await state.update_data(dom_rn_code=None)
             notice = f"{_discount_error(exc.reason)}\n\n"
+            quote = await quote_price(session, user_id=user.id, kind=ProductKind.DOMAIN, base_price=base, code=None, app=app)
+    else:
+        quote = await quote_price(session, user_id=user.id, kind=ProductKind.DOMAIN, base_price=base, code=None, app=app)
     discount = (
         texts.DISCOUNT_LINE.format(code=esc(quote.code), amount=money(quote.discount_amount))
         if quote.discount_amount
@@ -809,6 +813,7 @@ async def renew_discount_input(
             kind=ProductKind.DOMAIN,
             base_price=tld.renew_price * years,
             code=message.text.strip(),
+            app=app,
         )
     except DiscountError as exc:
         back = DomSvcCB(id=service.id, action="ry", arg=years)

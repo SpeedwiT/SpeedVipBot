@@ -959,7 +959,7 @@ async def place_order(
     allowed = [o["token"] for o in await plan_os_options(app, product)]
     if os_version not in allowed:
         raise VpsError("bad_os")
-    quote = await quote_price(session, user_id=user_id, kind=ProductKind.VPS, base_price=product.price, code=code)
+    quote = await quote_price(session, user_id=user_id, kind=ProductKind.VPS, base_price=product.price, code=code, app=app)
     result = await checkout(
         session,
         app,
@@ -1020,7 +1020,7 @@ async def place_host_order(
         raise VpsError("unavailable")
     if not in_stock(product):
         raise VpsError("sold_out")
-    quote = await quote_price(session, user_id=user_id, kind=ProductKind.VPS, base_price=product.price, code=code)
+    quote = await quote_price(session, user_id=user_id, kind=ProductKind.VPS, base_price=product.price, code=code, app=app)
     result = await checkout(
         session,
         app,
@@ -1082,11 +1082,11 @@ class Renewal:
 
 
 async def renewal_terms(
-    session: AsyncSession, *, user_id: int, service: Service, code: str | None
+    session: AsyncSession, *, user_id: int, service: Service, code: str | None, app: App | None = None
 ) -> tuple[Quote, int]:
     product = await server_product(session, service)
     quote = await quote_price(
-        session, user_id=user_id, kind=ProductKind.VPS, base_price=renewal_price(product, service), code=code
+        session, user_id=user_id, kind=ProductKind.VPS, base_price=renewal_price(product, service), code=code, app=app
     )
     return quote, renewal_days(product, service)
 

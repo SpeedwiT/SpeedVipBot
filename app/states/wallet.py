@@ -48,6 +48,14 @@ class DiscountForm(StatesGroup):
     confirm = State()
 
 
+class FestivalForm(StatesGroup):
+    title = State()
+    value = State()
+    days = State()
+    range_start = State()
+    range_end = State()
+
+
 class ReferralForm(StatesGroup):
     percent = State()
 

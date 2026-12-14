@@ -796,8 +796,10 @@ async def _show_relays(event: Event, app: App, note: str = "") -> None:
         st = str(item.get("status") or "awaiting_payment")
         icon = {"awaiting_payment": "⏳", "issued": "✅", "rejected": "❌"}.get(st, "•")
         bot_tag = f"@{esc(item['bot_username'])}" if item.get("bot_username") else f"<code>{item.get('bot_id')}</code>"
+        amt = int(item.get("amount") or 0)
+        cost_txt = money(amt) if amt > 0 else "طبق توافق"
         lines.append(
-            f"{icon} درخواست #{rid} · {bot_tag} · {kb.kind(int(item.get('days') or 0))} · هزینه: {money(int(item.get('amount') or 0))}"
+            f"{icon} #{rid} · ادمین: {bot_tag} · {kb.kind(int(item.get('days') or 0))} · هزینه: {cost_txt}"
         )
         if st == "awaiting_payment":
             builder.row(
@@ -845,10 +847,23 @@ async def cb_relay_approve(call: CallbackQuery, callback_data: kb.VdCB, app: App
     entry["install_command"] = licserver.install_command(app)
     reqs[str(callback_data.id)] = entry
     await app.settings.set(K.VENDOR_RELAY_REQUESTS, reqs)
-    await _show_relays(
-        call, app,
-        f"✅ درخواست #{callback_data.id} تایید شد و لایسنس صادر گردید.\n<code>{esc(item.code)}</code>",
+    bot_tag = f"@{esc(entry['bot_username'])}" if entry.get("bot_username") else f"<code>{entry.get('bot_id')}</code>"
+    cust_name = esc(str(entry.get("customer_name") or entry.get("customer_id") or "—"))
+    cust_id = int(entry.get("customer_id") or 0)
+    amt = int(entry.get("amount") or 0)
+    paid = int(entry.get("customer_paid") or 0)
+    issued_when = jdatetime_str(item.created_at, app.config.tz)
+    detail = (
+        f"✅ <b>درخواست #{callback_data.id} تایید و لایسنس صادر شد</b>\n\n"
+        f"🤖 ربات ادمین: {bot_tag} (<code>{entry.get('bot_id')}</code>)\n"
+        f"👤 مشتری نهایی: {cust_name} (<code>{cust_id}</code>)\n"
+        f"⏳ مدت اعتبار: <b>{kb.kind(days)}</b>\n"
+        f"💰 هزینه همکار: {money(amt) if amt > 0 else 'طبق توافق'} · پرداختی مشتری: {money(paid)}\n"
+        f"📅 زمان صدور: {issued_when}\n\n"
+        f"🔑 کد لایسنس:\n<code>{esc(item.code)}</code>"
     )
+    markup = Kb().row(green("📋 کپی کد لایسنس", copy_text=item.code)).back(kb.VdCB(action="relays"), t.BTN_VD_BACK).markup()
+    await render(call, app, detail, markup)
 
 
 @router.callback_query(kb.VdCB.filter(F.action == "relay_no"))

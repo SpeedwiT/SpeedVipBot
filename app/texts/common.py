@@ -55,7 +55,7 @@ MY_SERVICES_SUMMARY = (
 )
 MAIN_MENU_RICH = (
     "🚀 <b>{shop}</b>\n\n"
-    "سلام <b>{name}</b> عزیز 👋\n"
+    "سلام <b>{name}</b> عزیز 👋\n\n"
     "{welcome}\n\n"
     "💰 موجودی کیف پول: <b>{balance}</b>\n"
     "🌍 سرویس‌های فعال: <b>{active} سرویس</b>\n"

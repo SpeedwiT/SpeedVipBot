@@ -106,15 +106,15 @@ async def _user_lock(app: App, user_id: int) -> AsyncIterator[bool]:
                 await app.redis.delete(key)
 
 
-async def _quote(session: AsyncSession, state: FSMContext, user_id: int, key: str, base_price: int) -> Quote:
-    """Price with the stored discount code (dropped silently if it is no longer valid)."""
+async def _quote(session: AsyncSession, state: FSMContext, user_id: int, key: str, base_price: int, app: App | None = None) -> Quote:
+    """Price with festival/stored discount code (dropped silently if it is no longer valid)."""
     code = (await _codes(state)).get(key)
     if code:
         try:
-            return await quote_price(session, user_id=user_id, kind=ProductKind.VPS, base_price=base_price, code=code)
+            return await quote_price(session, user_id=user_id, kind=ProductKind.VPS, base_price=base_price, code=code, app=app)
         except DiscountError:
             await _set_code(state, key, None)
-    return Quote(base_price=base_price)
+    return await quote_price(session, user_id=user_id, kind=ProductKind.VPS, base_price=base_price, code=None, app=app)
 
 
 async def _notify_referrer(bot: Bot, referrer_id: int | None, amount: int) -> None:
@@ -271,7 +271,7 @@ async def _show_plan(
         await _show_shop(event, app, session, notice=T.PLAN_UNAVAILABLE)
         return
     product, category = found
-    quote = await _quote(session, state, user.id, f"p{product.id}", product.price)
+    quote = await _quote(session, state, user.id, f"p{product.id}", product.price, app)
     options = await svc.plan_os_options(app, product)
     tokens = [o["token"] for o in options]
     text = svc.plan_card(product, category, tokens, quote, options=options)
@@ -336,7 +336,7 @@ async def discount_input(message: Message, app: App, session: AsyncSession, stat
         return
     try:
         quote = await quote_price(
-            session, user_id=user.id, kind=ProductKind.VPS, base_price=base_price, code=message.text.strip()[:64]
+            session, user_id=user.id, kind=ProductKind.VPS, base_price=base_price, code=message.text.strip()[:64], app=app
         )
     except DiscountError as exc:
         error = common.DISCOUNT_ERRORS.get(exc.reason, common.DISCOUNT_ERRORS["not_found"])
@@ -368,7 +368,7 @@ async def choose_os(call: CallbackQuery, callback_data: kb.VpsCB, app: App, sess
 
     # --- Hosting plans skip the OS picker entirely ---
     if svc.plan_type(product) == svc.PTYPE_HOST:
-        quote = await _quote(session, state, user.id, f"p{product.id}", product.price)
+        quote = await _quote(session, state, user.id, f"p{product.id}", product.price, app)
         token = await _new_token(state)
         days = product.days or svc.DEFAULT_DAYS
         specs = product.specs or {}
@@ -450,7 +450,7 @@ async def confirm_order(
     if not svc.in_stock(product):
         await _alert(call, T.PLAN_SOLD_OUT_ALERT)
         return
-    quote = await _quote(session, state, user.id, f"p{product.id}", product.price)
+    quote = await _quote(session, state, user.id, f"p{product.id}", product.price, app)
     token = await _new_token(state)
     days = product.days or svc.DEFAULT_DAYS
     specs = product.specs or {}
@@ -767,7 +767,7 @@ async def _show_renew(
         return
     product = await svc.server_product(session, service)
     days = svc.renewal_days(product, service)
-    quote = await _quote(session, state, user.id, f"r{service.id}", svc.renewal_price(product, service))
+    quote = await _quote(session, state, user.id, f"r{service.id}", svc.renewal_price(product, service), app)
     now = svc.utcnow()
     current = jdate(service.expires_at, app.config.tz)
     left = remaining_days(service.expires_at) if service.expires_at else None

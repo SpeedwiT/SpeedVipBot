@@ -767,6 +767,7 @@ def discounts_list(codes: Sequence[DiscountCode], now: datetime, page: int, has_
         blue(common.BTN_NEXT, DiscountAdminCB(action="list", id=page + 1)) if has_more else None,
     )
     kb.row(green(texts.BTN_DSC_CREATE, DiscountAdminCB(action="new")))
+    kb.row(blue("🎉 جشنواره تخفیف مدت‌دار", DiscountAdminCB(action="festival")))
     kb.row(red(common.BTN_BACK, AdminCB(section="home")))
     return kb.markup()
 

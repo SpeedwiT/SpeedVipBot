@@ -5,7 +5,7 @@ creator's one-click approval, and automatically deliver the issued license to th
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import aiohttp
@@ -125,9 +125,11 @@ async def poll_creator(
         return False, str(data.get("error") or "error"), order
     status = str(data.get("status") or "awaiting_payment")
     if status == "issued" and data.get("license_code"):
+        days = int(data.get("days") or order.get("days") or 0)
         order = {
             **order,
             "status": "delivered",
+            "days": days,
             "license_code": str(data["license_code"]),
             "install_command": str(data.get("install_command") or ""),
             "delivered_at": datetime.now(timezone.utc).isoformat(),
@@ -145,21 +147,53 @@ async def poll_creator(
 
 
 async def deliver_to_customer(app: App, bot: Bot, session: AsyncSession, order: dict[str, Any]) -> None:
-    """Mark the customer's botlicense service ACTIVE and send the issued license directly."""
+    """Mark the customer's botlicense service ACTIVE and send a rich license delivery with copy/guide buttons."""
+    from app.keyboards.botlicense import kind as bl_kind
+    from app.keyboards.common import MenuCB, ServiceCB
+    from app.texts import common
+    from app.ui.buttons import Kb, blue, green
+    from app.utils.jalali import jdatetime_str
+    from app.utils.text import money
+
     service_id = int(order.get("service_id") or 0)
+    days = int(order.get("days") or 0)
+    now = datetime.now(timezone.utc)
     service = await session.get(Service, service_id)
     if service is not None:
         service.status = ServiceStatus.ACTIVE.value
+        service.expires_at = (now + timedelta(days=days)) if days > 0 else None
         await session.flush()
+
     customer_id = int(order.get("customer_id") or 0)
     code = str(order.get("license_code") or "")
     cmd = str(order.get("install_command") or "")
-    cmd_block = f"\n\n🖥 دستور نصب تک‌خطی روی سرور لینوکس:\n<code>{esc(cmd)}</code>" if cmd else ""
+    when = jdatetime_str(now, app.config.tz)
+    paid = int(order.get("customer_paid") or 0)
+    cmd_block = (
+        f"\n\n🖥 <b>دستور نصب تک‌خطی روی سرور لینوکس (Ubuntu):</b>\n<code>{esc(cmd)}</code>"
+        if cmd
+        else ""
+    )
     text = (
-        "🎉 <b>لایسنس ربات شما صادر و تحویل داده شد!</b>\n\n"
-        f"🔑 کد لایسنس:\n<code>{esc(code)}</code>"
+        "🎉 <b>لایسنس اختصاصی ربات شما صادر و فعال شد!</b>\n\n"
+        f"🧾 شماره سفارش: <b>#{service_id}</b>\n"
+        f"⏳ مدت اعتبار: <b>{bl_kind(days)}</b>\n"
+        f"💰 مبلغ پرداختی: {money(paid)}\n"
+        f"📅 زمان صدور: {when}\n\n"
+        f"🔑 <b>کد لایسنس شما:</b>\n<code>{esc(code)}</code>"
         f"{cmd_block}\n\n"
-        "برای راهنمای نصب روی سرور یا هاست می‌توانید از پشتیبانی همین ربات استفاده کنید."
+        "📌 <b>راهنمای شروع سریع:</b>\n"
+        "• اگر ربات را روی <b>هاست اشتراکی (cPanel)</b> نصب می‌کنید، دکمه «نصب روی هاست» زیر را بزنید.\n"
+        "• اگر روی <b>سرور مجازی لینوکس</b> نصب می‌کنید، دستور بالا را در SSH اجرا کرده و کد لایسنس را وارد کنید.\n"
+        "• این لایسنس همیشه از بخش <b>«سرویس‌های من»</b> هم در دسترس شماست 👇"
     )
     if customer_id and code:
-        await safe_send(bot, customer_id, text)
+        builder = Kb().row(green("📋 کپی کد لایسنس", copy_text=code))
+        if cmd:
+            builder.row(blue("📋 کپی دستور نصب لینوکس", copy_text=cmd))
+        builder.row(
+            green("🌐 نصب روی هاست (cPanel)", ServiceCB(kind="botlicense", id=service_id, action="hostguide")),
+            blue("🖥 راهنمای سرور لینوکس", ServiceCB(kind="botlicense", id=service_id, action="guide")),
+        )
+        builder.row(blue(common.BTN_MY_SERVICES, MenuCB(action="services")))
+        await safe_send(bot, customer_id, text, reply_markup=builder.markup())

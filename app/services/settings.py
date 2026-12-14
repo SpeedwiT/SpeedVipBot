@@ -132,6 +132,7 @@ class K:
     BOT_SHOP_INFO = "bot_shop_info"  # seller's bot: text of the «خرید ربات» screen
     VENDOR_RELAY_REQUESTS = "vendor_relay_requests"  # seller's bot: downstream admin license relay requests
     RELAY_ORDERS = "relay_orders"  # downstream admin's bot: pending customer bot-license orders sent to creator
+    FESTIVAL_DISCOUNT = "festival_discount"  # timed store-wide / category-wide festival discount campaign
     UPDATE_PENDING = "update_pending"  # in-bot updater: {"id", "action", "by"} of the request being processed
 
     # ---- website (SpeedShop) ----
@@ -419,6 +420,7 @@ DEFAULTS: dict[str, Any] = {
     ),
     K.VENDOR_RELAY_REQUESTS: {},
     K.RELAY_ORDERS: {},
+    K.FESTIVAL_DISCOUNT: {},
     K.UPDATE_PENDING: None,
     K.BOT_SITE_ENABLED: False,
     K.BOT_SITE_VERIFIED_AT: 0,

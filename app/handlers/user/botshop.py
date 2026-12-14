@@ -121,15 +121,23 @@ async def cb_plan(call: CallbackQuery, callback_data: kb.BsCB, app: App, session
         return
     token = secrets.token_hex(4)
     await state.update_data(bs_token=token, bs_plan=plan.id, bs_svc=callback_data.svc)
+    from app.services import festival
+
+    final_price, fest_disc, fest = await festival.apply_festival_price(app, plan.price, kind=KIND.value)
+    price_text = (
+        f"{money(final_price)} (🎉 {esc(fest['title'])}: {money(fest_disc)} تخفیف از {money(plan.price)})"
+        if fest and fest_disc > 0
+        else money(final_price)
+    )
     if callback_data.svc:
         service = await _own_service(session, user, callback_data.svc)
         if service is None:
             await call.answer(t.NOT_YOURS, show_alert=True)
             return
-        text = t.RENEW_CONFIRM.format(title=esc(plan.title), kind=kb.kind(plan.days), price=money(plan.price),
+        text = t.RENEW_CONFIRM.format(title=esc(plan.title), kind=kb.kind(plan.days), price=price_text,
                                       balance=money(user.balance), expires=_expiry(app, service))
     else:
-        text = t.SHOP_CONFIRM.format(title=esc(plan.title), kind=kb.kind(plan.days), price=money(plan.price),
+        text = t.SHOP_CONFIRM.format(title=esc(plan.title), kind=kb.kind(plan.days), price=price_text,
                                      balance=money(user.balance))
     await render(call, app, text, kb.shop_confirm(plan.id, token, callback_data.svc))
 
@@ -165,11 +173,14 @@ async def _pay(call: CallbackQuery, callback_data: kb.BsCB, app: App, session: A
     if plan is None or not plan.is_active:
         await call.answer(t.SHOP_UNAVAILABLE, show_alert=True)
         return
+    from app.services import festival
+
+    final_price, _, _ = await festival.apply_festival_price(app, plan.price, kind=KIND.value)
     if not bl.is_vendor(app):
         # Downstream reseller bot: charge customer, save pending relay order, offer "ارسال به سازنده" to admin.
         from app.services import relay
 
-        title, days, price = plan.title, plan.days, plan.price
+        title, days, price = plan.title, plan.days, final_price
         try:
             async with session.begin_nested():
                 invoice = await create_invoice(
@@ -237,7 +248,7 @@ async def _pay(call: CallbackQuery, callback_data: kb.BsCB, app: App, session: A
         if renew_of is None or bound is None:
             await call.answer(t.RENEW_NOT_BOUND, show_alert=True)
             return
-    title, days, price = plan.title, plan.days, plan.price
+    title, days, price = plan.title, plan.days, final_price
     try:
         async with session.begin_nested():  # a short wallet leaves nothing behind
             invoice = await create_invoice(
@@ -362,12 +373,26 @@ async def cb_relay_poll(
         return
     if status == "issued":
         await session.commit()
+        code = str(updated.get("license_code") or "")
+        days = int(updated.get("days") or 0)
+        paid = int(updated.get("customer_paid") or 0)
+        cust_name = esc(str(updated.get("customer_name") or updated.get("customer_id") or "—"))
+        cust_id = int(updated.get("customer_id") or 0)
+        when = jdatetime_str(datetime.now(), app.config.tz)
+        builder = Kb()
+        if code:
+            builder.row(green("📋 کپی کد لایسنس", copy_text=code))
+        builder.row(blue(common.BTN_HOME, MenuCB(action="home")))
         await render(
             call, app,
-            f"✅ <b>لایسنس دریافت و به‌صورت خودکار برای مشتری ارسال شد!</b>\n\n"
-            f"🛍 سفارش: #{updated['service_id']}\n"
-            f"🔑 کد لایسنس:\n<code>{esc(updated.get('license_code') or '')}</code>",
-            Kb().row(blue(common.BTN_HOME, MenuCB(action="home"))).markup(),
+            "✅ <b>لایسنس دریافت و به‌صورت خودکار برای مشتری ارسال شد!</b>\n\n"
+            f"🧾 شماره سفارش: <b>#{updated['service_id']}</b>\n"
+            f"👤 مشتری: {cust_name} (<code>{cust_id}</code>)\n"
+            f"⏳ مدت لایسنس: <b>{kb.kind(days)}</b>\n"
+            f"💰 مبلغ سفارش: {money(paid)}\n"
+            f"📅 زمان تحویل: {when}\n\n"
+            f"🔑 کد لایسنس تحویل‌شده:\n<code>{esc(code)}</code>",
+            builder.markup(),
         )
     elif status == "rejected":
         await render(
@@ -403,9 +428,39 @@ def _remaining(service: Service) -> str:
     return t.REMAINING.format(days=delta.days, hours=delta.seconds // 3600)
 
 
+async def _relay_item(app: App, service: Service):
+    """Build an issued-license-compatible object from downstream `K.RELAY_ORDERS` when present."""
+    from types import SimpleNamespace
+    from datetime import timedelta, timezone
+    from app.services import relay
+
+    order = await relay.get_relay_order(app, service.id)
+    if not order or not order.get("license_code"):
+        return None
+    days = int(order.get("days") or 0)
+    delivered_at = order.get("delivered_at")
+    try:
+        base_dt = datetime.fromisoformat(str(delivered_at)) if delivered_at else service.created_at
+    except ValueError:
+        base_dt = service.created_at
+    if base_dt.tzinfo is None:
+        base_dt = base_dt.replace(tzinfo=timezone.utc)
+    return SimpleNamespace(
+        code=str(order["license_code"]),
+        days=days,
+        activate_before=base_dt + timedelta(days=7),
+        bound_bot_id=None,
+        bound_username=None,
+        bound_at=None,
+        renewal=False,
+        install_command=str(order.get("install_command") or ""),
+    )
+
+
 async def service_view(app: App, session: AsyncSession, service: Service) -> tuple[str, object]:
     await bl.recompute_service(session, service.id)
     codes = await bl.service_codes(session, service.id)
+    relay_item = None if codes else await _relay_item(app, service)
     first = bl.service_bot(codes)
     bot_text = t.NONE
     if first is not None:
@@ -413,20 +468,26 @@ async def service_view(app: App, session: AsyncSession, service: Service) -> tup
         bot_text = f"{name}<code>{first.bound_bot_id}</code>"
     if service.status == ServiceStatus.SUSPENDED.value:
         hint = t.SERVICE_HINT_REVOKED
+    elif relay_item is not None:
+        hint = f"🔑 کد لایسنس آماده است:\n<code>{esc(relay_item.code)}</code>"
     elif first is None:
         hint = t.SERVICE_HINT_PENDING
     else:
         hint = t.SERVICE_HINT_ACTIVE
+    code_count = len(codes) if codes else (1 if relay_item is not None else 0)
     text = t.SERVICE_VIEW.format(
         title=esc(service.title), status=common.SERVICE_STATUS.get(service.status, service.status), bot=bot_text,
         activated=jdatetime_str(first.bound_at, app.config.tz) if first and first.bound_at else t.NONE,
-        expires=_expiry(app, service), remaining=_remaining(service), codes=len(codes), hint=hint,
+        expires=_expiry(app, service), remaining=_remaining(service), codes=code_count, hint=hint,
     )
     markup = Kb()
+    if relay_item is not None:
+        markup.row(green("📋 کپی کد لایسنس", copy_text=relay_item.code))
     if first is not None and service.status != ServiceStatus.SUSPENDED.value:
         markup.row(green(t.BTN_SVC_RENEW, ServiceCB(kind=KIND.value, id=service.id, action="renew")))
-    markup.row(green(t.BTN_SVC_HOST_GUIDE, ServiceCB(kind=KIND.value, id=service.id, action="hostguide")))
-    markup.row(blue(t.BTN_SVC_GUIDE, ServiceCB(kind=KIND.value, id=service.id, action="guide")))
+    if codes or relay_item is not None:
+        markup.row(green(t.BTN_SVC_HOST_GUIDE, ServiceCB(kind=KIND.value, id=service.id, action="hostguide")))
+        markup.row(blue(t.BTN_SVC_GUIDE, ServiceCB(kind=KIND.value, id=service.id, action="guide")))
     # Offer "host it on our server" when the add-on is on, the license is active, and it isn't hosted yet.
     from app.db.models import ManagedBot
     from app.db.models import managed as mstates
@@ -458,30 +519,60 @@ async def cb_service(call: CallbackQuery, callback_data: ServiceCB, app: App, se
 @router.callback_query(ServiceCB.filter((F.kind == KIND.value) & (F.action == "guide")))
 async def cb_guide(call: CallbackQuery, callback_data: ServiceCB, app: App, session: AsyncSession, user: User) -> None:
     service = await _own_service(session, user, callback_data.id)
-    codes = await bl.service_codes(session, service.id) if service else []
-    if service is None or not codes:
+    if service is None:
         await call.answer(t.NOT_YOURS, show_alert=True)
         return
-    first = next((c for c in codes if not c.renewal), codes[0])
-    markup = Kb().back(ServiceCB(kind=KIND.value, id=service.id)).markup()
-    await render(call, app, delivery_text(app, first), markup)
+    codes = await bl.service_codes(session, service.id)
+    first = next((c for c in codes if not c.renewal), codes[0]) if codes else await _relay_item(app, service)
+    if first is None:
+        await call.answer("⏳ کد لایسنس هنوز صادر نشده است.", show_alert=True)
+        return
+    if codes:
+        guide_text = delivery_text(app, first)
+        cmd = licserver.install_command(app) if hasattr(first, "id") else ""
+    else:
+        cmd = getattr(first, "install_command", "") or ""
+        guide_text = t.DELIVERY.format(
+            code=first.code,
+            kind=kb.kind(first.days),
+            deadline=jdatetime_str(first.activate_before, app.config.tz),
+            command=t.DELIVERY_COMMAND.format(command=esc(cmd)) if cmd else t.DELIVERY_NO_COMMAND,
+        )
+    builder = Kb().row(green("📋 کپی کد لایسنس", copy_text=first.code))
+    if cmd:
+        builder.row(blue("📋 کپی دستور نصب لینوکس", copy_text=cmd))
+    builder.back(ServiceCB(kind=KIND.value, id=service.id))
+    await render(call, app, guide_text, builder.markup())
 
 
 @router.callback_query(ServiceCB.filter((F.kind == KIND.value) & (F.action == "hostguide")))
 async def cb_host_guide(call: CallbackQuery, callback_data: ServiceCB, app: App, session: AsyncSession, user: User) -> None:
     service = await _own_service(session, user, callback_data.id)
-    codes = await bl.service_codes(session, service.id) if service else []
-    if service is None or not codes:
+    if service is None:
         await call.answer(t.NOT_YOURS, show_alert=True)
         return
-    first = next((c for c in codes if not c.renewal), codes[0])
-    markup = (
-        Kb()
-        .row(green(t.BTN_DOWNLOAD_HOST_ZIP, ServiceCB(kind=KIND.value, id=service.id, action="hostzip")))
-        .back(ServiceCB(kind=KIND.value, id=service.id))
-        .markup()
-    )
-    await render(call, app, host_delivery_text(app, first), markup)
+    codes = await bl.service_codes(session, service.id)
+    first = next((c for c in codes if not c.renewal), codes[0]) if codes else await _relay_item(app, service)
+    if first is None:
+        await call.answer("⏳ کد لایسنس هنوز صادر نشده است.", show_alert=True)
+        return
+    builder = Kb().row(green("📋 کپی کد لایسنس", copy_text=first.code))
+    if codes:
+        builder.row(green(t.BTN_DOWNLOAD_HOST_ZIP, ServiceCB(kind=KIND.value, id=service.id, action="hostzip")))
+        guide_text = host_delivery_text(app, first)
+    else:
+        from urllib.parse import quote as url_quote
+
+        server = (app.config.license_server or "").strip().rstrip("/")
+        zip_url = f"{server}/host-package.zip?code={url_quote(first.code, safe='')}" if server else ""
+        guide_text = t.HOST_DELIVERY.format(
+            code=first.code,
+            kind=kb.kind(first.days),
+            deadline=jdatetime_str(first.activate_before, app.config.tz),
+            zip_line=t.HOST_ZIP_LINK.format(url=esc(zip_url)) if zip_url else t.DELIVERY_NO_COMMAND,
+        )
+    builder.back(ServiceCB(kind=KIND.value, id=service.id))
+    await render(call, app, guide_text, builder.markup())
 
 
 @router.callback_query(ServiceCB.filter((F.kind == KIND.value) & (F.action == "hostzip")))

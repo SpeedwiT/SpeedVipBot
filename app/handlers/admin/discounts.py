@@ -23,7 +23,8 @@ from app.db.models import DiscountCode
 from app.filters import IsAdmin
 from app.keyboards import wallet as kb
 from app.keyboards.common import AdminCB
-from app.states.wallet import DiscountForm
+from app.services import festival as fest_svc
+from app.states.wallet import DiscountForm, FestivalForm
 from app.texts import common
 from app.texts import wallet as texts
 from app.ui.buttons import Kb, red
@@ -438,6 +439,225 @@ async def msg_kind_wrong(message: Message, app: App, state: FSMContext) -> None:
 @router.message(DiscountForm.confirm, NOT_COMMAND)
 async def msg_confirm_wrong(message: Message, app: App, state: FSMContext) -> None:
     await _confirm(message, app, state)
+
+
+# =====================================================================================
+# Timed Festival / Campaign Discount («جشنواره تخفیف مدت‌دار»)
+# =====================================================================================
+
+
+async def _show_festival(event: Event, app: App, note: str = "") -> None:
+    from aiogram.filters.callback_data import CallbackData
+    from app.ui.buttons import blue, green
+
+    cfg = await fest_svc.get_festival(app)
+    enabled = bool(cfg.get("enabled"))
+    title = esc(str(cfg.get("title") or "جشنواره ویژه"))
+    percent = int(cfg.get("percent") or 0)
+    amount = int(cfg.get("amount") or 0)
+    val_txt = f"<b>{percent}٪</b>" if percent else (f"<b>{money(amount)}</b>" if amount else "تنظیم نشده")
+    scope_key = str(cfg.get("scope") or "all")
+    scope_txt = fest_svc.FESTIVAL_SCOPES.get(scope_key, "همه محصولات")
+    starts_raw = fest_svc._parse_iso(cfg.get("starts_at"))
+    ends_raw = fest_svc._parse_iso(cfg.get("ends_at"))
+    starts_txt = jdatetime_str(starts_raw, app.config.tz) if starts_raw else "از همین لحظه"
+    ends_txt = jdatetime_str(ends_raw, app.config.tz) if ends_raw else "نامحدود"
+    is_live = (await fest_svc.active_festival(app)) is not None
+    status_txt = "🟢 فعال و در حال اجرا" if is_live else ("🟡 فعال (خارج از بازه زمانی)" if enabled else "🔴 غیرفعال")
+
+    text = (
+        "🎉 <b>مدیریت جشنواره تخفیف مدت‌دار</b>\n\n"
+        f"📌 وضعیت: {status_txt}\n"
+        f"🏷 عنوان جشنواره: <b>{title}</b>\n"
+        f"💸 مقدار تخفیف: {val_txt}\n"
+        f"📦 محدوده محصولات: <b>{scope_txt}</b>\n"
+        f"🗓 شروع: {starts_txt}\n"
+        f"⏳ پایان: {ends_txt}\n\n"
+        "در زمان فعال بودن جشنواره، تخفیف به‌صورت خودکار روی قیمت تمام محصولات محدوده انتخابی اعمال می‌شود."
+    )
+    D = kb.DiscountAdminCB
+    markup = (
+        Kb()
+        .row(
+            red("⏸ غیرفعال کردن جشنواره", D(action="fest_toggle"))
+            if enabled
+            else green("✅ فعال‌سازی جشنواره", D(action="fest_toggle"))
+        )
+        .row(blue("🏷 عنوان جشنواره", D(action="fest_title")), blue("💸 درصد / مبلغ تخفیف", D(action="fest_val")))
+        .row(green("⏱ مدت سریع (N روز)", D(action="fest_days")), blue("🗓 بازه تاریخ شروع تا پایان", D(action="fest_range")))
+        .row(blue(f"📦 محدوده: {scope_txt}", D(action="fest_scope")))
+        .row(red("بازگشت ⏮", AdminCB(section="discounts")))
+        .markup()
+    )
+    await render(event, app, _with_note(note, text), markup)
+
+
+@router.callback_query(kb.DiscountAdminCB.filter(F.action == "festival"))
+async def cb_festival_home(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.clear()
+    await _show_festival(call, app)
+
+
+@router.callback_query(kb.DiscountAdminCB.filter(F.action == "fest_toggle"))
+async def cb_festival_toggle(call: CallbackQuery, app: App) -> None:
+    cfg = await fest_svc.get_festival(app)
+    if not cfg.get("enabled") and int(cfg.get("percent") or 0) <= 0 and int(cfg.get("amount") or 0) <= 0:
+        await call.answer("ابتدا درصد یا مبلغ تخفیف جشنواره را تنظیم کنید.", show_alert=True)
+        return
+    cfg["enabled"] = not bool(cfg.get("enabled"))
+    await fest_svc.save_festival(app, cfg)
+    await _show_festival(call, app, "✅ وضعیت جشنواره تغییر کرد.")
+
+
+@router.callback_query(kb.DiscountAdminCB.filter(F.action == "fest_scope"))
+async def cb_festival_scope(call: CallbackQuery, app: App) -> None:
+    cfg = await fest_svc.get_festival(app)
+    keys = list(fest_svc.FESTIVAL_SCOPES.keys())
+    cur = str(cfg.get("scope") or "all")
+    nxt = keys[(keys.index(cur) + 1) % len(keys)] if cur in keys else "all"
+    cfg["scope"] = nxt
+    await fest_svc.save_festival(app, cfg)
+    await _show_festival(call, app, f"✅ محدوده روی «{fest_svc.FESTIVAL_SCOPES[nxt]}» تنظیم شد.")
+
+
+@router.callback_query(kb.DiscountAdminCB.filter(F.action == "fest_title"))
+async def cb_festival_title(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.set_state(FestivalForm.title)
+    await render(
+        call, app,
+        "🏷 نام جشنواره را بنویسید (مثلاً «جشنواره یلدا» یا «تخفیف بهاره»):",
+        Kb().cancel(kb.DiscountAdminCB(action="festival")).markup(),
+    )
+
+
+@router.message(FestivalForm.title, F.text, NOT_COMMAND)
+async def msg_festival_title(message: Message, app: App, state: FSMContext) -> None:
+    title = " ".join((message.text or "").split())[:64]
+    if not title:
+        return
+    await state.clear()
+    cfg = await fest_svc.get_festival(app)
+    cfg["title"] = title
+    await fest_svc.save_festival(app, cfg)
+    await _show_festival(message, app, "✅ عنوان جشنواره ذخیره شد.")
+
+
+@router.callback_query(kb.DiscountAdminCB.filter(F.action == "fest_val"))
+async def cb_festival_val(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.set_state(FestivalForm.value)
+    await render(
+        call, app,
+        "💸 مقدار تخفیف جشنواره را وارد کنید:\n\n"
+        "• برای <b>درصد</b> با علامت ٪ بفرستید، مثلاً: <code>20%</code>\n"
+        "• برای <b>مبلغ ثابت تومانی</b> فقط عدد بفرستید، مثلاً: <code>50000</code>",
+        Kb().cancel(kb.DiscountAdminCB(action="festival")).markup(),
+    )
+
+
+@router.message(FestivalForm.value, F.text, NOT_COMMAND)
+async def msg_festival_val(message: Message, app: App, state: FSMContext) -> None:
+    raw = to_en_digits((message.text or "").strip())
+    cfg = await fest_svc.get_festival(app)
+    if "%" in raw or "٪" in raw:
+        pct = parse_int(raw.replace("%", "").replace("٪", ""))
+        if pct is None or not 1 <= pct <= 99:
+            await render(message, app, "❗️ درصد تخفیف باید بین 1 تا 99 باشد.", Kb().cancel(kb.DiscountAdminCB(action="festival")).markup())
+            return
+        cfg["percent"] = pct
+        cfg["amount"] = 0
+    else:
+        amt = parse_int(raw)
+        if amt is None or amt < MIN_FIXED_AMOUNT:
+            await render(message, app, f"❗️ مبلغ تخفیف باید حداقل {money(MIN_FIXED_AMOUNT)} باشد.", Kb().cancel(kb.DiscountAdminCB(action="festival")).markup())
+            return
+        cfg["percent"] = 0
+        cfg["amount"] = amt
+    await state.clear()
+    await fest_svc.save_festival(app, cfg)
+    await _show_festival(message, app, "✅ مقدار تخفیف جشنواره ذخیره شد.")
+
+
+@router.callback_query(kb.DiscountAdminCB.filter(F.action == "fest_days"))
+async def cb_festival_days(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.set_state(FestivalForm.days)
+    await render(
+        call, app,
+        "⏱ تعداد روزهای اعتبار جشنواره را بنویسید (مثلاً <code>7</code> برای ۷ روز از همین الان):",
+        Kb().cancel(kb.DiscountAdminCB(action="festival")).markup(),
+    )
+
+
+@router.message(FestivalForm.days, F.text, NOT_COMMAND)
+async def msg_festival_days(message: Message, app: App, state: FSMContext) -> None:
+    days = parse_int(message.text)
+    if days is None or not 1 <= days <= 365:
+        await render(message, app, "❗️ تعداد روز باید بین 1 تا 365 باشد.", Kb().cancel(kb.DiscountAdminCB(action="festival")).markup())
+        return
+    await state.clear()
+    cfg = await fest_svc.get_festival(app)
+    now = _now()
+    cfg["starts_at"] = now.isoformat()
+    cfg["ends_at"] = (now + timedelta(days=days)).isoformat()
+    if int(cfg.get("percent") or 0) > 0 or int(cfg.get("amount") or 0) > 0:
+        cfg["enabled"] = True
+    await fest_svc.save_festival(app, cfg)
+    await _show_festival(message, app, f"✅ بازه جشنواره برای {days} روز از الان تنظیم شد.")
+
+
+@router.callback_query(kb.DiscountAdminCB.filter(F.action == "fest_range"))
+async def cb_festival_range(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.set_state(FestivalForm.range_start)
+    await render(
+        call, app,
+        "🗓 تاریخ <b>شروع</b> جشنواره را وارد کنید (شمسی یا میلادی):\n"
+        "مثال: <code>1405/09/25</code> یا <code>1405/09/25 18:00</code>",
+        Kb().cancel(kb.DiscountAdminCB(action="festival")).markup(),
+    )
+
+
+@router.message(FestivalForm.range_start, F.text, NOT_COMMAND)
+async def msg_festival_start(message: Message, app: App, state: FSMContext) -> None:
+    dt = fest_svc.parse_festival_datetime(message.text or "", app.config.tz)
+    if dt is None:
+        await render(
+            message, app,
+            "❗️ فرمت تاریخ نامعتبر است. مثال صحیح: <code>1405/09/25</code> یا <code>1405/09/25 12:00</code>",
+            Kb().cancel(kb.DiscountAdminCB(action="festival")).markup(),
+        )
+        return
+    await state.update_data(fest_start=dt.isoformat())
+    await state.set_state(FestivalForm.range_end)
+    await render(
+        message, app,
+        "⏳ حالا تاریخ <b>پایان</b> جشنواره را وارد کنید:\n"
+        "مثال: <code>1405/10/02</code> یا <code>1405/10/02 23:59</code>",
+        Kb().cancel(kb.DiscountAdminCB(action="festival")).markup(),
+    )
+
+
+@router.message(FestivalForm.range_end, F.text, NOT_COMMAND)
+async def msg_festival_end(message: Message, app: App, state: FSMContext) -> None:
+    end_dt = fest_svc.parse_festival_datetime(message.text or "", app.config.tz)
+    if end_dt is None:
+        await render(
+            message, app,
+            "❗️ فرمت تاریخ پایان نامعتبر است. مثال صحیح: <code>1405/10/02 23:59</code>",
+            Kb().cancel(kb.DiscountAdminCB(action="festival")).markup(),
+        )
+        return
+    start_iso = (await state.get_data()).get("fest_start")
+    start_dt = fest_svc._parse_iso(start_iso) or _now()
+    if end_dt <= start_dt:
+        await render(message, app, "❗️ تاریخ پایان باید بعد از تاریخ شروع باشد.", Kb().cancel(kb.DiscountAdminCB(action="festival")).markup())
+        return
+    await state.clear()
+    cfg = await fest_svc.get_festival(app)
+    cfg["starts_at"] = start_dt.isoformat()
+    cfg["ends_at"] = end_dt.isoformat()
+    if int(cfg.get("percent") or 0) > 0 or int(cfg.get("amount") or 0) > 0:
+        cfg["enabled"] = True
+    await fest_svc.save_festival(app, cfg)
+    await _show_festival(message, app, "✅ بازه تاریخ جشنواره با موفقیت تنظیم شد.")
 
 
 __all__ = ["router", "show_discounts"]

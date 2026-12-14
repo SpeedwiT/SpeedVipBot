@@ -698,16 +698,16 @@ def _code_for(data: dict, key: str, target_id: int) -> str | None:
 
 
 async def _quote(
-    session: AsyncSession, state: FSMContext, user: User, base_price: int, key: str, target_id: int
+    session: AsyncSession, state: FSMContext, user: User, base_price: int, key: str, target_id: int, app: App | None = None
 ) -> Quote:
-    """Price with the discount code the user entered for this product/service (dropped if no longer valid)."""
+    """Price with festival/stored discount code (dropped if no longer valid)."""
     code = _code_for(await state.get_data(), key, target_id)
     if code:
         try:
-            return await quote_price(session, user_id=user.id, kind=KIND, base_price=base_price, code=code)
+            return await quote_price(session, user_id=user.id, kind=KIND, base_price=base_price, code=code, app=app)
         except DiscountError:
             await state.update_data({key: None})
-    return Quote(base_price=base_price)
+    return await quote_price(session, user_id=user.id, kind=KIND, base_price=base_price, code=None, app=app)
 
 
 async def product_details_text(session: AsyncSession, product: Product) -> str:
@@ -736,7 +736,7 @@ async def _show_product(
     text = await product_details_text(session, product)
     if product.description:
         text += texts.DESCRIPTION_BLOCK.format(description=product.description)
-    quote = await _quote(session, state, user, product.price, "rs_code", product.id)
+    quote = await _quote(session, state, user, product.price, "rs_code", product.id, app)
     if quote.discount_amount:
         applied = common.DISCOUNT_APPLIED.format(code=esc(quote.code), amount=money(quote.discount_amount))
         text += texts.PRICE_AFTER_DISCOUNT.format(applied=applied, final=money(quote.final_price))
@@ -784,7 +784,7 @@ async def reseller_discount_input(
         await render(message, app, f"{common.SEND_TEXT}\n\n{common.ENTER_DISCOUNT}", cancel)
         return
     try:
-        quote = await quote_price(session, user_id=user.id, kind=KIND, base_price=product.price, code=message.text[:64])
+        quote = await quote_price(session, user_id=user.id, kind=KIND, base_price=product.price, code=message.text[:64], app=app)
     except DiscountError as exc:
         error = common.DISCOUNT_ERRORS.get(exc.reason, common.DISCOUNT_ERRORS["not_found"])
         await render(message, app, f"{error}\n\n{common.ENTER_DISCOUNT}", cancel)
@@ -850,7 +850,7 @@ async def _show_confirm(
     password_enc: str | None = None,
 ) -> None:
     """`password_enc`: the encrypted panel password the user chose (None = a random one)."""
-    quote = await _quote(session, state, user, product.price, "rs_code", product.id)
+    quote = await _quote(session, state, user, product.price, "rs_code", product.id, app)
     discount_line = (
         texts.CONFIRM_DISCOUNT_LINE.format(code=esc(quote.code), amount=money(quote.discount_amount))
         if quote.discount_amount
@@ -1050,7 +1050,7 @@ async def _pay(
     try:
         # A savepoint: if the wallet is short, nothing of the checkout (e.g. the invoice row) survives.
         async with session.begin_nested():
-            quote = await quote_price(session, user_id=user.id, kind=KIND, base_price=product.price, code=code)
+            quote = await quote_price(session, user_id=user.id, kind=KIND, base_price=product.price, code=code, app=app)
             result = await checkout(
                 session, app, user_id=user.id, kind=KIND, quote=quote, title=product.title, product_id=product.id
             )
@@ -1343,7 +1343,7 @@ async def _show_renew(
     event: CallbackQuery | Message, app: App, session: AsyncSession, state: FSMContext, user: User, service: Service, product: Product
 ) -> None:
     _, account = await load_order(session, service.id)
-    quote = await _quote(session, state, user, product.price, "rs_rcode", service.id)
+    quote = await _quote(session, state, user, product.price, "rs_rcode", service.id, app)
     now = utcnow()
     base = max(now, service.expires_at) if service.expires_at else now
     discount_line = (
@@ -1418,7 +1418,7 @@ async def reseller_renew_discount_input(
         await render(message, app, f"{common.SEND_TEXT}\n\n{common.ENTER_DISCOUNT}", cancel)
         return
     try:
-        quote = await quote_price(session, user_id=user.id, kind=KIND, base_price=product.price, code=message.text[:64])
+        quote = await quote_price(session, user_id=user.id, kind=KIND, base_price=product.price, code=message.text[:64], app=app)
     except DiscountError as exc:
         error = common.DISCOUNT_ERRORS.get(exc.reason, common.DISCOUNT_ERRORS["not_found"])
         await render(message, app, f"{error}\n\n{common.ENTER_DISCOUNT}", cancel)
@@ -1469,7 +1469,7 @@ async def _renew_pay(
     code = _code_for(data, "rs_rcode", service.id)
     try:
         async with session.begin_nested():
-            quote = await quote_price(session, user_id=user.id, kind=KIND, base_price=product.price, code=code)
+            quote = await quote_price(session, user_id=user.id, kind=KIND, base_price=product.price, code=code, app=app)
             result = await checkout(
                 session,
                 app,
