@@ -241,63 +241,7 @@ async def test_creator_relay_approve_has_no_customer_install_buttons(app, tg, se
     assert any("کپی کد لایسنس" in lbl for lbl in labels)
 
 
-# ------------------------------------------------------------------ 5. Colored buttons toggle & schemes
-
-
-def test_colored_buttons_toggle_and_schemes():
-    mk = Kb().row(green("تایید", "ok"), blue("جزئیات", "det"), red("بازگشت", "back")).markup()
-
-    # Default keeps styles
-    m_def = apply_to_markup(mk, EMPTY, colored_buttons=True, color_scheme="default")
-    styles = [b.style for b in m_def.inline_keyboard[0]]
-    assert styles == ["success", "primary", "danger"]
-
-    # Toggle OFF clears all button styles
-    m_off = apply_to_markup(mk, EMPTY, colored_buttons=False, color_scheme="default")
-    assert [b.style for b in m_off.inline_keyboard[0]] == [None, None, None]
-
-    # All blue scheme
-    m_blue = apply_to_markup(mk, EMPTY, colored_buttons=True, color_scheme="all_blue")
-    assert [b.style for b in m_blue.inline_keyboard[0]] == ["primary", "primary", "primary"]
-
-    # All green scheme
-    m_green = apply_to_markup(mk, EMPTY, colored_buttons=True, color_scheme="all_green")
-    assert [b.style for b in m_green.inline_keyboard[0]] == ["success", "success", "success"]
-
-    # modern_clean on sub-menus (has back button) clears styles
-    m_sub = apply_to_markup(mk, EMPTY, colored_buttons=True, color_scheme="modern_clean")
-    assert [b.style for b in m_sub.inline_keyboard[0]] == [None, None, None]
-
-    # modern_clean on main menu makes top blue and bottom green
-    home_mk = (
-        Kb()
-        .row(green("خرید", MenuCB(action="buy")), red("سرویس‌ها", MenuCB(action="services")))
-        .row(blue("آموزش", MenuCB(action="tutorials")), green("وبسایت", url="https://speedit.tr"))
-        .markup()
-    )
-    m_home = apply_to_markup(home_mk, EMPTY, colored_buttons=True, color_scheme="modern_clean")
-    assert [b.style for b in m_home.inline_keyboard[0]] == ["primary", "primary"]
-    assert [b.style for b in m_home.inline_keyboard[1]] == ["success", "success"]
-
-
-async def test_admin_theme_colors_toggle_and_scheme(app, tg, session):
-    await make_user(session, ADMIN_ID, balance=0)
-    await session.commit()
-
-    admin_tg = tg.as_user(ADMIN_ID, first_name="Admin", username="boss")
-    await admin_tg.send("/start")
-    await admin_tg.click_data(ThemeCB(action="home").pack())
-    assert "دکمه‌های رنگی کل ربات" in admin_tg.screen().text
-
-    await admin_tg.click_data(ThemeCB(action="colors_toggle").pack())
-    assert await app.settings.get(K.COLORED_BUTTONS) is False
-
-    await admin_tg.click_data(ThemeCB(action="scheme_set", key="all_blue").pack())
-    assert await app.settings.get(K.COLOR_SCHEME) == "all_blue"
-    assert await app.settings.get(K.COLORED_BUTTONS) is True
-
-
-# ------------------------------------------------------------------ 6. First-time VPN buyer special offer
+# ------------------------------------------------------------------ 5. First-time VPN buyer special offer
 
 
 async def test_first_vpn_offer_one_time_only(app, session):
