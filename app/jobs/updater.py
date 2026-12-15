@@ -35,7 +35,8 @@ async def update_watch(ctx: dict[str, Any]) -> bool:
     if status is None:
         text = t.TIMEOUT
     elif status.state == "done":
-        text = t.DONE.format(build=esc(status.current or updater.current_build(app)))
+        build_val = status.current if status.current and status.current not in ("unknown", "—") else updater.current_build(app)
+        text = t.DONE.format(build=esc(build_val))
     else:
         text = t.FAILED.format(message=esc(fit(status.message, 1200)))
     recipients = [int(request.get("by") or 0)] if int(request.get("by") or 0) else sorted(app.config.admin_ids)

@@ -411,8 +411,12 @@ current_build() {
   if [[ -z $build ]]; then
     build=$(git_commit)
   fi
-  printf '%s
-' "${build:-unknown}"
+  if [[ -z $build && -r $DIR/BUILD ]]; then
+    build=$(<"$DIR/BUILD")
+    build=${build//[[:space:]]/}
+  fi
+  build=${build:0:12}
+  printf '%s\n' "${build:-unknown}"
 }
 
 readonly -a KEEP_PATHS=(.env .env.bak backups control .previous docker-compose.override.yml docker-compose.license.yml)
