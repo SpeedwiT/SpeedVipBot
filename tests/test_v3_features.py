@@ -16,7 +16,7 @@ from app.db.enums import InvoiceKind, InvoiceStatus, PaymentMethod, ProductKind,
 from app.db.models import Admin, Invoice, Service
 from app.keyboards.admin import SettingsCB, ThemeCB
 from app.keyboards.botlicense import VdCB
-from app.keyboards.common import MenuCB, ServiceCB
+from app.keyboards.common import AdminCB, MenuCB, ServiceCB
 from app.services import botlicense as bl
 from app.services import festival, phone_verify, purchase, rates, relay
 from app.services.settings import K
@@ -304,8 +304,10 @@ async def test_phone_verify_gate_and_iran_only(app, tg, session):
     await app.settings.set(K.PHONE_VERIFY_ENABLED, True)
     await app.settings.set(K.PHONE_VERIFY_IRAN_ONLY, True)
 
-    # Unverified user gets gated on /start
+    # Unverified user gets gated on /start AND on any inline button tap
     await tg.send("/start")
+    assert "تایید شماره تماس" in tg.screen().text
+    await tg.click_data(MenuCB(action="wallet").pack())
     assert "تایید شماره تماس" in tg.screen().text
 
     # Non-Iranian contact rejected when iran_only=True
@@ -318,9 +320,11 @@ async def test_phone_verify_gate_and_iran_only(app, tg, session):
     assert await phone_verify.get_phone(app, tg.user_id) == "+989123456789"
     assert any("ثبت و تایید شد" in (getattr(r, "text", "") or "") for r in reqs)
 
-    # Admin toggles work
+    # Admin dedicated screen & toggles work
     admin_tg = tg.as_user(ADMIN_ID, first_name="Admin", username="boss")
     await admin_tg.send("/start")
+    await admin_tg.click_data(AdminCB(section="phone_verify").pack())
+    assert "مدیریت احراز هویت شماره تماس" in admin_tg.screen().text
     await admin_tg.click_data(SettingsCB(action="phone_toggle").pack())
     assert await app.settings.get(K.PHONE_VERIFY_ENABLED) is False
     await admin_tg.click_data(SettingsCB(action="phone_iran").pack())

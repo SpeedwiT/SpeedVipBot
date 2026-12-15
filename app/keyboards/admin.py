@@ -199,7 +199,7 @@ def admin_home(*, vendor: bool = False, creator: bool = False, host_mode: bool =
         .row(b(common.BTN_VIRTUAL, "virtual"), b(t.BTN_REFERRAL, "referral"))
         .row(b(t.BTN_TICKETS, "tickets"), b(t.BTN_AI, "ai"))
         .row(b(t.BTN_TUTORIALS, "tutorials"), b(t.BTN_BROADCAST, "broadcast"))
-        .row(b(channel_post_texts.BTN_CHANNEL_POST, "channelpost"))
+        .row(b(channel_post_texts.BTN_CHANNEL_POST, "channelpost"), b("📱 احراز هویت شماره", "phone_verify"))
         .row(b(t.BTN_FORCE_JOIN, "force_join"), b(t.BTN_EMOJI, "emoji"))
         .row(b(t.BTN_THEME, "theme"), b(t.BTN_SETTINGS, "settings"))
         .row(b(t.BTN_ADMINS, "admins"), b(bl.BTN_BL_STATUS, "botlicense"))
@@ -332,8 +332,6 @@ def settings_home(
     persistent: bool = False,
     rich_ui: bool = True,
     loading: bool = True,
-    phone_verify: bool = False,
-    phone_iran_only: bool = False,
 ) -> InlineKeyboardMarkup:
     kb = (
         Kb()
@@ -341,12 +339,6 @@ def settings_home(
         .row(blue(t.BTN_SET_GROUP, SettingsCB(action="group")), blue(t.BTN_SET_SUPPORT, SettingsCB(action="support")))
         .row(green(t.BTN_MAINT_ON if maintenance else t.BTN_MAINT_OFF, SettingsCB(action="maint")))
         .row(green(t.BTN_FJ_ON if force_join else t.BTN_FJ_OFF, SettingsCB(action="force")))
-        .row(
-            green("📱 احراز شماره: روشن ✅", SettingsCB(action="phone_toggle"))
-            if phone_verify
-            else blue("📱 احراز شماره: خاموش ⏸", SettingsCB(action="phone_toggle")),
-            blue("🇮🇷 فقط ایران (+98)" if phone_iran_only else "🌍 همه شماره‌ها", SettingsCB(action="phone_iran")),
-        )
         .row(green(t.BTN_RICH_UI_ON, SettingsCB(action="rich")) if rich_ui else blue(t.BTN_RICH_UI_OFF, SettingsCB(action="rich")))
         .row(green(t.BTN_LOADING_ON, SettingsCB(action="loading")) if loading else blue(t.BTN_LOADING_OFF, SettingsCB(action="loading")))
         .row(blue(t.BTN_KB_REPLY if reply_mode else t.BTN_KB_INLINE, SettingsCB(action="kbmode")))
