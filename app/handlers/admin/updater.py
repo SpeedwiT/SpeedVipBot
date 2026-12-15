@@ -102,6 +102,26 @@ def _host_last(app: App, check: github_updater.HostCheckResult | None) -> str:
     return t.LAST_CHECK_SAME.format(at=at)
 
 
+async def _customer_source_label(app: App, gh: github_updater.GitHubConfig, *, docker_mode: bool = False) -> str:
+    if gh.configured:
+        if bl.is_vendor(app):
+            tpl = t.SOURCE_GH_PRIVATE if gh.is_private else t.SOURCE_GH_PUBLIC
+            return tpl.format(repo=esc(gh.repo), branch=esc(gh.branch))
+        return t.SOURCE_GH_PRIVATE_CUSTOMER if gh.is_private else t.SOURCE_GH_PUBLIC_CUSTOMER
+    if docker_mode:
+        from pathlib import Path
+        import json as _json
+
+        sync_file = Path(app.config.control_dir) / "github_sync.json"
+        if sync_file.is_file():
+            with contextlib.suppress(Exception):
+                raw = _json.loads(sync_file.read_text(encoding="utf-8"))
+                if isinstance(raw, dict) and raw.get("repo"):
+                    return t.SOURCE_GH_PRIVATE_CUSTOMER if raw.get("token") else t.SOURCE_GH_PUBLIC_CUSTOMER
+        return t.SOURCE_PACKAGE if updater.install_mode(app) == "package" else t.SOURCE_GIT
+    return t.SOURCE_PACKAGE if not bl.is_vendor(app) else t.SOURCE_GIT
+
+
 async def show_section(event: CallbackQuery | Message, app: App, note: str = "") -> None:
     if app.config.managed:  # hosted tenant: updates go through the provider, not a local agent
         text = t.MANAGED_SECTION.format(version=__version__)
@@ -111,11 +131,7 @@ async def show_section(event: CallbackQuery | Message, app: App, note: str = "")
     if _host_mode(app):
         gh = await github_updater.resolve_github_config(app)
         last_check = await github_updater.read_last_check(app)
-        if gh.configured:
-            tpl = t.SOURCE_GH_PRIVATE if gh.is_private else t.SOURCE_GH_PUBLIC
-            source_label = tpl.format(repo=esc(gh.repo), branch=esc(gh.branch))
-        else:
-            source_label = t.SOURCE_PACKAGE if not bl.is_vendor(app) else t.SOURCE_GIT
+        source_label = await _customer_source_label(app, gh, docker_mode=False)
         text = t.SECTION.format(
             version=__version__,
             build=esc(github_updater.current_host_build(app)),
@@ -136,9 +152,11 @@ async def show_section(event: CallbackQuery | Message, app: App, note: str = "")
         await render(event, app, f"{note}\n\n{text}" if note else text, kb.markup())
         return
     status = updater.read_status(app)
+    gh = await github_updater.resolve_github_config(app)
+    source_label = await _customer_source_label(app, gh, docker_mode=True)
     text = t.SECTION.format(
         version=__version__, build=esc(updater.current_build(app)),
-        source=t.SOURCE_PACKAGE if updater.install_mode(app) == "package" else t.SOURCE_GIT,
+        source=source_label,
         agent=t.AGENT_OK if updater.agent_installed(app) else t.AGENT_MISSING,
         last=_last(app, status),
     )
