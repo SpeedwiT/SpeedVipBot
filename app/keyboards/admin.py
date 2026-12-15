@@ -337,14 +337,20 @@ def settings_home(
         Kb()
         .row(blue(t.BTN_SET_SHOP, SettingsCB(action="shop")), blue(t.BTN_SET_WELCOME, SettingsCB(action="welcome")))
         .row(blue(t.BTN_SET_GROUP, SettingsCB(action="group")), blue(t.BTN_SET_SUPPORT, SettingsCB(action="support")))
-        .row(green(t.BTN_MAINT_ON if maintenance else t.BTN_MAINT_OFF, SettingsCB(action="maint")))
-        .row(green(t.BTN_FJ_ON if force_join else t.BTN_FJ_OFF, SettingsCB(action="force")))
-        .row(green(t.BTN_RICH_UI_ON, SettingsCB(action="rich")) if rich_ui else blue(t.BTN_RICH_UI_OFF, SettingsCB(action="rich")))
-        .row(green(t.BTN_LOADING_ON, SettingsCB(action="loading")) if loading else blue(t.BTN_LOADING_OFF, SettingsCB(action="loading")))
-        .row(blue(t.BTN_KB_REPLY if reply_mode else t.BTN_KB_INLINE, SettingsCB(action="kbmode")))
+        .row(
+            green(t.BTN_MAINT_ON if maintenance else t.BTN_MAINT_OFF, SettingsCB(action="maint")),
+            green(t.BTN_FJ_ON if force_join else t.BTN_FJ_OFF, SettingsCB(action="force")),
+        )
+        .row(
+            green(t.BTN_RICH_UI_ON, SettingsCB(action="rich")) if rich_ui else blue(t.BTN_RICH_UI_OFF, SettingsCB(action="rich")),
+            green(t.BTN_LOADING_ON, SettingsCB(action="loading")) if loading else blue(t.BTN_LOADING_OFF, SettingsCB(action="loading")),
+        )
     )
+    kb_btn = blue(t.BTN_KB_REPLY if reply_mode else t.BTN_KB_INLINE, SettingsCB(action="kbmode"))
     if reply_mode:  # only meaningful while the main menu is a reply keyboard
-        kb.row(blue(t.BTN_KB_PERSIST_ON if persistent else t.BTN_KB_PERSIST_OFF, SettingsCB(action="kbpersist")))
+        kb.row(kb_btn, blue(t.BTN_KB_PERSIST_ON if persistent else t.BTN_KB_PERSIST_OFF, SettingsCB(action="kbpersist")))
+    else:
+        kb.row(kb_btn)
     return (
         kb.row(blue(t.BTN_SET_COLORS, ColorModeCB(back="settings")), blue(t.BTN_SET_REMINDERS, SettingsCB(action="reminders")))
         .row(admin_back())
@@ -361,8 +367,10 @@ COLOR_MODES = (("native", t.BTN_COLOR_NATIVE), ("emoji", t.BTN_COLOR_EMOJI), ("b
 
 def color_modes(current: str, back: str) -> InlineKeyboardMarkup:
     kb = Kb()
-    for mode, label in COLOR_MODES:
-        kb.row(blue(selected(label, mode == current), ColorModeCB(mode=mode, back=back)))
+    buttons = [blue(selected(label, mode == current), ColorModeCB(mode=mode, back=back)) for mode, label in COLOR_MODES]
+    kb.row(*buttons[:2])
+    if len(buttons) > 2:
+        kb.row(*buttons[2:])
     kb.back(AdminCB(section="theme" if back == "theme" else "settings"))
     return kb.markup()
 

@@ -20,7 +20,7 @@ Handler = Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]]
 
 def contact_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(text="📱 ارسال شماره تماس و تایید", request_contact=True)]],
+        keyboard=[[KeyboardButton(text="📱 ارسال شماره تماس و تایید", request_contact=True, style="danger")]],
         resize_keyboard=True,
         one_time_keyboard=True,
     )

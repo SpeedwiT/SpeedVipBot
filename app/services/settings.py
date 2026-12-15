@@ -18,7 +18,7 @@ from app.core.security import Cipher
 from app.db.compat import upsert_insert
 from app.db.models import Setting
 
-CACHE_TTL = 20.0
+CACHE_TTL = 30.0
 
 
 class K:

@@ -691,8 +691,8 @@ BTN_ADM_CUBEPAY = "کارت‌به‌کارت خودکار ⚡"
 BTN_CP_ENABLE = "فعال کردن ✅"
 BTN_CP_DISABLE = "غیرفعال کردن ⛔️"
 BTN_CP_TOKEN = "توکن API 🔑"
-BTN_CP_SHOW_CARD_ON = "نمایش کارت داخل ربات: روشن ✅"
-BTN_CP_SHOW_CARD_OFF = "نمایش کارت داخل ربات: خاموش ⛔️"
+BTN_CP_SHOW_CARD_ON = "نمایش کارت در ربات: روشن ✅"
+BTN_CP_SHOW_CARD_OFF = "نمایش کارت در ربات: خاموش ⛔️"
 CUBEPAY = (
     "⚡ <b>کارت‌به‌کارت با تایید خودکار (CubePay)</b>\n\n"
     "📌 وضعیت: {status}\n"
@@ -991,7 +991,7 @@ DSC_CREATED = "✅ کد تخفیف <code>{code}</code> ساخته شد."
 # Admin: referral
 # =====================================================================================
 BTN_REF_ENABLE = "فعال‌سازی زیرمجموعه‌گیری ✅"
-BTN_REF_DISABLE = "غیرفعال‌سازی زیرمجموعه‌گیری ⏸"
+BTN_REF_DISABLE = "غیرفعال‌سازی زیرمجموعه ⏸"
 BTN_REF_PERCENT = "تغییر درصد پورسانت ٪"
 
 ADMIN_REFERRAL = (

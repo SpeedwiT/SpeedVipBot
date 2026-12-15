@@ -53,6 +53,11 @@ async def _send(
     return await target.bot.send_message(target.chat.id, text, reply_markup=markup)
 
 
+async def _safe_answer_cb(call: CallbackQuery) -> None:
+    with contextlib.suppress(TelegramBadRequest):
+        await call.answer()
+
+
 async def render(
     event: Message | CallbackQuery,
     app: App,
@@ -65,48 +70,61 @@ async def render(
     """Show a screen.
 
     * CallbackQuery: edit the clicked message (text screens); if it cannot be edited (media, too old)
-      delete it and send a new one. The callback query is answered.
+      delete it and send a new one. The callback query is answered concurrently.
     * Message (the user typed something / sent a command): delete the previous screen of this chat
-      and send a new one. `delete_user_message=True` also deletes the user's message (use it for
-      secrets such as passwords and tokens).
+      and send a new one concurrently. `delete_user_message=True` also deletes the user's message.
     """
+    import asyncio
+
     if isinstance(event, CallbackQuery):
-        with contextlib.suppress(TelegramBadRequest):
-            await event.answer()
+        answer_task = asyncio.create_task(_safe_answer_cb(event))
         message = event.message
-        if isinstance(message, Message):
-            if photo is None and (message.text is not None or getattr(message, "rich_message", None) is not None):
-                try:
-                    edited = await message.edit_text(text, reply_markup=markup)
-                    result = edited if isinstance(edited, Message) else message
-                    await _remember(app, message.chat.id, result.message_id)
-                    return result
-                except TelegramBadRequest as exc:
-                    if "not modified" in str(exc).lower():
-                        return message
-                    logger.debug("Edit failed (%s); sending a new screen", exc)
-            with contextlib.suppress(TelegramBadRequest):
-                await message.delete()
-            new = await _send(message, text, markup, photo)
-            await _remember(app, new.chat.id, new.message_id)
+        try:
+            if isinstance(message, Message):
+                if photo is None and (message.text is not None or getattr(message, "rich_message", None) is not None):
+                    try:
+                        edited = await message.edit_text(text, reply_markup=markup)
+                        result = edited if isinstance(edited, Message) else message
+                        if result.message_id != message.message_id:
+                            await _remember(app, message.chat.id, result.message_id)
+                        return result
+                    except TelegramBadRequest as exc:
+                        if "not modified" in str(exc).lower():
+                            return message
+                        logger.debug("Edit failed (%s); sending a new screen", exc)
+                with contextlib.suppress(TelegramBadRequest):
+                    await message.delete()
+                new = await _send(message, text, markup, photo)
+                await _remember(app, new.chat.id, new.message_id)
+                return new
+            # Inaccessible (very old) message: send a fresh screen.
+            chat_id = event.from_user.id
+            new = (
+                await event.bot.send_photo(chat_id, photo if isinstance(photo, str) else BufferedInputFile(photo, "image.png"), caption=text, reply_markup=markup)
+                if photo is not None
+                else await event.bot.send_message(chat_id, text, reply_markup=markup)
+            )
+            await _remember(app, chat_id, new.message_id)
             return new
-        # Inaccessible (very old) message: send a fresh screen.
-        chat_id = event.from_user.id
-        new = (
-            await event.bot.send_photo(chat_id, photo if isinstance(photo, str) else BufferedInputFile(photo, "image.png"), caption=text, reply_markup=markup)
-            if photo is not None
-            else await event.bot.send_message(chat_id, text, reply_markup=markup)
-        )
-        await _remember(app, chat_id, new.message_id)
-        return new
+        finally:
+            if not answer_task.done():
+                await answer_task
 
     previous = await _previous(app, event.chat.id)
+    bg_tasks: list[asyncio.Task] = []
     if previous and previous != event.message_id:
-        with contextlib.suppress(TelegramBadRequest):
-            await event.bot.delete_message(event.chat.id, previous)
+        async def _del_prev() -> None:
+            with contextlib.suppress(TelegramBadRequest):
+                await event.bot.delete_message(event.chat.id, previous)
+        bg_tasks.append(asyncio.create_task(_del_prev()))
     if delete_user_message:
-        with contextlib.suppress(TelegramBadRequest):
-            await event.delete()
+        async def _del_user() -> None:
+            with contextlib.suppress(TelegramBadRequest):
+                await event.delete()
+        bg_tasks.append(asyncio.create_task(_del_user()))
     new = await _send(event, text, markup, photo)
     await _remember(app, new.chat.id, new.message_id)
+    for task in bg_tasks:
+        if not task.done():
+            await task
     return new

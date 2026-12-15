@@ -464,8 +464,8 @@ BTN_SET_SHOP = "نام فروشگاه 🏷"
 BTN_SET_WELCOME = "متن خوش‌آمد 👋"
 BTN_SET_GROUP = "گروه پشتیبانی 👥"
 BTN_SET_SUPPORT = "آیدی پشتیبانی ☎️"
-BTN_MAINT_ON = "حالت تعمیرات: روشن 🛠"
-BTN_MAINT_OFF = "حالت تعمیرات: خاموش 🛠"
+BTN_MAINT_ON = "تعمیرات: روشن 🛠"
+BTN_MAINT_OFF = "تعمیرات: خاموش 🛠"
 BTN_FJ_ON = "عضویت اجباری: روشن ✅"
 BTN_FJ_OFF = "عضویت اجباری: خاموش ❌"
 BTN_SET_COLORS = "حالت رنگ دکمه‌ها 🌈"
@@ -477,12 +477,12 @@ KB_MODE_INLINE_TOAST = "✨ دکمه‌ها به حالت شیشه‌ای (ای�
 KB_MODE_REPLY_APPLIED = "⌨️ از این پس دکمه‌های منوی اصلی زیر کیبورد نمایش داده می‌شوند."
 KB_MODE_INLINE_APPLIED = "✨ حالت شیشه‌ای فعال شد."
 # reply mode: keep the keyboard always open vs. let users collapse it
-BTN_KB_PERSIST_ON = "کیبورد: چسبان (همیشه باز) 📌"   # current = persistent; tap to make it collapsible
+BTN_KB_PERSIST_ON = "کیبورد: چسبان 📌"   # current = persistent; tap to make it collapsible
 BTN_KB_PERSIST_OFF = "کیبورد: قابل‌بستن 🔽"          # current = collapsible; tap to make it sticky
 KB_PERSIST_ON_TOAST = "📌 کیبورد همیشه باز می‌ماند (کاربر نمی‌تواند ببندد)."
 KB_PERSIST_OFF_TOAST = "🔽 کاربر می‌تواند کیبورد را ببندد و تایپ کند؛ با /menu دوباره باز می‌شود."
-BTN_RICH_UI_ON = "✨ طراحی مدرن پیام‌ها: روشن ✅"
-BTN_RICH_UI_OFF = "✨ طراحی مدرن پیام‌ها: خاموش ❌"
+BTN_RICH_UI_ON = "✨ طراحی مدرن: روشن ✅"
+BTN_RICH_UI_OFF = "✨ طراحی مدرن: خاموش ❌"
 RICH_UI_ON_TOAST = "✨ طراحی مدرن (جدول، تیتر و کادر) فعال شد."
 RICH_UI_OFF_TOAST = "✨ طراحی مدرن غیرفعال شد؛ نمایش کلاسیک فعال است."
 BTN_LOADING_ON = "⏳ لودینگ دکمه: روشن ✅"

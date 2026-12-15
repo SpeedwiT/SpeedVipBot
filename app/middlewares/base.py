@@ -91,6 +91,12 @@ class DbSessionMiddleware(BaseMiddleware):
             return result
 
 
+_LAST_SEEN_TOUCH: dict[int, float] = {}
+_LAST_SEEN_INTERVAL = 60.0
+_RESTORE_CACHE: tuple[float, bool] = (0.0, False)
+_RESTORE_CACHE_TTL = 2.0
+
+
 class UserMiddleware(BaseMiddleware):
     """Registers/updates the user, blocks banned users and enforces maintenance mode."""
 
@@ -107,18 +113,35 @@ class UserMiddleware(BaseMiddleware):
             return await handler(event, data)  # groups (support chat): no registration
 
         full_name = (from_user.full_name or "")[:256]
-        stmt = upsert_insert(session, User).values(id=from_user.id, username=from_user.username, full_name=full_name)
-        stmt = stmt.on_conflict_do_update(
-            index_elements=[User.id],
-            set_={"username": stmt.excluded.username, "full_name": stmt.excluded.full_name, "last_seen_at": stmt.excluded.last_seen_at},
-        ).returning(User.id, (User.created_at == User.last_seen_at).label("is_new"))
-        row = (await session.execute(stmt)).one()
-        user = await session.get(User, from_user.id, populate_existing=True)
-        if dialect_name(session) == "sqlite":
-            # Release SQLite's single writer lock before running downstream handlers/services.
-            await session.commit()
+        now_mono = time.monotonic()
+        last_touch = _LAST_SEEN_TOUCH.get(from_user.id, 0.0)
+        user = await session.get(User, from_user.id)
+        is_new = False
+        needs_write = (
+            user is None
+            or user.username != from_user.username
+            or (user.full_name or "") != full_name
+            or (now_mono - last_touch) >= _LAST_SEEN_INTERVAL
+        )
+        if needs_write:
+            stmt = upsert_insert(session, User).values(id=from_user.id, username=from_user.username, full_name=full_name)
+            stmt = stmt.on_conflict_do_update(
+                index_elements=[User.id],
+                set_={"username": stmt.excluded.username, "full_name": stmt.excluded.full_name, "last_seen_at": stmt.excluded.last_seen_at},
+            ).returning(User.id, (User.created_at == User.last_seen_at).label("is_new"))
+            row = (await session.execute(stmt)).one()
+            is_new = bool(row.is_new)
+            user = await session.get(User, from_user.id, populate_existing=True)
+            if dialect_name(session) == "sqlite":
+                # Release SQLite's single writer lock before running downstream handlers/services.
+                await session.commit()
+            _LAST_SEEN_TOUCH[from_user.id] = now_mono
+            if len(_LAST_SEEN_TOUCH) > 10_000:
+                cutoff = now_mono - _LAST_SEEN_INTERVAL
+                _LAST_SEEN_TOUCH.clear()
+                _LAST_SEEN_TOUCH[from_user.id] = now_mono
         data["user"] = user
-        data["is_new_user"] = bool(row.is_new)
+        data["is_new_user"] = is_new
 
         if user.is_banned and not is_admin:
             await _reply(event, common.BANNED)
@@ -130,8 +153,15 @@ class UserMiddleware(BaseMiddleware):
 
 
 async def _restoring(app: App) -> bool:
+    global _RESTORE_CACHE
+    now_mono = time.monotonic()
+    cached_at, cached_val = _RESTORE_CACHE
+    if now_mono - cached_at < _RESTORE_CACHE_TTL:
+        return cached_val
     try:
-        return bool(await app.redis.exists(RESTORE_FLAG_KEY))
+        val = bool(await app.redis.exists(RESTORE_FLAG_KEY))
+        _RESTORE_CACHE = (now_mono, val)
+        return val
     except Exception:  # Redis hiccup: never block the bot because of this check
         logger.warning("Could not check the restore flag", exc_info=True)
         return False

@@ -118,15 +118,13 @@ async def show_phone_verify_admin(event: Message | CallbackQuery, app: App) -> N
     markup = (
         Kb()
         .row(
-            red("⏸ غیرفعال‌سازی احراز هویت", SettingsCB(action="phone_toggle"))
+            red("⏸ غیرفعال‌سازی", SettingsCB(action="phone_toggle"))
             if enabled
-            else green("✅ فعال‌سازی احراز هویت", SettingsCB(action="phone_toggle"))
-        )
-        .row(
+            else green("✅ فعال‌سازی", SettingsCB(action="phone_toggle")),
             blue(
-                "🇮🇷 حالت فعلی: فقط ایران (+98) (تغییر)" if iran_only else "🌍 حالت فعلی: همه شماره‌ها (تغییر)",
+                "🇮🇷 فقط ایران (+98)" if iran_only else "🌍 همه شماره‌ها",
                 SettingsCB(action="phone_iran"),
-            )
+            ),
         )
         .row(kb.admin_back())
         .markup()

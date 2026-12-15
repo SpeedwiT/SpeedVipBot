@@ -123,17 +123,15 @@ async def show_section(event: CallbackQuery | Message, app: App, note: str = "")
             agent=t.HOST_MODE_OK,
             last=_host_last(app, last_check),
         )
-        kb = Kb().row(green(t.BTN_UP_CHECK, UpCB(action="check")))
+        kb = Kb().row(green(t.BTN_UP_CHECK, UpCB(action="check")), blue(t.BTN_UP_REFRESH, UpCB(action="home")))
         if last_check is not None and last_check.ok and last_check.update_available:
             kb.row(green(t.BTN_UP_INSTALL, UpCB(action="install")))
         if bl.is_vendor(app):
-            kb.row(blue(t.BTN_UP_GITHUB, UpCB(action="gh")))
-            kb.row(blue(t.BTN_UP_NOTES, UpCB(action="notes")))
+            kb.row(blue(t.BTN_UP_GITHUB, UpCB(action="gh")), blue(t.BTN_UP_NOTES, UpCB(action="notes")))
         else:
             from app.keyboards.botlicense import BlCB
 
             kb.row(blue(t.BTN_UP_SERVER, BlCB(action="server")))
-        kb.row(blue(t.BTN_UP_REFRESH, UpCB(action="home")))
         kb.back(AdminCB(section="home"))
         await render(event, app, f"{note}\n\n{text}" if note else text, kb.markup())
         return
@@ -144,20 +142,20 @@ async def show_section(event: CallbackQuery | Message, app: App, note: str = "")
         agent=t.AGENT_OK if updater.agent_installed(app) else t.AGENT_MISSING,
         last=_last(app, status),
     )
-    kb = Kb().row(green(t.BTN_UP_CHECK, UpCB(action="check")))
+    kb = Kb().row(green(t.BTN_UP_CHECK, UpCB(action="check")), blue(t.BTN_UP_REFRESH, UpCB(action="home")))
     if status is not None and status.update_available:
         kb.row(green(t.BTN_UP_INSTALL, UpCB(action="install")))
     if updater.install_mode(app) == "package" and not bl.is_vendor(app):
         from app.keyboards.botlicense import BlCB
 
         auto = bool(await app.settings.get(K.UPDATE_AUTO_INSTALL))
-        kb.row((green if auto else blue)(t.BTN_UP_AUTO_ON if auto else t.BTN_UP_AUTO_OFF, UpCB(action="auto")))
-        kb.row(blue(t.BTN_UP_SERVER, BlCB(action="server")))  # fix the license-server address if it moved
+        kb.row(
+            (green if auto else blue)(t.BTN_UP_AUTO_ON if auto else t.BTN_UP_AUTO_OFF, UpCB(action="auto")),
+            blue(t.BTN_UP_SERVER, BlCB(action="server")),
+        )
     if bl.is_vendor(app):
         # The seller writes what's new; customers see it in the update notification + on update.
-        kb.row(blue(t.BTN_UP_NOTES, UpCB(action="notes")))
-        kb.row(blue(t.BTN_UP_GITHUB, UpCB(action="gh")))
-    kb.row(blue(t.BTN_UP_REFRESH, UpCB(action="home")))
+        kb.row(blue(t.BTN_UP_GITHUB, UpCB(action="gh")), blue(t.BTN_UP_NOTES, UpCB(action="notes")))
     kb.back(AdminCB(section="home"))
     await render(event, app, f"{note}\n\n{text}" if note else text, kb.markup())
 
@@ -299,14 +297,11 @@ async def _show_gh_settings(event: CallbackQuery | Message, app: App, note: str 
         privacy=t.GH_PRIVACY_PRIVATE if gh.is_private else t.GH_PRIVACY_PUBLIC,
         token=esc(gh.masked_token),
     )
-    kb = (
-        Kb()
-        .row(blue(t.BTN_GH_REPO, UpCB(action="gh_repo")))
-        .row(blue(t.BTN_GH_BRANCH, UpCB(action="gh_branch")))
-        .row(green(t.BTN_GH_TOKEN, UpCB(action="gh_token")))
-    )
+    kb = Kb().row(blue(t.BTN_GH_REPO, UpCB(action="gh_repo")), blue(t.BTN_GH_BRANCH, UpCB(action="gh_branch")))
     if gh.is_private:
-        kb.row(red(t.BTN_GH_CLEAR_TOKEN, UpCB(action="gh_clear")))
+        kb.row(green(t.BTN_GH_TOKEN, UpCB(action="gh_token")), red(t.BTN_GH_CLEAR_TOKEN, UpCB(action="gh_clear")))
+    else:
+        kb.row(green(t.BTN_GH_TOKEN, UpCB(action="gh_token")))
     kb.back(UpCB(action="home"))
     await render(event, app, f"{note}\n\n{text}" if note else text, kb.markup())
 
