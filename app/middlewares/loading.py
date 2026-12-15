@@ -35,15 +35,6 @@ def _should_animate(event: TelegramObject) -> int | None:
             return None
         return msg.chat.id
 
-    if isinstance(event, Message):
-        if event.chat.type != ChatType.PRIVATE:
-            return None
-        text = (event.text or "").strip()
-        if not text.startswith("/"):
-            return None
-        cmd = text.split()[0].split("@", 1)[0].lower()
-        return event.chat.id if cmd in _ENTRY_COMMANDS else None
-
     return None
 
 
@@ -81,5 +72,7 @@ class ButtonLoadingMiddleware(BaseMiddleware):
             return await handler(event, data)
         finally:
             if loading_msg is not None:
-                with contextlib.suppress(Exception):
-                    await bot.delete_message(chat_id=chat_id, message_id=loading_msg.message_id)
+                async def _cleanup() -> None:
+                    with contextlib.suppress(Exception):
+                        await bot.delete_message(chat_id=chat_id, message_id=loading_msg.message_id)
+                asyncio.create_task(_cleanup())

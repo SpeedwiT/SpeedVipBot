@@ -411,7 +411,20 @@ async def check_errors(app: App) -> Check:
     from app.texts import diagnostics as t
 
     day_ago = time.time() - 24 * 3600
-    recent = [e for e in await recent_errors(app) if e.get("at", 0) >= day_ago]
+    benign = (
+        "bot was blocked by the user",
+        "user is deactivated",
+        "message is not modified",
+        "query is too old",
+        "message to delete not found",
+        "message to edit not found",
+    )
+    recent = [
+        e for e in await recent_errors(app)
+        if e.get("at", 0) >= day_ago
+        and e.get("type") != "TelegramForbiddenError"
+        and not any(b in str(e.get("message") or "").lower() for b in benign)
+    ]
     if not recent:
         return Check("errors", OK, t.CHECK_ERRORS, t.ERRORS_NONE)
     kinds = len({e.get("sig") for e in recent})

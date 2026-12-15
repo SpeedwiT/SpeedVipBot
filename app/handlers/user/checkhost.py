@@ -55,12 +55,19 @@ def _kb(token: str, active: str = "ping") -> InlineKeyboardMarkup:
     )
 
 
+_BOT_IDENTITY_CACHE: dict[int, tuple[str, str]] = {}
+
+
 async def _bot_identity(bot: Bot) -> tuple[str, str]:
-    """Auto-detect the bot's display name and @username."""
+    """Auto-detect and cache the bot's display name and @username."""
+    cached = _BOT_IDENTITY_CACHE.get(bot.id)
+    if cached is not None:
+        return cached
     try:
         me = await bot.me()
         name = (me.first_name or "Speed iT").strip()
         handle = f"@{me.username}" if me.username else "@SpeediT_Bot"
+        _BOT_IDENTITY_CACHE[bot.id] = (name, handle)
         return name, handle
     except Exception:
         return "Speed iT", "@SpeediT_Bot"

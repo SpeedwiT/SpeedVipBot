@@ -578,7 +578,28 @@ class SettingsService:
         return value
 
     async def get_many(self, *keys: str) -> dict[str, Any]:
-        return {key: await self.get(key) for key in keys}
+        now = time.monotonic()
+        result: dict[str, Any] = {}
+        missing: list[str] = []
+        for key in keys:
+            if key not in DEFAULTS:
+                raise KeyError(f"unknown setting {key!r}")
+            cached = self._cache.get(key)
+            if cached is not None and now - cached.at < CACHE_TTL:
+                result[key] = cached.value
+            else:
+                missing.append(key)
+        if missing:
+            from sqlalchemy import select as _select
+            async with self._session_factory() as session:
+                rows = (await session.execute(_select(Setting).where(Setting.key.in_(missing)))).scalars().all()
+            by_key = {r.key: r.value for r in rows}
+            t_now = time.monotonic()
+            for key in missing:
+                val = self._decode(key, by_key[key]) if key in by_key else DEFAULTS[key]
+                self._cache[key] = _Cached(val, t_now)
+                result[key] = val
+        return result
 
     async def set(self, key: str, value: Any) -> None:
         if key not in DEFAULTS:

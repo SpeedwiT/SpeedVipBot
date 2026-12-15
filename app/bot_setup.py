@@ -87,6 +87,10 @@ async def on_error(event: ErrorEvent, **data: object) -> bool:
     where = f"callback {call.data!r}" if call else f"message {(message.text or '')[:40]!r}" if message else update.event_type
     user_id = (call.from_user.id if call else message.from_user.id if message and message.from_user else None)
     transient = _is_transient_network_error(event.exception)
+    benign = _is_benign_telegram_error(event.exception)
+    if benign:
+        logger.debug("Ignored benign Telegram error for %s from %s: %r", where, user_id, event.exception)
+        return True
     if transient:
         logger.warning("Transient network blip for %s from %s: %r", where, user_id, event.exception)
     else:
@@ -105,6 +109,26 @@ _TRANSIENT_NETWORK_EXCEPTIONS = (
     "ClientConnectorError", "ServerDisconnectedError", "ClientOSError", "ConnectionResetError",
     "TimeoutError", "ServerTimeoutError", "ClientHttpProxyError",
 )
+
+
+_BENIGN_TELEGRAM_MARKERS = (
+    "bot was blocked by the user",
+    "user is deactivated",
+    "chat not found",
+    "bot was kicked",
+    "message is not modified",
+    "query is too old",
+    "message to delete not found",
+    "message to edit not found",
+)
+
+
+def _is_benign_telegram_error(exc: BaseException) -> bool:
+    """User-side blocks or harmless Telegram race conditions that are not bot bugs."""
+    if type(exc).__name__ == "TelegramForbiddenError":
+        return True
+    msg = str(exc).lower()
+    return any(m in msg for m in _BENIGN_TELEGRAM_MARKERS)
 
 
 def _is_transient_network_error(exc: BaseException) -> bool:
