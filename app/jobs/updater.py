@@ -120,10 +120,19 @@ async def auto_check(ctx: dict[str, Any]) -> bool:
 
     from app.services import github_updater
 
-    if github_updater.is_host_environment(app):
+    gh = await github_updater.resolve_github_config(app)
+    if github_updater.is_host_environment(app) or gh.configured:
         res = await github_updater.check_host_updates(app)
         if res.ok and res.update_available:
-            await notify_update_available(app, ctx["bot"], res.current, res.latest, res.changes, notes=res.notes)
+            if (
+                not github_updater.is_host_environment(app)
+                and await app.settings.get(K.UPDATE_AUTO_INSTALL)
+                and updater.agent_installed(app)
+                and not updater.request_pending(app)
+            ):
+                await start_auto_update(app, ctx["bot"], res.current, res.latest)
+            else:
+                await notify_update_available(app, ctx["bot"], res.current, res.latest, res.changes, notes=res.notes)
         return res.ok
 
     if not updater.agent_installed(app) or updater.request_pending(app):
