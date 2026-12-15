@@ -248,7 +248,7 @@ def service_view(service: Service, account: VpnAccount | None, *, speedtest_url:
     if link or links or (account is not None and account.panel_id):
         kb.row(
             green("⚡️ اسپید تست", web_app=speedtest_url) if speedtest_url else None,
-            blue("📡 بررسی پینگ سرور", ServiceCB(kind="vpn", id=service.id, action="pinghost")),
+            blue("🏓 بررسی پینگ سرور", ServiceCB(kind="vpn", id=service.id, action="pinghost")),
         )
     if account is not None and not account.is_test and service.status in ("active", "expired"):
         kb.row(green(texts.BTN_RENEW, ServiceCB(kind="vpn", id=service.id, action="renew")))

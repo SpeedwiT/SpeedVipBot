@@ -1387,38 +1387,73 @@ async def cb_service_pinghost(
     if owned is None:
         return
     _, account = owned
+    import ipaddress
     from urllib.parse import urlparse
+    from aiogram.types import BufferedInputFile
     from app.db.models import Panel
     from app.handlers.user.checkhost import _bot_identity, _caption, _kb
     from app.services import checkhost as ch
     from app.services.checkhost_render import render_report_png
-    from aiogram.types import BufferedInputFile
 
-    raw_host = ""
+    candidates: list[str] = []
+    link = vpn.service_link(account)
+    if link:
+        candidates.append(urlparse(link).hostname or "")
+    for item_link in vpn.service_links(account) or []:
+        if "://" in item_link:
+            candidates.append(urlparse(item_link).hostname or "")
     if account.panel_id:
         panel = await session.get(Panel, account.panel_id)
         if panel is not None and panel.base_url:
-            raw_host = urlparse(panel.base_url).hostname or ""
-    if not raw_host:
-        link = vpn.service_link(account)
-        if link:
-            raw_host = urlparse(link).hostname or ""
-    parsed = ch.extract_target(raw_host)
+            candidates.append(urlparse(panel.base_url).hostname or "")
+
+    parsed: tuple[str, str] | None = None
+    for host in candidates:
+        host = (host or "").strip()
+        if not host or host.lower() in ("localhost", "127.0.0.1", "::1"):
+            continue
+        try:
+            ip_obj = ipaddress.ip_address(host)
+            if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local:
+                continue
+        except ValueError:
+            pass
+        parsed = ch.extract_target(host)
+        if parsed is not None:
+            break
+
     if parsed is None:
-        await _alert(call, "❗️ آدرس سرور برای این سرویس یافت نشد.")
+        await _alert(call, "❗️ آدرس عمومی سرور برای این سرویس یافت نشد.")
         return
-    await call.answer("🔄 در حال بررسی پینگ سرور...")
+
     target, kind = parsed
+    with contextlib.suppress(Exception):
+        await call.answer("🏓 در حال بررسی پینگ سرور...")
+    status_msg = await bot.send_message(
+        call.from_user.id,
+        f"🔄 در حال بررسی پینگ سرور <code>{esc(target)}</code>…",
+    )
     brand_name, bot_handle = await _bot_identity(bot)
-    report, detail_lines, raw = await ch.run_check(app, target, kind, mode="ping", brand_name=brand_name, bot_handle=bot_handle)
-    png_bytes = await asyncio.to_thread(render_report_png, report)
-    token = await ch.save_session_cache(app, target, kind, raw["info"], detail_lines)
-    if call.message:
-        await call.message.reply_photo(
+    try:
+        report, detail_lines, raw = await ch.run_check(
+            app, target, kind, mode="ping", brand_name=brand_name, bot_handle=bot_handle
+        )
+        png_bytes = await asyncio.to_thread(render_report_png, report)
+        token = await ch.save_session_cache(app, target, kind, raw["info"], detail_lines)
+        await bot.send_photo(
+            chat_id=call.from_user.id,
             photo=BufferedInputFile(png_bytes, filename=f"checkhost-{target}.png"),
             caption=_caption(report.probe_label, target, raw["info"], bot_handle),
             reply_markup=_kb(token, "ping"),
         )
+        with contextlib.suppress(Exception):
+            await status_msg.delete()
+    except Exception as exc:
+        logger.warning("Service pinghost failed for %s: %s", target, exc)
+        with contextlib.suppress(Exception):
+            await status_msg.edit_text(
+                f"❗️ خطا در بررسی پینگ سرور <code>{esc(target)}</code>. لطفاً چند لحظه دیگر دوباره تلاش کنید."
+            )
 
 
 @router.callback_query(ServiceCB.filter((F.kind == "vpn") & (F.action == "qr")))
