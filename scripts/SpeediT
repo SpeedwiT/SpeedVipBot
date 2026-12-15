@@ -471,11 +471,11 @@ package_post() {
     case $seen in *" $server "*) continue ;; esac
     seen+="$server "
     if [[ -n $out ]]; then
-      HTTP_CODE=$(curl -sS --connect-timeout 15 --max-time 600 -o "$out" -w '%{http_code}' \
+      HTTP_CODE=$(curl -sSL --connect-timeout 15 --max-time 600 -o "$out" -w '%{http_code}' \
         -H 'Content-Type: application/json' --data "{\"code\":\"$code\"}" "${server}$path" 2>/dev/null) || HTTP_CODE=000
       HTTP_BODY=""
       if [[ $HTTP_CODE != 200 && -f $out ]]; then
-        HTTP_BODY=$(head -c 4000 "$out")
+        HTTP_BODY=$(head -c 4000 "$out" | tr -d '\0')
       fi
     else
       # http_request signature is URL CONFIG_EXTRA [curl args...]; the "" is the (empty) config block.
