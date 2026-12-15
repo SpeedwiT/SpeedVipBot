@@ -24,8 +24,8 @@ SECTION = (
 )
 SOURCE_GIT = "گیت‌هاب (نسخه‌ی سازنده)"
 SOURCE_PACKAGE = "سرور لایسنس فروشنده"
-SOURCE_GH_PRIVATE_CUSTOMER = "گیت‌هاب پرایوت سازنده 🔐"
-SOURCE_GH_PUBLIC_CUSTOMER = "گیت‌هاب سازنده 🌍"
+SOURCE_GH_PRIVATE_CUSTOMER = "گیت‌هاب سازنده"
+SOURCE_GH_PUBLIC_CUSTOMER = "گیت‌هاب سازنده"
 AGENT_OK = "✅ فعال"
 AGENT_MISSING = "⚠️ نصب نشده — روی سرور یک‌بار <code>sudo SpeediT agent setup</code> (یا <code>sudo SpeediT restart</code>) را بزنید؛ بعد دوباره امتحان کنید"
 LAST_NONE = ""
