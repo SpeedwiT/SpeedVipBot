@@ -276,7 +276,8 @@ def item_price(item: object) -> str:
     """Admin card: '1,250,000 تومان' or '1,250,000 تومان (💵 12.5$ دلاری)'."""
     from app.utils.text import money
 
-    text = money(int(getattr(item, "price", 0) or 0))
+    price_val = int(getattr(item, "price", 0) or 0)
+    text = "رایگان 🎁" if price_val == 0 else money(price_val)
     usd = getattr(item, "price_usd", None)
     return f"{text} (💵 {format_usd(usd)} دلاری)" if usd is not None else text
 

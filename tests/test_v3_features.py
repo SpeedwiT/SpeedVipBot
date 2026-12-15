@@ -11,13 +11,14 @@ from sqlalchemy import select
 
 from app.bot_setup import create_bot, create_dispatcher
 from app.core.context import build_app
+from aiogram.types import Contact
 from app.db.enums import InvoiceKind, InvoiceStatus, PaymentMethod, ProductKind, ServiceStatus
 from app.db.models import Admin, Invoice, Service
-from app.keyboards.admin import ThemeCB
+from app.keyboards.admin import SettingsCB, ThemeCB
 from app.keyboards.botlicense import VdCB
 from app.keyboards.common import MenuCB, ServiceCB
 from app.services import botlicense as bl
-from app.services import festival, purchase, relay
+from app.services import festival, phone_verify, purchase, rates, relay
 from app.services.settings import K
 from app.texts import common
 from app.ui.buttons import Kb, blue, green, red
@@ -338,3 +339,62 @@ async def test_first_vpn_offer_one_time_only(app, session):
     )
     assert q2.discount_amount == 0
     assert q2.final_price == 100_000
+
+
+# ------------------------------------------------------------------ 7. Phone verification gate
+
+
+def test_phone_normalization_and_iran_check():
+    assert phone_verify.normalize_phone("09123456789") == "+989123456789"
+    assert phone_verify.normalize_phone("989123456789") == "+989123456789"
+    assert phone_verify.normalize_phone("+1 415-555-1234") == "+14155551234"
+    assert phone_verify.is_iran_phone("09123456789") is True
+    assert phone_verify.is_iran_phone("+14155551234") is False
+
+
+async def test_phone_verify_gate_and_iran_only(app, tg, session):
+    await make_user(session, tg.user_id, balance=0)
+    await make_user(session, ADMIN_ID, balance=0)
+    await session.commit()
+
+    await app.settings.set(K.PHONE_VERIFY_ENABLED, True)
+    await app.settings.set(K.PHONE_VERIFY_IRAN_ONLY, True)
+
+    # Unverified user gets gated on /start
+    await tg.send("/start")
+    assert "تایید شماره تماس" in tg.screen().text
+
+    # Non-Iranian contact rejected when iran_only=True
+    await tg.send_message_object(contact=Contact(phone_number="+14155551234", first_name="Ali", user_id=tg.user_id))
+    assert "شماره ایران" in tg.screen().text
+    assert await phone_verify.is_verified(app, tg.user_id) is False
+
+    # Iranian contact accepted and opens main menu
+    reqs = await tg.send_message_object(contact=Contact(phone_number="09123456789", first_name="Ali", user_id=tg.user_id))
+    assert await phone_verify.get_phone(app, tg.user_id) == "+989123456789"
+    assert any("ثبت و تایید شد" in (getattr(r, "text", "") or "") for r in reqs)
+
+    # Admin toggles work
+    admin_tg = tg.as_user(ADMIN_ID, first_name="Admin", username="boss")
+    await admin_tg.send("/start")
+    await admin_tg.click_data(SettingsCB(action="phone_toggle").pack())
+    assert await app.settings.get(K.PHONE_VERIFY_ENABLED) is False
+    await admin_tg.click_data(SettingsCB(action="phone_iran").pack())
+    assert await app.settings.get(K.PHONE_VERIFY_IRAN_ONLY) is False
+
+
+# ------------------------------------------------------------------ 8. Free (0 Toman) VPN & Virtual pricing
+
+
+async def test_free_product_pricing_and_checkout(app, session):
+    uid = USER_ID + 60
+    await make_user(session, uid, balance=0)
+    await session.commit()
+
+    assert rates.price_input("0", 0, 1_000_000_000) == 0
+    q = await purchase.quote_price(session, user_id=uid, kind=ProductKind.VPN, base_price=0, code=None, app=app)
+    assert q.final_price == 0
+    res = await purchase.checkout(
+        session, app, user_id=uid, kind=ProductKind.VIRTUAL, quote=q, title="خدمات رایگان"
+    )
+    assert res.invoice.amount == 0

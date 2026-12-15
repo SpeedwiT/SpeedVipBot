@@ -76,10 +76,13 @@ async def show_settings(event: Message | CallbackQuery, app: App) -> None:
         K.SHOP_NAME, K.WELCOME_TEXT, K.SUPPORT_CHAT_ID, K.SUPPORT_USERNAME, K.MAINTENANCE, K.FORCE_JOIN_ENABLED,
         K.RICH_UI_ENABLED, K.BUTTON_LOADING_ENABLED, K.BUTTON_LOADING_EMOJI,
         K.BUTTON_COLOR_MODE, K.EXPIRY_REMINDER_DAYS, K.KEYBOARD_MODE, K.KEYBOARD_PERSISTENT,
+        K.PHONE_VERIFY_ENABLED, K.PHONE_VERIFY_IRAN_ONLY,
     )
     rich_ui = bool(values[K.RICH_UI_ENABLED])
     loading = bool(values[K.BUTTON_LOADING_ENABLED])
     loading_emoji = str(values[K.BUTTON_LOADING_EMOJI] or "⏳")
+    phone_verify_on = bool(values[K.PHONE_VERIFY_ENABLED])
+    phone_iran_only = bool(values[K.PHONE_VERIFY_IRAN_ONLY])
     text = t.SETTINGS_HOME.format(
         shop=esc(values[K.SHOP_NAME]),
         welcome=t.WELCOME_DEFAULT if values[K.WELCOME_TEXT] == DEFAULT_WELCOME else t.WELCOME_CUSTOM,
@@ -92,13 +95,37 @@ async def show_settings(event: Message | CallbackQuery, app: App) -> None:
         color_mode=t.COLOR_MODE_TITLES.get(values[K.BUTTON_COLOR_MODE], t.COLOR_MODE_TITLES["native"]),
         reminders=reminder_days_text(values[K.EXPIRY_REMINDER_DAYS] or []),
     )
+    text += (
+        f"\n📱 <b>احراز شماره تماس:</b> {'روشن ✅' if phone_verify_on else 'خاموش ⏸'} "
+        f"({'فقط ایران +98 🇮🇷' if phone_iran_only else 'همه شماره‌ها 🌍'})"
+    )
     await render(event, app, text, kb.settings_home(
         bool(values[K.MAINTENANCE]), bool(values[K.FORCE_JOIN_ENABLED]),
         reply_mode=str(values[K.KEYBOARD_MODE] or "inline") == "reply",
         persistent=bool(values[K.KEYBOARD_PERSISTENT]),
         rich_ui=rich_ui,
         loading=loading,
+        phone_verify=phone_verify_on,
+        phone_iran_only=phone_iran_only,
     ))
+
+
+@router.callback_query(SettingsCB.filter(F.action == "phone_toggle"))
+async def settings_phone_toggle(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.clear()
+    new_val = not bool(await app.settings.get(K.PHONE_VERIFY_ENABLED))
+    await app.settings.set(K.PHONE_VERIFY_ENABLED, new_val)
+    await call.answer("📱 احراز شماره تماس روشن شد ✅" if new_val else "📱 احراز شماره تماس خاموش شد ⏸")
+    await show_settings(call, app)
+
+
+@router.callback_query(SettingsCB.filter(F.action == "phone_iran"))
+async def settings_phone_iran(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.clear()
+    new_val = not bool(await app.settings.get(K.PHONE_VERIFY_IRAN_ONLY))
+    await app.settings.set(K.PHONE_VERIFY_IRAN_ONLY, new_val)
+    await call.answer("🇮🇷 محدودیت شماره: فقط ایران (+98)" if new_val else "🌍 محدودیت شماره: همه کشورها")
+    await show_settings(call, app)
 
 
 @router.callback_query(AdminCB.filter(F.section == "settings"))

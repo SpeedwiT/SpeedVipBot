@@ -300,7 +300,7 @@ async def _show_price(value: Any, ctx: Ctx) -> str:
 
 
 async def _parse_price(text: str, ctx: Ctx) -> int | str:
-    value = rates.price_input(text, 1_000, 1_000_000_000)
+    value = rates.price_input(text, 0, 1_000_000_000)
     if value is None:
         raise Invalid(t.ERR_PRICE)
     return value

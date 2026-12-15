@@ -259,6 +259,10 @@ async def show_card(
         tickets=tickets,
         bank_card=await kyc.card_summary(app, session, uid),
     )
+    from app.services import phone_verify
+
+    phone = await phone_verify.get_phone(app, uid)
+    text += f"\n📱 <b>شماره تماس تاییدشده:</b> <code>{esc(phone)}</code>" if phone else "\n📱 <b>شماره تماس تاییدشده:</b> ثبت نشده"
     cards = len(await kyc.user_cards(session, uid))
     await render(event, app, text, kb.user_card(uid, banned=target.is_banned, f=f, page=page, cards=cards))
 

@@ -46,6 +46,9 @@ class K:
     SUPPORT_CHAT_ID = "support_chat_id"  # group that receives tickets/receipts; None = admins' PMs
     SUPPORT_USERNAME = "support_username"  # shown to users, e.g. "@SpeedSupport"
     FORCE_JOIN_ENABLED = "force_join_enabled"
+    PHONE_VERIFY_ENABLED = "phone_verify_enabled"
+    PHONE_VERIFY_IRAN_ONLY = "phone_verify_iran_only"
+    PHONE_VERIFIED_USERS = "phone_verified_users"
     FORCE_JOIN_LEAVE_MODE = "force_join_leave_mode"  # bot_only | bot_and_vpn
     CHANNEL_WELCOME_ENABLED = "channel_welcome_enabled"  # ephemeral "Only visible to you" welcome on channel join
     CHANNEL_WELCOME_TEXT = "channel_welcome_text"
@@ -465,6 +468,9 @@ DEFAULTS: dict[str, Any] = {
     K.KEYBOARD_PERSISTENT: False,  # collapsible by default, so users can hide the keyboard and type freely
     K.COLORED_BUTTONS: True,
     K.COLOR_SCHEME: "default",
+    K.PHONE_VERIFY_ENABLED: False,
+    K.PHONE_VERIFY_IRAN_ONLY: False,
+    K.PHONE_VERIFIED_USERS: {},
     K.VPN_FIRST_OFFER: {},
     K.MANAGED_HOSTING_ENABLED: False,
     K.MANAGED_CAPACITY: 0,
