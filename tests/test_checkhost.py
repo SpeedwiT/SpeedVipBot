@@ -106,8 +106,8 @@ async def test_auto_checkhost_private_and_group(tg, session):
         assert "tanlm.vudfaro.ir" in (photo.caption or "")
         assert "AS34918" in (photo.caption or "")
         labels = [b.text for row in photo.reply_markup.inline_keyboard for b in row]
-        assert "Ping" in labels and "HTTP" in labels and "DNS" in labels
-        assert "TCP · 443" in labels and "UDP · 53" in labels
+        assert "🏓 Ping" in labels and "🌐 HTTP" in labels and "🔎 DNS" in labels
+        assert "🔌 TCP · 443" in labels and "📡 UDP · 53" in labels
         assert "🌐 اتصال‌های شبکه" in labels
         assert "👀 گزارش کامل" in labels
         assert "👀 اطلاعات میزبان" in labels

@@ -47,8 +47,8 @@ def _kb(token: str, active: str = "ping") -> InlineKeyboardMarkup:
 
     return (
         Kb()
-        .row(_btn("Ping", "ping"), _btn("HTTP", "http"), _btn("DNS", "dns"))
-        .row(_btn("TCP · 443", "tcp"), _btn("UDP · 53", "udp"))
+        .row(_btn("🏓 Ping", "ping"), _btn("🌐 HTTP", "http"), _btn("🔎 DNS", "dns"))
+        .row(_btn("🔌 TCP · 443", "tcp"), _btn("📡 UDP · 53", "udp"))
         .row(blue("🌐 اتصال‌های شبکه", ChCB(action="links", token=token)))
         .row(blue("👀 گزارش کامل", ChCB(action="full", token=token)), blue("👀 اطلاعات میزبان", ChCB(action="info", token=token)))
         .markup()
