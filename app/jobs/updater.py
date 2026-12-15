@@ -62,8 +62,7 @@ async def start_auto_update(app, bot, current: str, latest: str) -> None:
 
 NOTIFIED_KEY = "vipbot:update:notified:{build}"
 CHECK_THROTTLE_KEY = "vipbot:update:autocheck"
-CHECK_EVERY_MINUTES = 10
-CHECK_THROTTLE_SECONDS = 270
+CHECK_THROTTLE_SECONDS = 50
 
 
 async def notify_update_available(
@@ -140,5 +139,5 @@ async def auto_check(ctx: dict[str, Any]) -> bool:
 FUNCTIONS: list[Any] = []
 CRON_JOBS: list[Any] = [
     cron(update_watch, second=40, run_at_startup=True),
-    cron(auto_check, minute=set(range(3, 60, CHECK_EVERY_MINUTES))),
+    cron(auto_check, second=15, run_at_startup=True),
 ]
