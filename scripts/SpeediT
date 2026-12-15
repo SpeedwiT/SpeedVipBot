@@ -487,9 +487,55 @@ package_post() {
 }
 
 # package_check - sets PKG_LATEST (build on the license server); 1 with a message when it fails.
+github_sync_field() {
+  local file="$CONTROL_DIR/github_sync.json" key=$1
+  [[ -r $file ]] || return 1
+  json_string "$key" "$(cat "$file" 2>/dev/null)"
+}
+
+github_sync_check() {
+  local repo branch token url body sha
+  repo=$(github_sync_field repo) || return 1
+  [[ -n $repo ]] || return 1
+  branch=$(github_sync_field branch) || branch="main"
+  [[ -n $branch ]] || branch="main"
+  token=$(github_sync_field token) || token=""
+  url="https://api.github.com/repos/$repo/commits?sha=$branch&per_page=15"
+  local hdrs=(-H "Accept: application/vnd.github+json" -H "User-Agent: SpeediT-Updater/1.0")
+  [[ -n $token ]] && hdrs+=(-H "Authorization: Bearer $token")
+  body=$(curl -fsSL --max-time 15 "${hdrs[@]}" "$url" 2>/dev/null) || return 1
+  if command -v python3 >/dev/null 2>&1; then
+    local parsed
+    parsed=$(printf '%s' "$body" | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+if not isinstance(data, list) or not data:
+    sys.exit(1)
+sha = str(data[0].get("sha") or "")[:12]
+lines = []
+for e in data[:12]:
+    s = str(e.get("sha") or "")[:7]
+    m = str(((e.get("commit") or {}).get("message") or "")).splitlines()[0].strip()
+    if m:
+        lines.append(f"{s} {m}" if s else m)
+print(sha)
+print("\n".join(lines))
+' 2>/dev/null) || return 1
+    PKG_LATEST=$(printf '%s\n' "$parsed" | head -n 1)
+    PKG_NOTES=$(printf '%s\n' "$parsed" | tail -n +2)
+  else
+    PKG_LATEST=$(printf '%s' "$body" | grep -o '"sha":"[0-9a-f]\{12\}' | head -n 1 | cut -d'"' -f4)
+    PKG_NOTES=""
+  fi
+  [[ -n $PKG_LATEST ]]
+}
+
 package_check() {
   PKG_LATEST=""
   PKG_NOTES=""
+  if github_sync_check; then
+    return 0
+  fi
   package_post /api/v1/version
   if [[ $HTTP_CODE != 200 ]]; then
     err "The license server did not answer: $(json_string message "$HTTP_BODY") (HTTP $HTTP_CODE)"
@@ -532,12 +578,30 @@ package_update() {
   fi
   info "Downloading the new version ..."
   tmp=$(mktemp -d)
-  package_post /api/v1/package "$tmp/package.tar.gz"
-  if [[ $HTTP_CODE != 200 ]] || ! tar -xzf "$tmp/package.tar.gz" -C "$tmp" 2>/dev/null ||
-    [[ ! -f $tmp/SpeedVipBot/docker-compose.yml ]]; then
-    rm -rf -- "$tmp"
-    err "The download failed: $(json_string message "$HTTP_BODY") (HTTP $HTTP_CODE)"
-    return 1
+  local gh_repo gh_branch gh_token
+  gh_repo=$(github_sync_field repo 2>/dev/null) || gh_repo=""
+  if [[ -n $gh_repo ]]; then
+    gh_branch=$(github_sync_field branch 2>/dev/null) || gh_branch="main"
+    gh_token=$(github_sync_field token 2>/dev/null) || gh_token=""
+    local gh_hdrs=(-H "Accept: application/vnd.github+json" -H "User-Agent: SpeediT-Updater/1.0")
+    [[ -n $gh_token ]] && gh_hdrs+=(-H "Authorization: Bearer $gh_token")
+    mkdir -p -- "$tmp/SpeedVipBot"
+    if ! curl -fsSL --max-time 60 "${gh_hdrs[@]}" "https://api.github.com/repos/$gh_repo/tarball/$gh_branch" -o "$tmp/package.tar.gz" ||
+      ! tar -xzf "$tmp/package.tar.gz" --strip-components=1 -C "$tmp/SpeedVipBot" 2>/dev/null ||
+      [[ ! -f $tmp/SpeedVipBot/docker-compose.yml ]]; then
+      rm -rf -- "$tmp"
+      err "The GitHub download failed."
+      return 1
+    fi
+    [[ -n $PKG_LATEST ]] && printf '%s\n' "$PKG_LATEST" >"$tmp/SpeedVipBot/BUILD"
+  else
+    package_post /api/v1/package "$tmp/package.tar.gz"
+    if [[ $HTTP_CODE != 200 ]] || ! tar -xzf "$tmp/package.tar.gz" -C "$tmp" 2>/dev/null ||
+      [[ ! -f $tmp/SpeedVipBot/docker-compose.yml ]]; then
+      rm -rf -- "$tmp"
+      err "The download failed: $(json_string message "$HTTP_BODY") (HTTP $HTTP_CODE)"
+      return 1
+    fi
   fi
   rm -rf -- "$DIR/.previous"
   mkdir -p -- "$DIR/.previous"

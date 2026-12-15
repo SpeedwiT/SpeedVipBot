@@ -62,12 +62,21 @@ async def start_auto_update(app, bot, current: str, latest: str) -> None:
 
 NOTIFIED_KEY = "vipbot:update:notified:{build}"
 CHECK_THROTTLE_KEY = "vipbot:update:autocheck"
-CHECK_EVERY_HOURS = 6
+CHECK_EVERY_MINUTES = 10
+CHECK_THROTTLE_SECONDS = 270
 
 
-async def notify_update_available(app, bot, current: str, latest: str, changes: list[str] | None = None) -> int:
-    """Tell the admins a new version is available (once per build), with the release notes and a
-    direct update button (one tap: a hosted tenant asks its provider, a self-hosted bot confirms)."""
+async def notify_update_available(
+    app,
+    bot,
+    current: str,
+    latest: str,
+    changes: list[str] | None = None,
+    *,
+    notes: str = "",
+) -> int:
+    """Tell the admins a new version is available (once per build), with structured release notes
+    (new features & bug fixes) and a direct update button."""
     if not latest:
         return 0
     try:
@@ -75,10 +84,10 @@ async def notify_update_available(app, bot, current: str, latest: str, changes: 
             return 0
     except Exception:
         pass
-    notes = ""
-    if changes:
-        body = "".join(t.CHANGE_LINE.format(line=esc(fit(line, 90))) for line in changes[:15])
-        notes = t.UPDATE_AVAILABLE_NOTES.format(notes=body)
+    from app.services import github_updater
+
+    structured = github_updater.format_structured_changelog(changes or [], notes=notes)
+    notes_block = f"\n{structured}\n" if structured else ""
     # A hosted tenant updates through its provider; a self-hosted bot opens the confirm screen.
     action = "provider" if app.config.managed else "install"
     from app.handlers.admin.updater import UpCB
@@ -89,7 +98,7 @@ async def notify_update_available(app, bot, current: str, latest: str, changes: 
         .row(green(t.BTN_UP_OPEN, AdminCB(section="updater")))
         .markup()
     )
-    text = t.UPDATE_AVAILABLE.format(current=esc(current or "?"), latest=esc(latest), notes=notes)
+    text = t.UPDATE_AVAILABLE.format(current=esc(current or "?"), latest=esc(latest), notes=notes_block)
     sent = 0
     for admin_id in sorted(app.config.admin_ids):
         if await safe_send(bot, admin_id, text, markup) is not None:
@@ -98,18 +107,29 @@ async def notify_update_available(app, bot, current: str, latest: str, changes: 
 
 
 async def auto_check(ctx: dict[str, Any]) -> bool:
-    """Ask the host agent to check for a new version every few hours; the answer is picked up by
-    update_watch, which notifies the admins. Needs the agent (`SpeediT restart` installs it)."""
+    """Check for a new version on GitHub (shared hosting or Docker) and notify admins immediately
+    with new features and bug fixes."""
     app = ctx["app"]
-    if bl.is_vendor(app) or not updater.agent_installed(app) or updater.request_pending(app):
-        return False
-    if await updater.pending(app) is not None:
+    if bl.is_vendor(app):
         return False
     try:
-        if not await app.redis.set(CHECK_THROTTLE_KEY, 1, nx=True, ex=(CHECK_EVERY_HOURS * 3600 - 300)):
+        if not await app.redis.set(CHECK_THROTTLE_KEY, 1, nx=True, ex=CHECK_THROTTLE_SECONDS):
             return False
     except Exception:
         pass
+
+    from app.services import github_updater
+
+    if github_updater.is_host_environment(app):
+        res = await github_updater.check_host_updates(app)
+        if res.ok and res.update_available:
+            await notify_update_available(app, ctx["bot"], res.current, res.latest, res.changes, notes=res.notes)
+        return res.ok
+
+    if not updater.agent_installed(app) or updater.request_pending(app):
+        return False
+    if await updater.pending(app) is not None:
+        return False
     try:
         await updater.send_request(app, "check", 0)
     except OSError:
@@ -120,5 +140,5 @@ async def auto_check(ctx: dict[str, Any]) -> bool:
 FUNCTIONS: list[Any] = []
 CRON_JOBS: list[Any] = [
     cron(update_watch, second=40, run_at_startup=True),
-    cron(auto_check, minute={23}, hour=set(range(0, 24, CHECK_EVERY_HOURS))),
+    cron(auto_check, minute=set(range(3, 60, CHECK_EVERY_MINUTES))),
 ]

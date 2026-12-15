@@ -96,9 +96,8 @@ def _host_last(app: App, check: github_updater.HostCheckResult | None) -> str:
     if not check.ok:
         return t.LAST_FAILED.format(at=at, message=esc(fit(check.error or "—", 600)))
     if check.update_available:
-        changes = ""
-        if check.changes:
-            changes = t.CHANGES_TITLE + "".join(t.CHANGE_LINE.format(line=esc(fit(line, 90))) for line in check.changes[:10])
+        structured = github_updater.format_structured_changelog(check.changes, notes=check.notes)
+        changes = f"\n{structured}\n" if structured else ""
         return t.LAST_CHECK_NEW.format(at=at, current=esc(check.current), latest=esc(check.latest), changes=changes)
     return t.LAST_CHECK_SAME.format(at=at)
 
@@ -257,13 +256,22 @@ async def cb_confirm(call: CallbackQuery, app: App) -> None:
             await render(call, app, t.HOST_UPDATING, Kb().back(UpCB(action="home")).markup())
             outcome = await github_updater.install_host_update(app)
             if outcome.ok:
+                structured = github_updater.format_structured_changelog(outcome.changes, notes=outcome.notes)
+                changelog_block = f"\n{structured}\n" if structured else ""
                 msg = t.HOST_DONE.format(
                     prev=esc(outcome.previous_build),
                     new=esc(outcome.new_build),
                     files=outcome.updated_files,
                     backup=esc(outcome.backup_name or "—"),
                     reloaded="✅ انجام شد" if outcome.restarted_passenger else "⚠️ دستی انجام دهید",
+                    changelog=changelog_block,
                 )
+                from app.services.notify import admin_targets, safe_send
+
+                for uid in await admin_targets(app):
+                    if uid and uid != call.from_user.id:
+                        with contextlib.suppress(Exception):
+                            await safe_send(call.bot, uid, msg)
             else:
                 msg = t.HOST_FAILED.format(message=esc(fit(outcome.error or "—", 600)))
             await render(call, app, msg, Kb().back(UpCB(action="home")).markup())
@@ -459,7 +467,11 @@ async def _updated_message(app: App, bot_username: str | None, status: updater.A
     if summary:
         body += t.UPDATED_SUMMARY_HEADER + esc(summary) + "\n"
     if changes:
-        body += t.UPDATED_CHANGES_HEADER + "".join(t.CHANGE_LINE.format(line=esc(fit(c, 90))) for c in changes[:12])
+        structured = github_updater.format_structured_changelog(changes)
+        if structured:
+            body += ("\n" if body else "") + structured
+        else:
+            body += t.UPDATED_CHANGES_HEADER + "".join(t.CHANGE_LINE.format(line=esc(fit(c, 90))) for c in changes[:12])
     if not body:
         body = t.UPDATED_NO_CHANGES
     return t.UPDATED_NOTIFY.format(current=esc(status.current), to=to, body=body)

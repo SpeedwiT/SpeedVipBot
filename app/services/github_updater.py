@@ -142,6 +142,54 @@ class HostUpdateOutcome:
     restarted_passenger: bool = False
     error: str = ""
     source: str = "github"
+    changes: list[str] = field(default_factory=list)
+    notes: str = ""
+
+
+_SHA_PREFIX_RE = re.compile(r"^[0-9a-f]{7,12}\s+")
+_CONV_PREFIX_RE = re.compile(r"^(?:feat|fix|bug|hotfix|perf|refactor|style|chore|docs|test|build|ci)(?:\([^)]*\))?!?:\s*", re.I)
+
+
+def categorize_changes(changes: list[str]) -> tuple[list[str], list[str], list[str]]:
+    """Split commit lines into (features, fixes, others) with clean human-readable text."""
+    features: list[str] = []
+    fixes: list[str] = []
+    others: list[str] = []
+    for raw in changes or []:
+        line = str(raw or "").strip()
+        if not line:
+            continue
+        no_sha = _SHA_PREFIX_RE.sub("", line, count=1).strip()
+        low = no_sha.lower()
+        clean = _CONV_PREFIX_RE.sub("", no_sha, count=1).strip() or no_sha
+        if any(k in low for k in ("fix", "bug", "hotfix", "باگ", "رفع", "اصلاح", "برطرف", "خطا")):
+            fixes.append(clean)
+        elif any(k in low for k in ("feat", "add", "new", "قابلیت", "افزود", "اضافه", "ساخت", "پشتیبانی")):
+            features.append(clean)
+        else:
+            others.append(clean)
+    return features, fixes, others
+
+
+def format_structured_changelog(changes: list[str], notes: str = "", *, max_per_group: int = 8) -> str:
+    """Render structured Persian sections for new features, bug fixes, and creator notes."""
+    from app.utils.text import esc, fit
+
+    parts: list[str] = []
+    clean_notes = (notes or "").strip()
+    if clean_notes:
+        note_lines = [f"• {esc(fit(ln.strip(), 110))}" for ln in clean_notes.splitlines() if ln.strip()][:8]
+        if note_lines:
+            parts.append("📝 <b>توضیحات سازنده:</b>\n" + "\n".join(note_lines))
+
+    features, fixes, others = categorize_changes(changes)
+    if features:
+        parts.append("✨ <b>قابلیت‌های جدید:</b>\n" + "\n".join(f"• {esc(fit(x, 110))}" for x in features[:max_per_group]))
+    if fixes:
+        parts.append("🐞 <b>باگ‌های رفع‌شده:</b>\n" + "\n".join(f"• {esc(fit(x, 110))}" for x in fixes[:max_per_group]))
+    if others:
+        parts.append("🔧 <b>سایر بهبودها:</b>\n" + "\n".join(f"• {esc(fit(x, 110))}" for x in others[:max_per_group]))
+    return "\n\n".join(parts)
 
 
 def is_host_environment(app: App) -> bool:
@@ -297,9 +345,13 @@ async def check_host_updates(app: App, *, http_client: Any = None) -> HostCheckR
     now_iso = datetime.now(timezone.utc).isoformat()
     current = current_host_build(app)
     gh = await resolve_github_config(app)
+    if not gh.configured and not bl.is_vendor(app):
+        with contextlib.suppress(Exception):
+            await bl.online_check(app)
+        gh = await resolve_github_config(app)
 
     if gh.configured:
-        api_url = f"https://api.github.com/repos/{gh.repo}/commits?sha={gh.branch}&per_page=10"
+        api_url = f"https://api.github.com/repos/{gh.repo}/commits?sha={gh.branch}&per_page=15"
         try:
             status, data, raw_text = await _http_get_json(client, api_url, _github_headers(gh.token))
         except Exception as exc:
@@ -362,13 +414,14 @@ async def check_host_updates(app: App, *, http_client: Any = None) -> HostCheckR
 
         latest_sha = str(data[0].get("sha") or "")[:12]
         changes: list[str] = []
-        for entry in data[:8]:
+        for entry in data[:15]:
             sha7 = str(entry.get("sha") or "")[:7]
             if current not in ("unknown", "—") and sha7 and current.startswith(sha7):
                 break
             msg = str(((entry.get("commit") or {}).get("message") or "")).splitlines()[0].strip()
             if msg:
                 changes.append(f"{sha7} {msg}" if sha7 else msg)
+        notes = str(await app.settings.get(K.UPDATE_NOTES) or "")[:2000]
         res = HostCheckResult(
             ok=True,
             source="github",
@@ -376,6 +429,7 @@ async def check_host_updates(app: App, *, http_client: Any = None) -> HostCheckR
             latest=latest_sha,
             update_available=_builds_differ(current, latest_sha),
             changes=changes,
+            notes=notes,
             repo=gh.repo,
             branch=gh.branch,
             private=gh.is_private,
@@ -539,6 +593,8 @@ async def install_host_update(
     source_kind = "github"
     latest_build = ""
     tar_bytes = b""
+    installed_changes: list[str] = []
+    installed_notes = ""
 
     if gh.configured:
         # Resolve exact commit SHA if possible so BUILD matches future checks
@@ -552,6 +608,8 @@ async def install_host_update(
                 source="github",
             )
         latest_build = check_res.latest
+        installed_changes = list(check_res.changes)
+        installed_notes = check_res.notes
         tar_url = f"https://api.github.com/repos/{gh.repo}/tarball/{gh.branch}"
         try:
             status, tar_bytes, msg = await _http_get_bytes(client, tar_url, _github_headers(gh.token))
@@ -651,4 +709,6 @@ async def install_host_update(
         backup_name=backup_name,
         restarted_passenger=reloaded,
         source=source_kind,
+        changes=installed_changes,
+        notes=installed_notes,
     )

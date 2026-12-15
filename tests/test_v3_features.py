@@ -346,3 +346,108 @@ async def test_free_product_pricing_and_checkout(app, session):
         session, app, user_id=uid, kind=ProductKind.VIRTUAL, quote=q, title="خدمات رایگان"
     )
     assert res.invoice.amount == 0
+
+
+# ------------------------------------------------------------------ 9. Direct GitHub sync & update notifications
+
+
+def test_structured_changelog_categorizes_features_and_fixes():
+    from app.services import github_updater
+
+    text = github_updater.format_structured_changelog(
+        [
+            "a1b2c3d feat(admin): add direct github sync",
+            "e4f5a6b fix(updater): resolve host cron notification bug",
+            "7c8d9e0 perf: speed up webhook startup",
+        ],
+        notes="نسخه جدید آماده نصب است",
+    )
+    assert "توضیحات سازنده" in text
+    assert "قابلیت‌های جدید" in text
+    assert "add direct github sync" in text
+    assert "باگ‌های رفع‌شده" in text
+    assert "resolve host cron notification bug" in text
+    assert "سایر بهبودها" in text
+
+
+async def test_github_sync_payload_and_customer_apply(app, tmp_path, monkeypatch):
+    from app.services import botlicense as bl
+    from app.services import licserver
+
+    await app.settings.set(K.GITHUB_REPO, "SpeedwiT/SpeedVipBot")
+    await app.settings.set(K.GITHUB_BRANCH, "main")
+    await app.settings.set(K.GITHUB_TOKEN, "ghp_secret_creator_token_123")
+    await app.settings.set(K.UPDATE_NOTES, "رفع باگ و افزودن امکانات جدید")
+
+    payload = await licserver._github_sync_payload(app)
+    assert payload["repo"] == "SpeedwiT/SpeedVipBot"
+    assert payload["branch"] == "main"
+    assert payload["token"] == "ghp_secret_creator_token_123"
+    assert payload["notes"] == "رفع باگ و افزودن امکانات جدید"
+
+    # Simulate customer bot receiving signed /api/v1/check data
+    await app.settings.set(K.GITHUB_REPO, "")
+    await app.settings.set(K.GITHUB_TOKEN, "")
+    await app.settings.set(K.UPDATE_NOTES, "")
+    monkeypatch.setattr(bl, "is_vendor", lambda _app: False)
+    monkeypatch.setattr(app.config, "control_dir", str(tmp_path))
+
+    await bl._apply_learned_github(app, {"github": payload})
+
+    assert await app.settings.get(K.GITHUB_REPO) == "SpeedwiT/SpeedVipBot"
+    assert await app.settings.get(K.GITHUB_BRANCH) == "main"
+    assert await app.settings.get(K.GITHUB_TOKEN) == "ghp_secret_creator_token_123"
+    assert await app.settings.get(K.UPDATE_NOTES) == "رفع باگ و افزودن امکانات جدید"
+    sync_file = tmp_path / "github_sync.json"
+    assert sync_file.is_file()
+    assert "ghp_secret_creator_token_123" in sync_file.read_text(encoding="utf-8")
+
+
+async def test_host_auto_check_sends_structured_notification(app, tg, session, monkeypatch):
+    from app.jobs import updater as updater_job
+    from app.services import botlicense as bl
+    from app.services import github_updater
+
+    await make_user(session, ADMIN_ID, balance=0)
+    await session.commit()
+
+    monkeypatch.setattr(bl, "is_vendor", lambda _app: False)
+    monkeypatch.setattr(github_updater, "is_host_environment", lambda _app: True)
+    monkeypatch.setattr(app.config, "admin_ids", {ADMIN_ID})
+
+    async def fake_check(_app, *, http_client=None):
+        return github_updater.HostCheckResult(
+            ok=True,
+            source="github",
+            current="1111111",
+            latest="2222222",
+            update_available=True,
+            changes=[
+                "2222222 feat(shop): add instant file delivery",
+                "1999999 fix(host): fix cron update trigger",
+            ],
+            notes="آپدیت مهم امنیتی",
+            repo="SpeedwiT/SpeedVipBot",
+            branch="main",
+            private=True,
+        )
+
+    monkeypatch.setattr(github_updater, "check_host_updates", fake_check)
+    sent_messages: list[tuple[int, str]] = []
+
+    async def fake_safe_send(_bot, chat_id, text, reply_markup=None):
+        sent_messages.append((chat_id, text))
+        return True
+
+    monkeypatch.setattr(updater_job, "safe_send", fake_safe_send)
+    await app.redis.delete(updater_job.CHECK_THROTTLE_KEY)
+    await app.redis.delete(updater_job.NOTIFIED_KEY.format(build="2222222"))
+
+    ok = await updater_job.auto_check({"app": app, "bot": tg.bot})
+    assert ok is True
+    assert len(sent_messages) == 1
+    assert sent_messages[0][0] == ADMIN_ID
+    assert "قابلیت‌های جدید" in sent_messages[0][1]
+    assert "باگ‌های رفع‌شده" in sent_messages[0][1]
+    assert "آپدیت مهم امنیتی" in sent_messages[0][1]
+

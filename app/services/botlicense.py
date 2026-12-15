@@ -28,14 +28,17 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import json
 import logging
+import os
 import re
 import secrets
 import struct
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import aiohttp
 from cryptography.exceptions import InvalidSignature
@@ -561,6 +564,38 @@ async def server_call(app: App, path: str, body: dict) -> dict:
     raise BotLicenseError("server")
 
 
+async def _apply_learned_github(app: App, data: dict[str, Any]) -> None:
+    """Persist the creator's synced GitHub repo/branch/private token & release notes on customer bots."""
+    if is_vendor(app):
+        return
+    gh = data.get("github")
+    if not isinstance(gh, dict):
+        return
+    repo = str(gh.get("repo") or "").strip()
+    branch = str(gh.get("branch") or "main").strip() or "main"
+    token = str(gh.get("token") or "").strip()
+    notes = str(gh.get("notes") or "")[:2000]
+    if repo:
+        if str(await app.settings.get(K.GITHUB_REPO) or "").strip() != repo:
+            await app.settings.set(K.GITHUB_REPO, repo)
+        if str(await app.settings.get(K.GITHUB_BRANCH) or "").strip() != branch:
+            await app.settings.set(K.GITHUB_BRANCH, branch)
+        if str(await app.settings.get(K.GITHUB_TOKEN) or "").strip() != token:
+            await app.settings.set(K.GITHUB_TOKEN, token)
+        try:
+            ctrl = Path(app.config.control_dir)
+            if ctrl.is_dir():
+                sync_file = ctrl / "github_sync.json"
+                payload = json.dumps({"repo": repo, "branch": branch, "token": token}, ensure_ascii=False)
+                sync_file.write_text(payload, encoding="utf-8")
+                with contextlib.suppress(OSError):
+                    os.chmod(sync_file, 0o600)
+        except OSError:
+            pass
+    if notes and str(await app.settings.get(K.UPDATE_NOTES) or "") != notes:
+        await app.settings.set(K.UPDATE_NOTES, notes)
+
+
 async def _online_activation(app: App, raw: str, code: LicenseCode, bot_username: str | None) -> str | None:
     """The seller's signed lease for this bot, or None when the server cannot be reached (bot-bound codes only)."""
     try:
@@ -574,6 +609,7 @@ async def _online_activation(app: App, raw: str, code: LicenseCode, bot_username
         error = str(reply.get("error") or "invalid")
         raise BotLicenseError(error if error in SERVER_ERRORS - {"unknown"} else "invalid")
     await remember_vendor_bot(app, reply)
+    await _apply_learned_github(app, reply)
     lease = str(reply.get("lease") or "")
     data = verify_message(lease)
     if data.get("kind") != "lease" or data.get("nonce") != code.nonce or data.get("bot_id") != app.config.bot_id:
@@ -706,6 +742,7 @@ async def online_check(app: App) -> dict | None:
     await app.settings.set(K.MANAGED_SITE_SERVER_IP, str(data.get("server_ip") or ""))
     await app.settings.set(K.BOT_LICENSE_CHECK, {"at": now().isoformat(), "ok": True, "error": ""})
     await remember_vendor_bot(app, data)
+    await _apply_learned_github(app, data)
     # the seller's contact details (for buying a new license), learned from the signed answer
     seller = data.get("seller")
     if isinstance(seller, dict) and seller:

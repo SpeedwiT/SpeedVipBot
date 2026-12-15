@@ -439,7 +439,25 @@ async def activate(request: web.Request, app: App, data: dict[str, Any]) -> web.
     lease = bl.sign_message(key, {"kind": "lease", "nonce": code.nonce, "bot_id": bot_id, "bound_at": bound_at,
                                   "ts": int(time.time())})
     return _json_response({"ok": True, "lease": lease, "vendor_bot": request.app[VENDOR_KEY],
-                           "seller": await _seller_contact(app)})
+                           "seller": await _seller_contact(app),
+                           "github": await _github_sync_payload(app)})
+
+
+async def _github_sync_payload(app: App) -> dict[str, str]:
+    """Creator's GitHub repo/branch/token & release notes, synced automatically to licensed customer bots."""
+    from app.services import github_updater
+    from app.services.settings import K
+
+    gh = await github_updater.resolve_github_config(app)
+    notes = str(await app.settings.get(K.UPDATE_NOTES) or "")[:2000]
+    if not gh.configured:
+        return {"notes": notes}
+    return {
+        "repo": gh.repo,
+        "branch": gh.branch or "main",
+        "token": gh.token,
+        "notes": notes,
+    }
 
 
 @_guarded
@@ -509,6 +527,7 @@ async def check(request: web.Request, app: App, data: dict[str, Any]) -> web.Res
                                    "server_ip": server_ip,
                                    "vendor_bot": request.app[VENDOR_KEY], "servers": await public_urls(app),
                                    "seller": await _seller_contact(app),
+                                   "github": await _github_sync_payload(app),
                                    "ts": int(time.time())})
     return _json_response({"ok": True, "result": result})
 
