@@ -43,6 +43,9 @@ async def resolve_speedtest_url(app) -> str | None:
         if p.scheme == "https" and p.netloc:
             candidates.append(f"{p.scheme}://{p.netloc}")
 
+    import time as _time
+
+    ver = str(int(_time.time() // 60))
     for raw in candidates:
         p = urlparse(raw.strip())
         if p.scheme == "https" and p.netloc:
@@ -50,7 +53,7 @@ async def resolve_speedtest_url(app) -> str | None:
             # Skip known dead tunnel domains
             if host_low.endswith(".web.id") or host_low.endswith(".trycloudflare.com"):
                 continue
-            return f"https://{p.netloc}/webapp/speedtest"
+            return f"https://{p.netloc}/webapp/speedtest?v={ver}"
     return None
 
 
