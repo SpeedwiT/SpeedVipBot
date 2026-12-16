@@ -930,6 +930,36 @@ async def test_nova_panel_users_search_and_cancel(app, tg, session, monkeypatch)
     assert {"modern_user1", "vless1speedit", "user:with:colons", "wg_peer1", "ovpn_ali"} == {u.username for u in all_users}
 
 
+async def test_speedtest_report_endpoint_e2e(app, tg, monkeypatch):
+    import hashlib
+    import hmac
+    import json
+    from urllib.parse import urlencode
+    from app.core.runtime import RuntimeInfo
+    from app.services import checkhost as ch
+    from app.web_host import HostApplication
+
+    async def fake_info(ip, kind):
+        return {"country": "IR · Iran", "network_name": "TestNet"}
+
+    monkeypatch.setattr(ch, "fetch_host_info", fake_info)
+
+    token = app.config.bot_token.get_secret_value()
+    user_json = json.dumps({"id": tg.user_id, "first_name": "Tester"})
+    fields = {"auth_date": "1700000000", "query_id": "AAE", "user": user_json}
+    data_check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
+    secret_key = hmac.new(b"WebAppData", token.encode("utf-8"), hashlib.sha256).digest()
+    fields["hash"] = hmac.new(secret_key, data_check.encode("utf-8"), hashlib.sha256).hexdigest()
+    init_data = urlencode(fields)
+
+    rt = RuntimeInfo(run_mode="shared_host", db_backend="postgres", redis_backend="redis", engine=None, session_factory=app.session_factory, redis=app.redis, queue=None, storage=app.fsm_storage)
+    host_app = HostApplication(config=app.config, runtime=rt, app=app, bot=tg.bot, dp=app.dp, vendor_bot="shop_test_bot")
+    body = json.dumps({"init_data": init_data, "download_mbps": 12.3, "upload_mbps": 6.4, "ping_ms": 110.5, "jitter_ms": 12.0}).encode("utf-8")
+    status, _, resp_bytes = await host_app.handle_http(method="POST", path="/api/speedtest/report", body=body, host="bot.example.com")
+    assert status == 200
+    assert json.loads(resp_bytes)["ok"] is True
+
+
 
 
 

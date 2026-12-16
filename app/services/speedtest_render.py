@@ -328,12 +328,10 @@ SPEEDTEST_HTML = """<!DOCTYPE html>
     padding:14px; overflow-x:hidden; perspective:1200px;
   }
   .orb {
-    position:fixed; border-radius:50%; filter:blur(52px); opacity:.5; pointer-events:none; z-index:0;
-    animation:orbFloat 8s ease-in-out infinite alternate;
+    position:fixed; border-radius:50%; opacity:.38; pointer-events:none; z-index:0;
   }
-  .orb.a { width:240px; height:240px; background:#93c5fd; top:-70px; left:-60px; }
-  .orb.b { width:220px; height:220px; background:#6ee7b7; bottom:-60px; right:-50px; animation-delay:-4s; }
-  @keyframes orbFloat { from{transform:translate(0,0) scale(1)} to{transform:translate(20px,24px) scale(1.14)} }
+  .orb.a { width:260px; height:260px; background:radial-gradient(circle,#93c5fd,transparent 70%); top:-70px; left:-60px; }
+  .orb.b { width:240px; height:240px; background:radial-gradient(circle,#6ee7b7,transparent 70%); bottom:-60px; right:-50px; }
 
   .shell {
     position:relative; z-index:1; width:100%; max-width:430px; border-radius:30px; padding:2px;
@@ -350,8 +348,7 @@ SPEEDTEST_HTML = """<!DOCTYPE html>
     to   { opacity:1; transform:translateY(0) rotateX(0) scale(1); }
   }
   .wrap {
-    background: linear-gradient(180deg, rgba(255,255,255,.97), rgba(244,248,255,.98));
-    backdrop-filter: blur(20px);
+    background: linear-gradient(180deg, #ffffff 0%, #f4f8ff 100%);
     border-radius:28px; padding:20px 18px 18px; position:relative; overflow:hidden;
   }
   .wrap::before {
@@ -381,21 +378,23 @@ SPEEDTEST_HTML = """<!DOCTYPE html>
     100% { box-shadow:0 0 0 0 rgba(16,185,129,0); }
   }
 
-  /* 3D Animated SVG Speedometer */
+  /* 3D Animated SVG Speedometer (GPU-light for 60fps mobile) */
   .gauge-box { position:relative; width:256px; height:204px; margin:2px auto 0; display:grid; place-items:center; }
-  .gauge-svg { width:256px; height:220px; overflow:visible; filter:drop-shadow(0 10px 18px rgba(37,99,235,.10)); }
+  .gauge-svg { width:256px; height:220px; overflow:visible; }
   .orbit-ring {
     fill:none; stroke:#bfdbfe; stroke-width:1.6; stroke-dasharray:5 7;
     transform-box:view-box; transform-origin:120px 120px;
-    animation:spinOrbit 22s linear infinite;
+    will-change:transform;
+    animation:spinOrbit 24s linear infinite;
   }
   @keyframes spinOrbit { from{transform:rotate(0deg)} to{transform:rotate(360deg)} }
   .arc-bg { fill:none; stroke:#e2e8f0; stroke-width:14; stroke-linecap:round; }
-  .arc-fg { fill:none; stroke:url(#skyGrad); stroke-width:14; stroke-linecap:round; transition:stroke-dashoffset .10s linear; filter:drop-shadow(0 4px 10px rgba(37,99,235,.32)); }
+  .arc-fg { fill:none; stroke:url(#skyGrad); stroke-width:14; stroke-linecap:round; transition:stroke-dashoffset .12s linear; }
   .needle-wrap {
     transform-box:view-box; transform-origin:120px 120px;
     transform:rotate(-125deg);
-    transition:transform .14s cubic-bezier(.22,1,.36,1);
+    will-change:transform;
+    transition:transform .14s ease-out;
   }
   .gauge-center { position:absolute; top:60%; left:50%; transform:translate(-50%,-50%); text-align:center; }
   .speed {
@@ -559,7 +558,11 @@ const tg = window.Telegram && window.Telegram.WebApp;
 if (tg) { tg.ready(); tg.expand(); }
 
 const ARC_LEN = 405;
-function setGauge(mbps) {
+let _lastGaugeAt = 0;
+function setGauge(mbps, force) {
+  const now = performance.now();
+  if (!force && now - _lastGaugeAt < 70) return;
+  _lastGaugeAt = now;
   document.getElementById('mainSpeed').textContent = mbps.toFixed(1);
   const ratio = Math.max(0, Math.min(1, mbps / 150));
   document.getElementById('arcFg').style.strokeDashoffset = (ARC_LEN * (1 - ratio)).toFixed(1);
