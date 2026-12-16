@@ -1468,16 +1468,24 @@ async def cb_service_pinghost(
         report, detail_lines, raw = await ch.run_check(
             app, target, kind, mode="ping", brand_name=brand_name, bot_handle=bot_handle
         )
-        png_bytes = await asyncio.to_thread(render_report_png, report)
-        token = await ch.save_session_cache(app, target, kind, raw["info"], detail_lines)
-        await bot.send_photo(
-            chat_id=call.from_user.id,
-            photo=BufferedInputFile(png_bytes, filename=f"checkhost-{target}.png"),
-            caption=_caption(report.probe_label, target, raw["info"], bot_handle),
-            reply_markup=_kb(token, "ping"),
-        )
-        with contextlib.suppress(Exception):
-            await status_msg.delete()
+        try:
+            png_bytes = await asyncio.to_thread(render_report_png, report)
+            token = await ch.save_session_cache(app, target, kind, raw["info"], detail_lines)
+            await bot.send_photo(
+                chat_id=call.from_user.id,
+                photo=BufferedInputFile(png_bytes, filename=f"checkhost-{target}.png"),
+                caption=_caption(report.probe_label, target, raw["info"], bot_handle),
+                reply_markup=_kb(token, "ping"),
+            )
+            with contextlib.suppress(Exception):
+                await status_msg.delete()
+        except Exception as photo_exc:
+            logger.warning("Service pinghost photo send failed for %s: %s", target, photo_exc)
+            summary = "\n".join(detail_lines[:15]) or "—"
+            with contextlib.suppress(Exception):
+                await status_msg.edit_text(
+                    f"🏓 <b>نتیجه پینگ سرور</b> <code>{esc(target)}</code>\n\n{summary}"
+                )
     except Exception as exc:
         logger.warning("Service pinghost failed for %s: %s", target, exc)
         with contextlib.suppress(Exception):

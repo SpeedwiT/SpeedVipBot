@@ -658,12 +658,21 @@ async def _show_panel_user_detail(
 
     lim = f"{u.data_limit_bytes / GIB:.2f} GB" if u.data_limit_bytes else "نامحدود"
     exp = jdatetime_str(u.expire_at, app.config.tz) if u.expire_at else "نامحدود"
+    st_lbl = {
+        "active": "✅ فعال",
+        "disabled": "⏸ غیرفعال",
+        "expired": "⌛️ منقضی",
+        "limited": "🚫 تمام‌شده",
+    }.get(u.status, esc(u.status))
+    sub_cell = f"<code>{esc(fit(u.sub_url, 48))}</code>" if u.sub_url else "—"
     text = (
         f"👤 <b>کاربر پنل: <code>{esc(u.username)}</code></b>\n\n"
-        f"• وضعیت: <b>{esc(u.status)}</b>\n"
-        f"• مصرف: <b>{u.used_bytes / GIB:.2f} GB</b> / <b>{lim}</b>\n"
-        f"• انقضا: <b>{exp}</b>\n"
-        f"• لینک اشتراک: <code>{esc(u.sub_url or '—')}</code>"
+        "<table>"
+        f"<tr><th>📊 وضعیت</th><td>{st_lbl}</td></tr>"
+        f"<tr><th>📦 مصرف</th><td>{u.used_bytes / GIB:.2f} GB / {lim}</td></tr>"
+        f"<tr><th>⏳ انقضا</th><td>{exp}</td></tr>"
+        f"<tr><th>🔗 اشتراک</th><td>{sub_cell}</td></tr>"
+        "</table>"
     )
     if note:
         text = f"{note}\n\n{text}"

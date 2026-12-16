@@ -93,12 +93,12 @@ class SpeedtestReport:
 
 
 def _grade(dl: float, ping: float) -> tuple[str, str, str, str]:
-    """Return `(grade_label, color_hex, pill_bg, pill_fg)` using Green/Yellow/Red."""
+    """Return `(grade_label, color_hex, pill_bg, pill_fg)` using Green/Yellow/Red (light theme)."""
     if dl >= 25.0 and ping < 120.0:
-        return "EXCELLENT", "#10B981", "#064E3B", "#6EE7B7"
+        return "EXCELLENT", "#10B981", "#ECFDF5", "#047857"
     if dl >= 8.0 and ping < 250.0:
-        return "MODERATE", "#F59E0B", "#78350F", "#FDE68A"
-    return "POOR", "#EF4444", "#7F1D1D", "#FCA5A5"
+        return "MODERATE", "#F59E0B", "#FFFBEB", "#B45309"
+    return "POOR", "#EF4444", "#FEF2F2", "#B91C1C"
 
 
 def _draw_arc_gauge(
@@ -147,48 +147,48 @@ def render_speedtest_png(report: SpeedtestReport) -> bytes:
     img = Image.new("RGBA", (W, H), "#F1F5F9")
     draw = ImageDraw.Draw(img)
 
-    # ------------------------------------------------------------ 1. Black & Gold Header
+    # ------------------------------------------------------------ 1. Bright Light Header
     for y in range(HEADER_H):
         t = y / max(HEADER_H - 1, 1)
-        r = int(9 + (24 - 9) * t)
-        g = int(9 + (20 - 9) * t)
-        b = int(11 + (15 - 11) * t)
+        r = int(255 + (239 - 255) * t)
+        g = int(255 + (246 - 255) * t)
+        b = int(255 + (255 - 255) * t)
         draw.line([(0, y), (W, y)], fill=(r, g, b))
 
-    draw.rectangle((0, 0, W, 4), fill="#F59E0B")
-    draw.line([(0, HEADER_H - 1), (W, HEADER_H - 1)], fill="#D97706", width=2)
+    draw.rectangle((0, 0, W, 5), fill="#2563EB")
+    draw.line([(0, HEADER_H - 1), (W, HEADER_H - 1)], fill="#BFDBFE", width=2)
 
     _draw_fixed_emblem(draw, PAD, 20, size=40)
-    bt_w = _draw_brand_text(draw, (PAD + 52, 22), report.brand_name, 20, "#FDE68A", uppercase=True)
-    draw.text((PAD + 52 + bt_w + 16, 27), "SPEEDTEST REPORT  ·  CLIENT NETWORK", font=f_sub, fill="#A8A29E")
+    bt_w = _draw_brand_text(draw, (PAD + 52, 22), report.brand_name, 20, "#1D4ED8", uppercase=True)
+    draw.text((PAD + 52 + bt_w + 16, 27), "SPEEDTEST REPORT  ·  CLIENT NETWORK", font=f_sub, fill="#64748B")
 
     ts_b = draw.textbbox((0, 0), report.timestamp_str, font=f_sub)
-    draw.text((W - PAD - (ts_b[2] - ts_b[0]), 27), report.timestamp_str, font=f_sub, fill="#D6D3D1")
+    draw.text((W - PAD - (ts_b[2] - ts_b[0]), 27), report.timestamp_str, font=f_sub, fill="#475569")
 
-    draw.text((PAD, 78), report.title[:34], font=f_title, fill="#FFFFFF")
+    draw.text((PAD, 78), report.title[:34], font=f_title, fill="#0F172A")
 
     grade, g_col, g_bg, g_fg = _grade(report.download_mbps, report.ping_ms)
     px, py = PAD, 148
-    px = _draw_pill(draw, px, py, "LIVE SPEEDTEST", f_pill, bg="#292524", fg="#FDE68A", border="#D97706") + 10
+    px = _draw_pill(draw, px, py, "LIVE SPEEDTEST", f_pill, bg="#EFF6FF", fg="#1D4ED8", border="#93C5FD") + 10
     px = _draw_pill(draw, px, py, f"● {grade}", f_pill, bg=g_bg, fg=g_fg, border=g_col) + 10
     if report.client_ip:
-        _draw_pill(draw, px, py, f"IP  {report.client_ip}", f_pill, bg="#1C1917", fg="#E7E5E4", border="#44403C")
+        _draw_pill(draw, px, py, f"IP  {report.client_ip}", f_pill, bg="#FFFFFF", fg="#334155", border="#CBD5E1")
 
-    # Right 2x2 Black & Gold info cards
+    # Right 2x2 Light info cards
     cw1, cw2, ch = 310, 210, 64
     gx2 = W - PAD - cw2
     gx1 = gx2 - 14 - cw1
     gy1, gy2 = 68, 68 + ch + 12
 
     cards = [
-        (gx1, gy1, cw1, "ISP / OPERATOR", report.isp_name[:28] or "—", "#FEF3C7"),
+        (gx1, gy1, cw1, "ISP / OPERATOR", report.isp_name[:28] or "—", "#0F172A"),
         (gx2, gy1, cw2, "QUALITY GRADE", grade, g_col),
-        (gx1, gy2, cw1, "EXIT LOCATION", report.country_label[:26] or "—", "#FEF3C7"),
-        (gx2, gy2, cw2, "SOURCE", report.config_label[:20], "#FDE68A"),
+        (gx1, gy2, cw1, "EXIT LOCATION", report.country_label[:26] or "—", "#0F172A"),
+        (gx2, gy2, cw2, "SOURCE", report.config_label[:20], "#2563EB"),
     ]
     for cx, cy, cw, lbl, val, vcol in cards:
-        _draw_rrect(draw, (cx, cy, cx + cw, cy + ch), radius=12, fill="#181512", outline="#78350F", width=1)
-        draw.text((cx + 14, cy + 11), lbl, font=f_card_lbl, fill="#A8A29E")
+        _draw_rrect(draw, (cx, cy, cx + cw, cy + ch), radius=12, fill="#FFFFFF", outline="#CBD5E1", width=1)
+        draw.text((cx + 14, cy + 11), lbl, font=f_card_lbl, fill="#64748B")
         if lbl == "EXIT LOCATION":
             flag_im = _flag_icon(report.country_cc, 22, 16)
             if flag_im is not None:
@@ -304,119 +304,134 @@ SPEEDTEST_HTML = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-<title>اسپید تست</title>
+<title>اسپید تست هوشمند</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;800&family=Outfit:wght@700;800;900&family=Vazirmatn:wght@400;600;700;800;900&display=swap" rel="stylesheet" />
 <style>
   :root {
-    --bg:#050507; --card:#100e0c; --card2:#181512;
-    --gold:#f59e0b; --gold2:#fde68a; --gold3:#b45309;
-    --green:#10b981; --cyan:#22d3ee; --red:#ef4444;
-    --txt:#fafaf9; --muted:#a8a29e;
+    --bg:#f1f5fb; --card:#ffffff; --card2:#f8fafc;
+    --blue:#2563eb; --sky:#0ea5e9; --indigo:#4f46e5;
+    --green:#10b981; --amber:#f59e0b; --red:#ef4444;
+    --txt:#0f172a; --muted:#64748b; --line:#e2e8f0;
   }
   * { box-sizing:border-box; margin:0; padding:0; }
   body {
     font-family:'Vazirmatn',system-ui,-apple-system,sans-serif;
-    background: radial-gradient(circle at 20% 15%, rgba(245,158,11,.14), transparent 42%),
-                radial-gradient(circle at 80% 85%, rgba(16,185,129,.10), transparent 45%),
-                var(--bg);
+    background:
+      radial-gradient(circle at 12% 14%, rgba(37,99,235,.14), transparent 44%),
+      radial-gradient(circle at 88% 18%, rgba(14,165,233,.14), transparent 42%),
+      radial-gradient(circle at 75% 88%, rgba(16,185,129,.12), transparent 45%),
+      var(--bg);
     color:var(--txt); min-height:100vh; display:flex; align-items:center; justify-content:center;
-    padding:16px; overflow-x:hidden; perspective:1100px;
+    padding:14px; overflow-x:hidden;
   }
+  .orb {
+    position:fixed; border-radius:50%; filter:blur(48px); opacity:.45; pointer-events:none; z-index:0;
+    animation:orbFloat 9s ease-in-out infinite alternate;
+  }
+  .orb.a { width:220px; height:220px; background:#93c5fd; top:-60px; left:-50px; }
+  .orb.b { width:200px; height:200px; background:#6ee7b7; bottom:-50px; right:-40px; animation-delay:-4s; }
+  @keyframes orbFloat { from{transform:translate(0,0) scale(1)} to{transform:translate(18px,22px) scale(1.12)} }
+
   .shell {
-    position:relative; width:100%; max-width:430px; border-radius:26px; padding:2px;
-    background: linear-gradient(145deg, rgba(253,230,138,.45), rgba(245,158,11,.12) 45%, rgba(180,83,9,.35));
-    box-shadow: 0 30px 70px rgba(0,0,0,.78), 0 0 40px rgba(245,158,11,.10);
-    transform-style:preserve-3d; animation:floatIn .65s cubic-bezier(.16,1,.3,1);
+    position:relative; z-index:1; width:100%; max-width:430px; border-radius:28px; padding:1.5px;
+    background: linear-gradient(145deg, rgba(37,99,235,.32), rgba(255,255,255,.95) 45%, rgba(14,165,233,.32));
+    box-shadow: 0 24px 55px rgba(15,23,42,.10), 0 4px 16px rgba(37,99,235,.08);
+    animation:floatIn .55s cubic-bezier(.16,1,.3,1);
   }
   @keyframes floatIn {
-    from { opacity:0; transform:translateY(22px) rotateX(6deg) scale(.97); }
-    to   { opacity:1; transform:translateY(0) rotateX(0) scale(1); }
+    from { opacity:0; transform:translateY(20px) scale(.97); }
+    to   { opacity:1; transform:translateY(0) scale(1); }
   }
   .wrap {
-    background: linear-gradient(180deg, rgba(20,17,14,.97), rgba(10,9,8,.99));
-    border-radius:24px; padding:22px 20px 20px; position:relative; overflow:hidden;
+    background: linear-gradient(180deg, rgba(255,255,255,.96), rgba(248,250,252,.98));
+    backdrop-filter: blur(18px);
+    border-radius:26.5px; padding:20px 18px 18px; position:relative; overflow:hidden;
   }
-  .wrap::before {
-    content:""; position:absolute; inset:-40% -20% auto; height:180px;
-    background:radial-gradient(ellipse, rgba(245,158,11,.13), transparent 70%);
-    pointer-events:none;
-  }
-  .top { display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; padding-bottom:12px; border-bottom:1px solid rgba(245,158,11,.16); }
+  .top { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; padding-bottom:12px; border-bottom:1px solid var(--line); }
   .brand-row { display:flex; align-items:center; gap:10px; }
   .crest {
-    width:34px; height:34px; border-radius:10px;
-    background:linear-gradient(145deg,#fbbf24,#b45309);
-    display:grid; place-items:center; color:#111; font-weight:900; font-size:15px;
-    box-shadow:0 6px 16px rgba(245,158,11,.35), inset 0 1px 2px rgba(255,255,255,.5);
+    width:36px; height:36px; border-radius:12px;
+    background:linear-gradient(135deg,#2563eb,#0ea5e9);
+    display:grid; place-items:center; color:#fff; font-weight:900; font-size:16px;
+    box-shadow:0 8px 18px rgba(37,99,235,.28);
   }
-  .brand { font-weight:900; font-size:16px; background:linear-gradient(90deg,#fde68a,#f59e0b); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }
+  .brand { font-weight:900; font-size:16px; color:var(--txt); letter-spacing:-.2px; }
   .badge {
-    font-size:11px; font-weight:700; padding:5px 11px; border-radius:999px;
-    background:rgba(28,25,23,.9); border:1px solid rgba(245,158,11,.35); color:var(--gold2);
+    font-size:11px; font-weight:800; padding:6px 12px; border-radius:999px;
+    background:#eff6ff; border:1px solid #bfdbfe; color:#1d4ed8;
     display:flex; align-items:center; gap:6px;
   }
-  .dot { width:7px; height:7px; border-radius:50%; background:var(--green); box-shadow:0 0 8px var(--green); animation:pulse 1.5s infinite; }
-  @keyframes pulse { 0%,100%{transform:scale(1);opacity:1} 50%{transform:scale(1.4);opacity:.55} }
-
-  /* 3D SVG Speedometer */
-  .gauge-box { position:relative; width:240px; height:195px; margin:4px auto 2px; display:grid; place-items:center; }
-  .gauge-svg { width:240px; height:210px; filter:drop-shadow(0 10px 22px rgba(0,0,0,.65)); }
-  .arc-bg { fill:none; stroke:#24201c; stroke-width:14; stroke-linecap:round; }
-  .arc-fg { fill:none; stroke:url(#goldGrad); stroke-width:14; stroke-linecap:round; transition:stroke-dashoffset .12s linear; }
-  .gauge-center { position:absolute; top:54%; left:50%; transform:translate(-50%,-50%); text-align:center; }
-  .speed {
-    font-family:'Outfit',sans-serif; font-size:48px; font-weight:900; line-height:1; letter-spacing:-1px;
-    background:linear-gradient(180deg,#ffffff 15%,#fde68a 58%,#d97706 100%);
-    -webkit-background-clip:text; -webkit-text-fill-color:transparent;
-    filter:drop-shadow(0 4px 10px rgba(245,158,11,.28));
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--green); box-shadow:0 0 0 0 rgba(16,185,129,.55); animation:pulseRing 1.6s infinite; }
+  @keyframes pulseRing {
+    0%   { box-shadow:0 0 0 0 rgba(16,185,129,.55); }
+    70%  { box-shadow:0 0 0 7px rgba(16,185,129,0); }
+    100% { box-shadow:0 0 0 0 rgba(16,185,129,0); }
   }
-  .unit { font-family:'JetBrains Mono',monospace; font-size:12px; color:var(--muted); margin-top:4px; letter-spacing:1.5px; }
+
+  /* Animated Light Speedometer */
+  .gauge-box { position:relative; width:250px; height:200px; margin:2px auto 0; display:grid; place-items:center; }
+  .gauge-svg { width:250px; height:215px; overflow:visible; }
+  .arc-bg { fill:none; stroke:#e2e8f0; stroke-width:14; stroke-linecap:round; }
+  .arc-fg { fill:none; stroke:url(#skyGrad); stroke-width:14; stroke-linecap:round; transition:stroke-dashoffset .10s linear; filter:drop-shadow(0 4px 10px rgba(37,99,235,.28)); }
+  .needle { transform-origin:120px 118px; transition:transform .12s cubic-bezier(.22,1,.36,1); }
+  .gauge-center { position:absolute; top:59%; left:50%; transform:translate(-50%,-50%); text-align:center; }
+  .speed {
+    font-family:'Outfit',sans-serif; font-size:46px; font-weight:900; line-height:1; letter-spacing:-1px;
+    background:linear-gradient(135deg,#0f172a 20%,#2563eb 75%,#0ea5e9 100%);
+    -webkit-background-clip:text; -webkit-text-fill-color:transparent;
+  }
+  .unit { font-family:'JetBrains Mono',monospace; font-size:11px; font-weight:800; color:var(--muted); margin-top:4px; letter-spacing:1.6px; }
 
   /* Stepper */
-  .steps { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin:6px 0 12px; }
+  .steps { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin:4px 0 10px; }
   .step {
-    text-align:center; font-size:10px; font-weight:700; padding:6px 4px; border-radius:10px;
-    background:#171411; border:1px solid #292524; color:#78716c; transition:all .25s ease;
+    text-align:center; font-size:10px; font-weight:800; padding:7px 4px; border-radius:11px;
+    background:var(--card2); border:1px solid var(--line); color:var(--muted); transition:all .22s ease;
   }
-  .step.active { border-color:var(--gold); color:var(--gold2); background:rgba(245,158,11,.12); box-shadow:0 0 14px rgba(245,158,11,.18); transform:translateY(-2px); }
-  .step.done { border-color:rgba(16,185,129,.45); color:#6ee7b7; background:rgba(16,185,129,.10); }
-  .phase { text-align:center; font-size:13px; font-weight:600; color:var(--gold2); min-height:20px; margin-bottom:12px; }
+  .step.active { border-color:#60a5fa; color:#1d4ed8; background:#eff6ff; box-shadow:0 4px 12px rgba(37,99,235,.14); transform:translateY(-2px); }
+  .step.done { border-color:#6ee7b7; color:#047857; background:#ecfdf5; }
+  .phase { text-align:center; font-size:13px; font-weight:700; color:#1e40af; min-height:20px; margin-bottom:12px; }
 
-  /* 3D Metric Tiles */
-  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:16px; }
+  /* Light Metric Tiles */
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:14px; }
   .box {
-    background:linear-gradient(160deg,#1d1915,#12100e);
-    border:1px solid rgba(255,255,255,.07);
-    border-top:1px solid rgba(253,230,138,.18);
-    border-radius:14px; padding:12px 10px; text-align:center;
-    box-shadow:0 10px 20px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.04);
-    transition:transform .2s ease, border-color .2s ease;
+    background:#ffffff; border:1px solid var(--line); border-radius:16px; padding:12px 10px; text-align:center;
+    box-shadow:0 4px 14px rgba(15,23,42,.04);
+    transition:transform .2s ease, border-color .2s ease, box-shadow .2s ease;
   }
-  .box.lit { border-color:rgba(245,158,11,.45); transform:translateY(-2px); }
-  .lbl { font-size:11px; color:var(--muted); margin-bottom:5px; font-weight:600; }
-  .val { font-family:'JetBrains Mono',monospace; font-size:18px; font-weight:800; color:#fff; }
+  .box.lit { border-color:#93c5fd; background:#f8fbff; transform:translateY(-2px); box-shadow:0 8px 20px rgba(37,99,235,.10); }
+  .lbl { font-size:11px; color:var(--muted); margin-bottom:5px; font-weight:700; }
+  .val { font-family:'JetBrains Mono',monospace; font-size:18px; font-weight:800; color:var(--txt); }
 
   .btn {
-    width:100%; padding:15px; border:0; border-radius:14px; cursor:pointer;
-    background:linear-gradient(135deg,#fde68a 0%,#f59e0b 48%,#d97706 100%);
-    color:#111; font-family:'Vazirmatn',sans-serif; font-weight:900; font-size:15px;
-    box-shadow:0 12px 26px rgba(245,158,11,.32), inset 0 1px 1px rgba(255,255,255,.7);
+    position:relative; overflow:hidden; width:100%; padding:15px; border:0; border-radius:15px; cursor:pointer;
+    background:linear-gradient(135deg,#2563eb 0%,#0ea5e9 100%);
+    color:#fff; font-family:'Vazirmatn',sans-serif; font-weight:900; font-size:15px;
+    box-shadow:0 12px 24px rgba(37,99,235,.28);
     transition:transform .15s ease, box-shadow .15s ease, opacity .2s ease;
   }
-  .btn:active { transform:translateY(2px) scale(.99); box-shadow:0 5px 14px rgba(245,158,11,.25); }
-  .btn:disabled { opacity:.55; cursor:wait; }
-  .note { text-align:center; font-size:11px; color:var(--muted); margin-top:11px; }
+  .btn::after {
+    content:""; position:absolute; top:0; left:-75%; width:50%; height:100%;
+    background:linear-gradient(90deg,transparent,rgba(255,255,255,.35),transparent);
+    transform:skewX(-20deg); animation:shine 2.8s infinite;
+  }
+  @keyframes shine { 0%{left:-75%} 45%,100%{left:130%} }
+  .btn:active { transform:translateY(2px) scale(.99); box-shadow:0 6px 14px rgba(37,99,235,.22); }
+  .btn:disabled { opacity:.65; cursor:wait; }
+  .note { text-align:center; font-size:11px; color:var(--muted); margin-top:10px; font-weight:600; }
 </style>
 </head>
 <body>
+<div class="orb a"></div>
+<div class="orb b"></div>
 <div class="shell">
   <div class="wrap">
     <div class="top">
       <div class="brand-row">
-        <div class="crest">»</div>
+        <div class="crest">⚡</div>
         <div class="brand">اسپید تست هوشمند</div>
       </div>
       <div class="badge"><span class="dot" id="dot"></span><span id="statusBadge">آماده</span></div>
@@ -425,14 +440,18 @@ SPEEDTEST_HTML = """<!DOCTYPE html>
     <div class="gauge-box">
       <svg class="gauge-svg" viewBox="0 0 240 210">
         <defs>
-          <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+          <linearGradient id="skyGrad" x1="0%" y1="0%" x2="100%" y2="0%">
             <stop offset="0%" stop-color="#10b981" />
-            <stop offset="50%" stop-color="#f59e0b" />
-            <stop offset="100%" stop-color="#fde68a" />
+            <stop offset="50%" stop-color="#0ea5e9" />
+            <stop offset="100%" stop-color="#2563eb" />
           </linearGradient>
         </defs>
         <path class="arc-bg" d="M 38 168 A 96 96 0 1 1 202 168" />
         <path class="arc-fg" id="arcFg" d="M 38 168 A 96 96 0 1 1 202 168" stroke-dasharray="435" stroke-dashoffset="435" />
+        <g class="needle" id="needle" transform="rotate(-128 120 118)">
+          <line x1="120" y1="118" x2="120" y2="38" stroke="#2563eb" stroke-width="3.2" stroke-linecap="round" />
+          <circle cx="120" cy="118" r="7" fill="#2563eb" stroke="#ffffff" stroke-width="2.5" />
+        </g>
       </svg>
       <div class="gauge-center">
         <div class="speed" id="mainSpeed">0.0</div>
@@ -470,6 +489,8 @@ function setGauge(mbps) {
   document.getElementById('mainSpeed').textContent = mbps.toFixed(1);
   const ratio = Math.max(0, Math.min(1, mbps / 150));
   document.getElementById('arcFg').style.strokeDashoffset = (ARC_LEN * (1 - ratio)).toFixed(1);
+  const deg = -128 + ratio * 256;
+  document.getElementById('needle').setAttribute('transform', 'rotate(' + deg.toFixed(1) + ' 120 118)');
 }
 function setStep(id, cls) {
   const el = document.getElementById(id);
@@ -479,13 +500,13 @@ function setStep(id, cls) {
 
 async function measurePing() {
   const times = [];
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < 4; i++) {
     const t0 = performance.now();
     await fetch('/api/speedtest/ping?t=' + Date.now() + '_' + i, { cache: 'no-store' });
     const dt = performance.now() - t0;
     if (i > 0) times.push(dt);
   }
-  const avg = times.reduce((a, b) => a + b, 0) / times.length;
+  const avg = times.reduce((a, b) => a + b, 0) / Math.max(times.length, 1);
   let jit = 0;
   for (let i = 1; i < times.length; i++) jit += Math.abs(times[i] - times[i - 1]);
   jit = times.length > 1 ? jit / (times.length - 1) : 0;
@@ -493,37 +514,69 @@ async function measurePing() {
 }
 
 async function measureDownload() {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 2200);
   const t0 = performance.now();
-  const resp = await fetch('/api/speedtest/down?bytes=6291456&t=' + Date.now(), { cache: 'no-store' });
-  const reader = resp.body.getReader();
   let received = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    received += value.length;
-    const sec = Math.max((performance.now() - t0) / 1000, 0.05);
-    const mbps = (received * 8) / (sec * 1e6);
-    setGauge(mbps);
-    document.getElementById('dlVal').textContent = mbps.toFixed(1) + ' Mbps';
+  try {
+    const resp = await fetch('/api/speedtest/down?bytes=4194304&t=' + Date.now(), { cache: 'no-store', signal: ctrl.signal });
+    const reader = resp.body.getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.length;
+      const sec = Math.max((performance.now() - t0) / 1000, 0.04);
+      const mbps = (received * 8) / (sec * 1e6);
+      setGauge(mbps);
+      document.getElementById('dlVal').textContent = mbps.toFixed(1) + ' Mbps';
+    }
+  } catch (e) {
+    if (e.name !== 'AbortError' && received === 0) throw e;
+  } finally {
+    clearTimeout(timer);
   }
-  const sec = Math.max((performance.now() - t0) / 1000, 0.05);
+  const sec = Math.max((performance.now() - t0) / 1000, 0.04);
   return (received * 8) / (sec * 1e6);
 }
 
-async function measureUpload() {
-  const buf = new Uint8Array(2 * 1024 * 1024);
-  const t0 = performance.now();
-  await fetch('/api/speedtest/up?t=' + Date.now(), { method: 'POST', body: buf, cache: 'no-store' });
-  const sec = Math.max((performance.now() - t0) / 1000, 0.05);
-  const mbps = (buf.byteLength * 8) / (sec * 1e6);
-  setGauge(mbps);
-  return mbps;
+function measureUpload() {
+  return new Promise((resolve, reject) => {
+    const buf = new Uint8Array(1024 * 1024);
+    const xhr = new XMLHttpRequest();
+    const t0 = performance.now();
+    let loadedBytes = 0;
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      const sec = Math.max((performance.now() - t0) / 1000, 0.04);
+      const bytes = loadedBytes > 0 ? loadedBytes : buf.byteLength;
+      resolve((bytes * 8) / (sec * 1e6));
+    };
+    const timer = setTimeout(() => {
+      xhr.abort();
+      finish();
+    }, 2000);
+    xhr.upload.onprogress = (ev) => {
+      if (ev.loaded > 0) {
+        loadedBytes = ev.loaded;
+        const sec = Math.max((performance.now() - t0) / 1000, 0.04);
+        const mbps = (loadedBytes * 8) / (sec * 1e6);
+        setGauge(mbps);
+        document.getElementById('ulVal').textContent = mbps.toFixed(1) + ' Mbps';
+      }
+    };
+    xhr.onload = () => { clearTimeout(timer); loadedBytes = buf.byteLength; finish(); };
+    xhr.onerror = () => { clearTimeout(timer); if (loadedBytes > 0) finish(); else reject(new Error('ul_err')); };
+    xhr.open('POST', '/api/speedtest/up?t=' + Date.now(), true);
+    xhr.send(buf);
+  });
 }
 
 async function runTest() {
   const btn = document.getElementById('startBtn');
   btn.disabled = true;
-  document.getElementById('statusBadge').textContent = 'در حال تست';
+  document.getElementById('statusBadge').textContent = 'در حال تست...';
   ['st-ping','st-dl','st-ul','st-send'].forEach(s => setStep(s, ''));
   try {
     setStep('st-ping', 'active');
@@ -551,7 +604,7 @@ async function runTest() {
     setStep('st-ul', 'done');
 
     setStep('st-send', 'active');
-    document.getElementById('phaseText').textContent = '🖼 در حال ساخت و ارسال گزارش تصویری...';
+    document.getElementById('phaseText').textContent = '🖼 در حال ارسال گزارش تصویری...';
     const initData = (tg && tg.initData) ? tg.initData : '';
     const r = await fetch('/api/speedtest/report', {
       method: 'POST',
@@ -562,7 +615,7 @@ async function runTest() {
     setStep('st-send', 'done');
     document.getElementById('statusBadge').textContent = 'تکمیل شد';
     document.getElementById('phaseText').textContent = '✅ تصویر گزارش با موفقیت در چت ارسال شد!';
-    if (tg) setTimeout(() => tg.close(), 1300);
+    if (tg) setTimeout(() => tg.close(), 1100);
   } catch (e) {
     document.getElementById('statusBadge').textContent = 'خطا';
     document.getElementById('phaseText').textContent = '❗️ خطا در اجرای تست. لطفاً دوباره تلاش کنید.';
