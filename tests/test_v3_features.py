@@ -879,11 +879,17 @@ async def test_nova_panel_users_search_and_cancel(app, tg, session, monkeypatch)
         return "https://nova.example.com:2096/sub"
 
     async def fake_modern(self):
-        return False
+        return True
+
+    async def fake_obj(self, method, path, op, **kwargs):
+        if "clients/list" in path:
+            return {"clients": [{"email": "modern_user1", "enable": True, "totalGB": 5 * 1024**3, "expiryTime": 0}]}
+        return None
 
     monkeypatch.setattr(NovaClient, "_inbounds", fake_inbounds)
     monkeypatch.setattr(NovaClient, "_sub_base", fake_sub_base)
     monkeypatch.setattr(NovaClient, "_modern", fake_modern)
+    monkeypatch.setattr(NovaClient, "_obj", fake_obj)
 
     admin_tg = tg.as_user(ADMIN_ID, first_name="Boss", username="boss")
     await admin_tg.send("/start")
@@ -920,8 +926,8 @@ async def test_nova_panel_users_search_and_cancel(app, tg, session, monkeypatch)
     sample_inbounds[1]["settings"] = json.dumps({"peers": [{"email": "wg_peer1"}]})
     monkeypatch.setattr(NovaClient, "_openvpn_status", fake_ovpn_status)
     all_users, total_cnt = await NovaClient(panel, app).list_users(offset=0, limit=50)
-    assert total_cnt == 4
-    assert {"vless1speedit", "user:with:colons", "wg_peer1", "ovpn_ali"} == {u.username for u in all_users}
+    assert total_cnt == 5
+    assert {"modern_user1", "vless1speedit", "user:with:colons", "wg_peer1", "ovpn_ali"} == {u.username for u in all_users}
 
 
 
