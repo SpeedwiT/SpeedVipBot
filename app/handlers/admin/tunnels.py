@@ -142,6 +142,10 @@ async def show_tunnel_detail(event: CallbackQuery | Message, app: App, name: str
             blue("📡 تست پینگ زنده", TnCB(action="ping", arg=name)),
         )
         .row(
+            green("🧪 تست همه ترنسپورت‌ها", TnCB(action="test_all", arg=name)),
+            blue("🔄 آپدیت از گیتهاب", TnCB(action="update_bp", arg=name)),
+        )
+        .row(
             green("🔄 ری‌استارت تانل", TnCB(action="restart", arg=name)),
             blue("🟢 روشن کردن", TnCB(action="start", arg=name)),
         )
@@ -495,7 +499,7 @@ async def cb_tn_poll(call: CallbackQuery, app: App) -> None:
 # ================================================================ Manage existing tunnel
 
 
-@router.callback_query(TnCB.filter(F.action.in_({"restart", "stop", "start"})))
+@router.callback_query(TnCB.filter(F.action.in_({"restart", "stop", "start", "test_all", "update_bp"})))
 async def cb_tn_ctrl(call: CallbackQuery, callback_data: TnCB, app: App) -> None:
     err = _require_linux(app)
     if err:
@@ -508,6 +512,9 @@ async def cb_tn_ctrl(call: CallbackQuery, callback_data: TnCB, app: App) -> None
     tm.start_tunnel_op(app, callback_data.action, item)
     with contextlib.suppress(TelegramBadRequest):
         await call.answer("⏳ در حال اجرا...")
+    if callback_data.action in ("test_all", "update_bp"):
+        await _stream_tunnel_progress(call, app, None)
+        return
     await _stream_tunnel_progress(call, app, item)
 
 

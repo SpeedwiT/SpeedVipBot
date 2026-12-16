@@ -259,13 +259,17 @@ async def cb_account(call: CallbackQuery, app: App, session: AsyncSession, user:
     ).one()
     referrals = (await session.execute(select(func.count()).where(User.referred_by == user.id))).scalar_one()
     from app.handlers.user.kyc import account_line
+    from app.services import phone_verify
 
     kyc_extra = await account_line(app, session, user.id)
+    phone = await phone_verify.get_phone(app, user.id)
+    phone_display = f"<code>{esc(phone)}</code>" if phone else "ثبت نشده"
     if await app.settings.get(K.RICH_UI_ENABLED):
         info_rows: list[tuple[str, str]] = [
             ("🆔 شناسه کاربری", f"<code>{user.id}</code>"),
             ("👤 نام", esc(user.full_name or "—")),
             ("🏷 نام کاربری", f"@{esc(user.username)}" if user.username else "تنظیم نشده"),
+            ("📱 شماره تماس", phone_display),
             ("📅 تاریخ عضویت", jdate(user.created_at, app.config.tz)),
         ]
         stats_rows: list[tuple[str, str]] = [
@@ -293,6 +297,7 @@ async def cb_account(call: CallbackQuery, app: App, session: AsyncSession, user:
                 referrals=referrals,
                 joined=jdate(user.created_at, app.config.tz),
             )
+            + f"\n📱 شماره تماس: {phone_display}"
             + kyc_extra
         )
     kb = Kb().row(blue(common.BTN_WALLET, MenuCB(action="wallet"))).back(MenuCB(action="home"))

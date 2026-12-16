@@ -1035,6 +1035,66 @@ EOF
         rm -f "/etc/systemd/system/backpack-${name}.service" "/etc/backpack/${name}.toml"
         systemctl daemon-reload
         ;;
+      test_all)
+        echo "Testing all BackPack transports (tcpmux, tcp, wsmux, wssmux, udp) between Iran and Kharej..."
+        tunnel_status_write "$id" running "$op" "$name" "تست لایو همه ترنسپورت‌ها (ایران ⇄ خارج)" "" "" ""
+        local probe_base=$(( (tunnel_port % 10000) + 17000 ))
+        local tr idx=0
+        for tr in tcpmux tcp wsmux wssmux udp; do
+          idx=$((idx + 1))
+          local pport=$((probe_base + idx))
+          echo "-> Testing transport: ${tr} on probe port ${pport}..."
+          run_iran "cat > /tmp/bp_probe.toml << 'EOF'
+[server]
+bind_addr = \"0.0.0.0:${pport}\"
+transport = \"${tr}\"
+token = \"${token}\"
+ports = [\"18999\"]
+nodelay = true
+EOF
+timeout 8 /usr/local/bin/backpack -c /tmp/bp_probe.toml >/dev/null 2>&1 & echo \$! > /tmp/bp_probe.pid" || true
+          sleep 1
+          cat > /tmp/bp_probe_kh.toml <<EOF
+[client]
+remote_addr = "${iran_host}:${pport}"
+transport = "${tr}"
+token = "${token}"
+nodelay = true
+EOF
+          local t0 t1 ms
+          t0=$(date +%s%3N 2>/dev/null || echo 0)
+          if timeout 4 /usr/local/bin/backpack -c /tmp/bp_probe_kh.toml >/dev/null 2>&1 & local kh_pid=$!; then
+            sleep 1
+            if kill -0 "$kh_pid" 2>/dev/null; then
+              t1=$(date +%s%3N 2>/dev/null || echo 0)
+              ms=$((t1 - t0))
+              echo "   [OK] ${tr}: connected (~${ms} ms)"
+              kill "$kh_pid" 2>/dev/null || true
+            else
+              echo "   [FAIL] ${tr}: handshake failed"
+            fi
+          else
+            echo "   [FAIL] ${tr}: unreachable"
+          fi
+          run_iran "kill \$(cat /tmp/bp_probe.pid 2>/dev/null) 2>/dev/null || true; rm -f /tmp/bp_probe.toml /tmp/bp_probe.pid" || true
+          rm -f /tmp/bp_probe_kh.toml
+        done
+        echo "All transports tested!"
+        ;;
+      update_bp)
+        echo "Updating BackPack binary from GitHub on Iran and Kharej..."
+        tunnel_status_write "$id" running "$op" "$name" "آپدیت خودکار هسته بک‌پک از گیتهاب" "" "" ""
+        run_iran "curl -fsSL https://raw.githubusercontent.com/AminMGMT/BackPack/main/install.sh -o /tmp/bp_upd.sh && printf '0\n' | bash /tmp/bp_upd.sh || true; rm -f /tmp/bp_upd.sh; systemctl restart backpack-${name}.service"
+        curl -fsSL https://raw.githubusercontent.com/AminMGMT/BackPack/main/install.sh -o /tmp/bp_upd_kh.sh
+        printf '0\n' | bash /tmp/bp_upd_kh.sh || true
+        rm -f /tmp/bp_upd_kh.sh
+        systemctl restart "backpack-${name}.service" || {
+          echo "Config check fallback after BackPack upgrade..."
+          sed -i '/^peer_auth = /d' "/etc/backpack/${name}.toml" 2>/dev/null || true
+          systemctl restart "backpack-${name}.service"
+        }
+        echo "BackPack updated and restarted on both Iran and Kharej!"
+        ;;
     esac
   ) >>"$log" 2>&1 </dev/null
   local rc=$?

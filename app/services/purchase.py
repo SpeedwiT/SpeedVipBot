@@ -98,6 +98,34 @@ async def _check_code(
     return code
 
 
+def product_max_per_user(product: Product) -> int:
+    specs = getattr(product, "specs", None) or {}
+    try:
+        return max(0, int(specs.get("max_per_user") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+async def user_product_purchases(session: AsyncSession, user_id: int, product_id: int) -> int:
+    from sqlalchemy import func
+    from app.db.enums import ServiceStatus
+    from app.db.models import Service
+
+    return int(
+        (
+            await session.execute(
+                select(func.count())
+                .select_from(Service)
+                .where(
+                    Service.user_id == user_id,
+                    Service.product_id == product_id,
+                    Service.status != ServiceStatus.CANCELLED.value,
+                )
+            )
+        ).scalar_one()
+    )
+
+
 async def quote_price(
     session: AsyncSession,
     *,

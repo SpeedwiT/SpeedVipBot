@@ -1399,7 +1399,7 @@ async def cb_service_pinghost(
     link = vpn.service_link(account)
     if link:
         candidates.append(urlparse(link).hostname or "")
-    for item_link in vpn.service_links(account) or []:
+    for item_link in (account.links or []):
         if "://" in item_link:
             candidates.append(urlparse(item_link).hostname or "")
     if account.panel_id:

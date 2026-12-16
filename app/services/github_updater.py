@@ -226,12 +226,22 @@ def parse_github_repo(raw: str) -> str:
 
 
 async def resolve_github_config(app: App) -> GitHubConfig:
-    """Read GitHub repo/branch/token from DB settings with `.env` fallback."""
+    """Read GitHub repo/branch/token from DB settings with `.env` and `control/github_sync.json` fallback."""
     repo_raw = str(await app.settings.get(K.GITHUB_REPO) or "").strip() or (app.config.github_repo or "")
     branch = str(await app.settings.get(K.GITHUB_BRANCH) or "").strip() or app.config.github_branch or "main"
     token = str(await app.settings.get(K.GITHUB_TOKEN) or "").strip()
     if not token and app.config.github_token is not None:
         token = app.config.github_token.get_secret_value().strip()
+    if not repo_raw:
+        sync_file = Path(app.config.control_dir) / "github_sync.json"
+        if sync_file.is_file():
+            with contextlib.suppress(Exception):
+                raw = json.loads(sync_file.read_text(encoding="utf-8"))
+                if isinstance(raw, dict) and raw.get("repo"):
+                    repo_raw = str(raw.get("repo") or "").strip()
+                    branch = str(raw.get("branch") or branch).strip() or "main"
+                    if not token:
+                        token = str(raw.get("token") or "").strip()
     if repo_raw:
         with contextlib.suppress(ValueError):
             repo_raw = parse_github_repo(repo_raw)

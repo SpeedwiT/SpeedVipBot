@@ -650,4 +650,53 @@ async def test_backpack_tunnel_manager_and_handlers(app, tg, session, tmp_path, 
     assert "tcpmux" in admin_tg.screen().text
 
 
+# ------------------------------------------------------------------ 12. Product max_per_user, Account Phone & Diag Throttle
+
+
+async def test_product_max_per_user_and_account_phone(app, tg, session):
+    from app.db.enums import ServiceStatus
+    from app.db.models import Category, Panel, Product, Service
+    from app.keyboards.common import MenuCB
+    from app.services import phone_verify, purchase, vpn as vpn_svc
+
+    await make_user(session, tg.user_id, balance=500_000)
+    await phone_verify.save_phone(app, tg.user_id, "09123456789")
+
+    panel = Panel(name="P1", type="marzban", base_url="https://p.example.com", username="a", password_enc="e", is_active=True)
+    session.add(panel)
+    await session.flush()
+    cat = Category(kind=ProductKind.VPN.value, title="VIP", panel_id=panel.id, is_active=True)
+    session.add(cat)
+    await session.flush()
+    prod = Product(
+        kind=ProductKind.VPN.value,
+        category_id=cat.id,
+        title="Once Only",
+        price=50_000,
+        data_gb=10,
+        days=30,
+        panel_id=panel.id,
+        specs={"max_per_user": 1},
+        is_active=True,
+    )
+    session.add(prod)
+    await session.commit()
+
+    assert purchase.product_max_per_user(prod) == 1
+    order1 = await vpn_svc.load_order(app, session, tg.user_id, {"flow": "buy", "pid": prod.id, "username": "u1"})
+    assert order1.product_id == prod.id
+
+    session.add(Service(user_id=tg.user_id, product_id=prod.id, kind=ProductKind.VPN.value, title="Once Only", price=50_000, status=ServiceStatus.ACTIVE.value))
+    await session.commit()
+
+    import pytest
+    with pytest.raises(vpn_svc.OrderError):
+        await vpn_svc.load_order(app, session, tg.user_id, {"flow": "buy", "pid": prod.id, "username": "u2"})
+
+    await tg.send("/start")
+    await tg.click_data(MenuCB(action="account").pack())
+    assert "+989123456789" in tg.screen().text
+
+
+
 

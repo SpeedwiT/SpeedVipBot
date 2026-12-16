@@ -573,6 +573,15 @@ async def load_order(app: App, session: AsyncSession, user_id: int, data: dict[s
             raise OrderError(texts.ORDER_EXPIRED)
     except (KeyError, TypeError, ValueError) as exc:
         raise OrderError(texts.ORDER_EXPIRED) from exc
+    if flow == "buy":
+        prod = await session.get(Product, order.product_id) if order.product_id else None
+        if prod is not None:
+            limit = purchase.product_max_per_user(prod)
+            if limit > 0 and await purchase.user_product_purchases(session, user_id, prod.id) >= limit:
+                raise OrderError(
+                    f"⛔️ شما حداکثر تعداد مجاز خرید این محصول ({limit} بار) را استفاده کرده‌اید.",
+                    alert=True,
+                )
     if flow != "renew":
         order.username = data.get("username")
     if flow in ("buy", "custom"):

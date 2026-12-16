@@ -25,6 +25,15 @@ async def auto_heal(ctx: dict[str, Any]) -> int:
     report, fixed, manual = await diag.auto_heal(app, bot)
     if not fixed and not manual:
         return 0  # everything healthy, or nothing new to act on
+    if not fixed and manual:
+        import hashlib
+
+        sig = hashlib.sha1("|".join(f"{c.key}:{c.detail}" for c in manual).encode("utf-8")).hexdigest()[:12]
+        try:
+            if not await app.redis.set(f"vipbot:diag:manual_sig:{sig}", 1, nx=True, ex=6 * 3600):
+                return 0
+        except Exception:
+            pass
     problems = [c for c in report.checks if c.status != diag.OK]
     found = t.HEAL_FOUND.format(count=len(problems))
     fixed_block = ""

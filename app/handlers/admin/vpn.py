@@ -1336,6 +1336,10 @@ async def show_plan(event: Message | CallbackQuery, app: App, session: AsyncSess
     # a dedicated picker that only appears when the plan's panel is Nova.
     panel = await session.get(Panel, plan.panel_id) if plan.panel_id else None
     is_nova = panel is not None and panel.type == "nova"
+    from app.services import purchase as _purchase
+
+    max_u = _purchase.product_max_per_user(plan)
+    max_u_label = f"🔢 محدودیت خرید: {max_u} بار" if max_u > 0 else "🔢 محدودیت خرید: نامحدود"
 
     kb = (
         Kb()
@@ -1343,7 +1347,7 @@ async def show_plan(event: Message | CallbackQuery, app: App, session: AsyncSess
         .row(edit(t.BTN_EDIT_GB, "data_gb"), edit(t.BTN_EDIT_DAYS, "days"))
         .row(edit(t.BTN_EDIT_USERS, "user_limit"), edit(t.BTN_EDIT_STOCK, "stock"))
         .row(edit(t.BTN_EDIT_PANEL, "panel_id"), edit(t.BTN_EDIT_DESC, "description"))
-        .row(edit(t.BTN_EDIT_CATEGORY, "category_id"))
+        .row(edit(t.BTN_EDIT_CATEGORY, "category_id"), blue(max_u_label, AvPlanCB(action="max_user", id=pid)))
     )
     if is_nova:
         kb.row(blue(t.BTN_NOVA_DELIVERY, AvPlanCB(action="nova", id=pid)))
@@ -1357,6 +1361,56 @@ async def show_plan(event: Message | CallbackQuery, app: App, session: AsyncSess
     )
     kb.back(AvPlanCB(action="list", id=plan.category_id) if category else AvPlanCB(action="cats"))
     await render(event, app, text, kb.markup())
+
+
+class PlanMaxUserForm(StatesGroup):
+    limit = State()
+
+
+@router.callback_query(AvPlanCB.filter(F.action == "max_user"))
+async def cb_plan_max_user(call: CallbackQuery, callback_data: AvPlanCB, state: FSMContext, app: App, session: AsyncSession) -> None:
+    plan = await session.get(Product, callback_data.id)
+    if plan is None:
+        await _toast(call, common.NOT_FOUND, alert=True)
+        return
+    from app.services import purchase as _purchase
+
+    cur = _purchase.product_max_per_user(plan)
+    await state.set_state(PlanMaxUserForm.limit)
+    await state.update_data(max_user_pid=plan.id)
+    await render(
+        call,
+        app,
+        f"🔢 <b>محدودیت خرید هر کاربر برای «{esc(plan.title)}»</b>\n\n"
+        f"مقدار فعلی: <b>{'نامحدود' if cur == 0 else f'{cur} بار'}</b>\n\n"
+        "عدد دلخواه را بفرستید:\n"
+        "• <code>0</code> = نامحدود\n"
+        "• <code>1</code> = هر کاربر فقط ۱ بار بتواند بخرد\n"
+        "• <code>2</code> یا بیشتر = محدودیت به تعداد دلخواه",
+        Kb().cancel(AvPlanCB(action="view", id=plan.id)).markup(),
+    )
+
+
+@router.message(PlanMaxUserForm.limit, F.text)
+async def msg_plan_max_user(message: Message, state: FSMContext, app: App, session: AsyncSession) -> None:
+    data = await state.get_data()
+    pid = int(data.get("max_user_pid") or 0)
+    try:
+        val = int((message.text or "").strip())
+        if val < 0 or val > 1000:
+            raise ValueError
+    except ValueError:
+        await render(message, app, "❗️ یک عدد معتبر (۰ تا ۱۰۰۰) ارسال کنید.")
+        return
+    await state.clear()
+    plan = await session.get(Product, pid)
+    if plan is None:
+        return
+    specs = dict(plan.specs or {})
+    specs["max_per_user"] = val
+    plan.specs = specs
+    await session.flush()
+    await show_plan(message, app, session, plan)
 
 
 @router.callback_query(AvPlanCB.filter(F.action == "cats"))

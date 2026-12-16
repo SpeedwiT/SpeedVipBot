@@ -98,9 +98,12 @@ async def notify_update_available(
         .row(green(t.BTN_UP_OPEN, AdminCB(section="updater")))
         .markup()
     )
+    from app.services.notify import admin_targets
+
     text = t.UPDATE_AVAILABLE.format(current=esc(current or "?"), latest=esc(latest), notes=notes_block)
+    targets = sorted(set(app.config.admin_ids) | set(await admin_targets(app)))
     sent = 0
-    for admin_id in sorted(app.config.admin_ids):
+    for admin_id in targets:
         if await safe_send(bot, admin_id, text, markup) is not None:
             sent += 1
     return sent
