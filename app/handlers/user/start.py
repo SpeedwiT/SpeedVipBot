@@ -219,6 +219,58 @@ async def cmd_start(
 ) -> None:
     await leave_form(message, state)
     payload = (command.args or "").strip()
+    if payload.startswith("st_"):
+        parts = payload[3:].split("_")
+        if len(parts) == 4 and all(p.isdigit() for p in parts):
+            import asyncio as _asyncio
+            import contextlib as _ctx
+            from datetime import datetime, timezone
+            from aiogram.types import BufferedInputFile
+            from app.services.speedtest_render import SpeedtestReport, render_speedtest_png, resolve_speedtest_url
+
+            dl = round(int(parts[0]) / 10.0, 1)
+            ul = round(int(parts[1]) / 10.0, 1)
+            ping = round(int(parts[2]) / 10.0, 1)
+            jit = round(int(parts[3]) / 10.0, 1)
+            brand_name, bot_handle = "Speed iT", "@SpeediT_Bot"
+            with _ctx.suppress(Exception):
+                me = await message.bot.me()
+                brand_name = (me.first_name or "Speed iT").strip()
+                bot_handle = f"@{me.username}" if me.username else "@SpeediT_Bot"
+            rep = SpeedtestReport(
+                title="Client Network Speedtest",
+                client_ip="",
+                isp_name="User Device",
+                country_cc="",
+                country_label="Live Device",
+                download_mbps=dl,
+                upload_mbps=ul,
+                ping_ms=ping,
+                jitter_ms=jit,
+                timestamp_str=datetime.now(timezone.utc).strftime("%Y-%m-%d · %H:%M UTC"),
+                brand_name=brand_name,
+                bot_handle=bot_handle,
+                config_label="User Device · Live",
+            )
+            st_url = await resolve_speedtest_url(app)
+            kb = Kb().row(green("🔄 تست مجدد", web_app=st_url)).markup() if st_url else None
+            caption = (
+                f"⚡️ <b>گزارش اسپید تست اینترنت شما</b>\n\n"
+                f"📥 دانلود: <b>{dl:.1f} Mbps</b>\n"
+                f"📤 آپلود: <b>{ul:.1f} Mbps</b>\n"
+                f"🏓 پینگ: <b>{ping:.1f} ms</b> · جیتر: <b>{jit:.1f} ms</b>\n\n"
+                f"🤖 <b>Bot:</b> {esc(bot_handle)}"
+            )
+            try:
+                png_bytes = await _asyncio.to_thread(render_speedtest_png, rep)
+                await message.answer_photo(
+                    photo=BufferedInputFile(png_bytes, filename="speedtest-report.png"),
+                    caption=caption,
+                    reply_markup=kb,
+                )
+            except Exception:
+                await message.answer(caption, reply_markup=kb)
+            return
     if is_new_user and payload.startswith("ref_") and await app.settings.get(K.REFERRAL_ENABLED):
         await _attach_referrer(message.bot, session, user, payload)
     # A channel-post button deep link (?start=go-<section>): open that section directly, after the

@@ -45,6 +45,11 @@ async def resolve_speedtest_url(app) -> str | None:
 
     import time as _time
 
+    has_own_webhook = bool(str(getattr(app.config, "webhook_base_url", "") or "").strip())
+    bot_user = ""
+    if not has_own_webhook:
+        bot_user = str(await app.settings.get(K.BOT_USERNAME) or "").strip().lstrip("@")
+
     ver = str(int(_time.time() // 60))
     for raw in candidates:
         p = urlparse(raw.strip())
@@ -53,7 +58,8 @@ async def resolve_speedtest_url(app) -> str | None:
             # Skip known dead tunnel domains
             if host_low.endswith(".web.id") or host_low.endswith(".trycloudflare.com"):
                 continue
-            return f"https://{p.netloc}/webapp/speedtest?v={ver}"
+            qs = f"v={ver}" + (f"&bot={bot_user}" if bot_user else "")
+            return f"https://{p.netloc}/webapp/speedtest?{qs}"
     return None
 
 
@@ -687,6 +693,16 @@ async function runTest() {
 
     setStep('st-send', 'active');
     document.getElementById('phaseText').textContent = 'در حال ساخت و ارسال گزارش تصویری...';
+    const botParam = new URLSearchParams(location.search).get('bot') || '';
+    if (botParam && tg && tg.openTelegramLink) {
+      const stArg = 'st_' + Math.round(dl * 10) + '_' + Math.round(ul * 10) + '_' + Math.round(ping * 10) + '_' + Math.round(jit * 10);
+      setStep('st-send', 'done');
+      document.getElementById('statusBadge').textContent = 'تکمیل شد';
+      document.getElementById('phaseText').textContent = 'تصویر گزارش در حال ارسال در چت است';
+      tg.openTelegramLink('https://t.me/' + encodeURIComponent(botParam) + '?start=' + stArg);
+      setTimeout(() => tg.close(), 600);
+      return;
+    }
     const initData = (tg && tg.initData) ? tg.initData : '';
     const r = await fetch('/api/speedtest/report', {
       method: 'POST',

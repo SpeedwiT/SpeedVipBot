@@ -959,6 +959,18 @@ async def test_speedtest_report_endpoint_e2e(app, tg, monkeypatch):
     assert status == 200
     assert json.loads(resp_bytes)["ok"] is True
 
+    # Verify Linux polling deep-link fallback (/start st_72_42_2230_540)
+    from app.services.speedtest_render import resolve_speedtest_url
+
+    await app.settings.set(K.BOT_USERNAME, "shop_test_bot")
+    await app.settings.set(K.SITE_URL, "https://speedit.tr")
+    st_url = await resolve_speedtest_url(app)
+    assert st_url and "bot=shop_test_bot" in st_url
+
+    user_tg = tg.as_user(tg.user_id, first_name="Tester", username="tester")
+    await user_tg.send("/start st_72_42_2230_540")
+    assert "7.2 Mbps" in (user_tg.screen().text or "")
+
 
 
 
