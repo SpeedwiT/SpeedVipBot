@@ -527,15 +527,19 @@ async def show_tg_wallet_invoice(event: Event, app: App, invoice: Invoice) -> No
     tk_url = str(data.get("tk_url") or "")
     ton_usd = data.get("ton_usd", "")
     usd_rate = data.get("usd_rate", "")
+    ton_usd_str = f"{float(ton_usd):.2f}$" if isinstance(ton_usd, (int, float)) else str(ton_usd or "—")
+    usd_rate_str = f"{int(usd_rate):,} ت" if isinstance(usd_rate, (int, float)) else str(usd_rate or "—")
     text = (
-        f"💎 <b>پرداخت با ولت تلگرام (TON)</b>\n\n"
-        f"• شماره فاکتور: <code>{esc(invoice.code)}</code>\n"
-        f"• مبلغ تومانی: <b>{money(invoice.amount)}</b>\n"
-        f"• مبلغ دقیق TON: <code>{ton}</code> <b>TON</b>\n"
-        f"  <i>(نرخ محاسبه‌شده: ۱ TON ≈ {ton_usd}$ · دلار {usd_rate:,} ت)</i>\n"
-        f"• آدرس ولت مقصد:\n<code>{esc(address)}</code>\n"
-        f"• کد یادداشت (Comment / Memo) <b>الزامی</b>:\n<code>{esc(comment)}</code>\n\n"
-        "📌 دکمه <b>«💎 پرداخت با ولت / Tonkeeper»</b> را بزنید (مبلغ و کد یادداشت خودکار پر می‌شوند) یا مبلغ دقیق را همراه با کد یادداشت واریز کنید. سیستم به‌صورت خودکار تراکنش را بررسی و فاکتور را تایید می‌کند."
+        f"💎 <b>پرداخت با ولت تلگرام (Gram)</b>\n\n"
+        "<table>"
+        f"<tr><th>🧾 شماره فاکتور</th><td><code>{esc(invoice.code)}</code></td></tr>"
+        f"<tr><th>💳 مبلغ تومانی</th><td><b>{money(invoice.amount)}</b></td></tr>"
+        f"<tr><th>💎 مبلغ دقیق Gram</th><td><code>{ton}</code> <b>Gram</b></td></tr>"
+        f"<tr><th>📊 نرخ محاسبه</th><td>۱ Gram ≈ {ton_usd_str} · دلار {usd_rate_str}</td></tr>"
+        f"<tr><th>📥 آدرس ولت مقصد</th><td><code>{esc(address)}</code></td></tr>"
+        f"<tr><th>📝 کد یادداشت (الزامی)</th><td><code>{esc(comment)}</code></td></tr>"
+        "</table>\n\n"
+        "📌 می‌توانید از طریق دکمه <b>«📱 ولت تلگرام (@wallet)»</b> یا <b>«💎 Tonkeeper»</b> واریز را انجام دهید (کد یادداشت را حتماً وارد کنید). سیستم تراکنش را خودکار تایید می‌کند."
     )
     bot = event.bot
     if bot is not None:

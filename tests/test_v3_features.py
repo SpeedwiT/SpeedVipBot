@@ -753,7 +753,7 @@ async def test_telegram_wallet_ton_payment_and_admin_notice(app, tg, session, mo
     assert res.outcome == "paid"
     assert res.newly_paid is True
     assert res.balance == 350_000
-    assert any("ولت تلگرام (TON)" in n for n in admin_notices)
+    assert any("ولت تلگرام (Gram)" in n for n in admin_notices)
 
     # Verify PmUserPickCB handles long/colon usernames without CallbackData > 64 bytes crash
     from app.handlers.admin.panel_manage import PmUserPickCB, _resolve_uref, _uref
@@ -789,7 +789,7 @@ async def test_telegram_wallet_ton_payment_and_admin_notice(app, tg, session, mo
     await user_tg.send("/start")
     await user_tg.click_data(TopupMethodCB(method="tg_wallet", amount=0).pack())
     await user_tg.click_data(TopupAmountCB(method="tg_wallet", amount=50_000).pack())
-    assert "TON" in (user_tg.screen().text or "")
+    assert "Gram" in (user_tg.screen().text or "")
     kariz_req = tm.start_tunnel_op(
         app,
         "install",

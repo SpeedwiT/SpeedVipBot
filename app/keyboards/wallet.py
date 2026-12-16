@@ -334,7 +334,10 @@ def toggle(on: bool, enable_label: str, disable_label: str, callback: CallbackDa
 def tg_wallet_invoice(invoice: Invoice, tk_url: str, address: str, comment: str) -> InlineKeyboardMarkup:
     return (
         Kb()
-        .row(green("💎 پرداخت با ولت / Tonkeeper", url=tk_url))
+        .row(
+            green("📱 ولت تلگرام (@wallet)", url="https://t.me/wallet"),
+            green("💎 Tonkeeper", url=tk_url),
+        )
         .row(blue("📋 کپی آدرس ولت", copy_text=address), blue("📋 کپی کد یادداشت", copy_text=comment))
         .row(green("🔍 بررسی و تایید پرداخت", InvoiceCB(id=invoice.id, action="check")))
         .row(red(texts.BTN_CLOSE_INVOICE, InvoiceCB(id=invoice.id, action="close")))
@@ -347,7 +350,7 @@ def payments_home() -> InlineKeyboardMarkup:
         Kb()
         .row(blue(texts.BTN_ADM_CARDS, PayAdminCB(action="cards")), blue(texts.BTN_ADM_CARD_METHOD, PayAdminCB(action="cardm")))
         .row(blue(texts.BTN_ADM_LIMITS, PayAdminCB(action="limits")), blue(texts.BTN_ADM_PRESETS, PayAdminCB(action="presets")))
-        .row(blue(texts.BTN_ADM_CUBEPAY, PayAdminCB(action="cp")), blue("💎 ولت تلگرام (TON)", PayAdminCB(action="tgw")))
+        .row(blue(texts.BTN_ADM_CUBEPAY, PayAdminCB(action="cp")), blue("💎 ولت تلگرام (Gram)", PayAdminCB(action="tgw")))
         .row(blue(texts.BTN_ADM_ZARINPAL, PayAdminCB(action="zp")), blue(texts.BTN_ADM_NOWPAYMENTS, PayAdminCB(action="np")))
         .row(blue(texts.BTN_ADM_RECEIPTS, PayAdminCB(action="receipts")), blue(texts.BTN_ADM_GATEWAY_PENDING, PayAdminCB(action="gpend")))
         .row(blue(kyc_texts.BTN_ADM_KYC, AdminCB(section="kyc")))

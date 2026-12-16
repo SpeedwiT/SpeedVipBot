@@ -21,7 +21,7 @@ BTN_COPY_EXACT_AMOUNT = "کپی مبلغ دقیق 📋"
 BTN_PAY_PAGE = "صفحه‌ی پرداخت 🌐"
 BTN_METHOD_ZARINPAL = "پرداخت آنلاین (زرین‌پال) 🏦"
 BTN_METHOD_CRYPTO = "پرداخت با ارز دیجیتال 🪙"
-BTN_METHOD_TG_WALLET = "ولت تلگرام (TON) 💎"
+BTN_METHOD_TG_WALLET = "ولت تلگرام (Gram) 💎"
 BTN_CUSTOM_AMOUNT = "مبلغ دلخواه ✏️"
 
 BTN_COPY_CARD = "کپی شماره کارت 📋"
@@ -398,7 +398,7 @@ METHOD_NAMES = {
     "zarinpal": "درگاه زرین‌پال",
     "cubepay": "کارت به کارت (تایید خودکار)",
     "nowpayments": "ارز دیجیتال",
-    "tg_wallet": "ولت تلگرام (TON)",
+    "tg_wallet": "ولت تلگرام (Gram)",
     "wallet": "کیف پول",
     "admin": "مدیریت",
     "system": "سیستمی",

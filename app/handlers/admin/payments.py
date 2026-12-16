@@ -781,12 +781,12 @@ async def show_tg_wallet(event: Event, app: App, note: str = "", *, delete_user_
         p = await tg_wallet.fetch_ton_usd_price(app)
         ton_rate_str = f"${p:.3f}"
     text = (
-        f"💎 <b>تنظیمات ولت تلگرام (TON)</b>\n\n"
+        f"💎 <b>تنظیمات ولت تلگرام (Gram)</b>\n\n"
         f"• وضعیت: <b>{'فعال ✅' if enabled else 'خاموش ⏸'}</b>\n"
-        f"• آدرس ولت TON (ادمین/سازنده): <code>{esc(address) if address else 'تنظیم نشده'}</code>\n"
+        f"• آدرس ولت (ادمین/سازنده): <code>{esc(address) if address else 'تنظیم نشده'}</code>\n"
         f"• کلید API (اختیاری TonCenter): <code>{'تنظیم شده ✅' if api_key else 'حالت عمومی'}</code>\n"
-        f"• نرخ لحظه‌ای TON: <b>{ton_rate_str}</b>\n\n"
-        "<i>وقتی فعال و آدرس ثبت باشد، کاربران می‌توانند مبلغ محصولات یا شارژ کیف پول را با نرخ لحظه‌ای TON مستقیماً به ولت شما واریز کنند و ربات تراکنش را آنی تایید می‌کند. در صورت خاموش بودن، این گزینه به کاربران نمایش داده نمی‌شود.</i>"
+        f"• نرخ لحظه‌ای Gram: <b>{ton_rate_str}</b>\n\n"
+        "<i>وقتی فعال و آدرس ثبت باشد، کاربران می‌توانند مبلغ محصولات یا شارژ کیف پول را با نرخ لحظه‌ای Gram مستقیماً به ولت شما واریز کنند و ربات تراکنش را آنی تایید می‌کند. در صورت خاموش بودن، این گزینه به کاربران نمایش داده نمی‌شود.</i>"
     )
     markup = (
         Kb()
@@ -825,7 +825,7 @@ async def cb_tg_wallet_addr(call: CallbackQuery, app: App, state: FSMContext) ->
     await render(
         call,
         app,
-        "💎 <b>ثبت آدرس ولت تلگرام (TON)</b>\n\n"
+        "💎 <b>ثبت آدرس ولت تلگرام (Gram)</b>\n\n"
         "آدرس TON ولت خود را ارسال کنید (شروع با <code>UQ...</code> یا <code>EQ...</code>):",
         kb.form_cancel("tgw"),
     )
