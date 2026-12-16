@@ -1480,11 +1480,14 @@ async def cb_service_pinghost(
             with contextlib.suppress(Exception):
                 await status_msg.delete()
         except Exception as photo_exc:
-            logger.warning("Service pinghost photo send failed for %s: %s", target, photo_exc)
-            summary = "\n".join(detail_lines[:15]) or "—"
+            logger.warning("Service pinghost photo send failed for %s: %s", target, photo_exc, exc_info=True)
+            summary_lines = detail_lines[:]
+            body = "\n".join(summary_lines) or "—"
+            if len(body) > 3800:
+                body = body[:3800] + "\n…"
             with contextlib.suppress(Exception):
                 await status_msg.edit_text(
-                    f"🏓 <b>نتیجه پینگ سرور</b> <code>{esc(target)}</code>\n\n{summary}"
+                    f"🏓 <b>نتیجه پینگ سرور</b> <code>{esc(target)}</code>\n\n{body}"
                 )
     except Exception as exc:
         logger.warning("Service pinghost failed for %s: %s", target, exc)

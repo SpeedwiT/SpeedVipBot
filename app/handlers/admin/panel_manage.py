@@ -157,12 +157,14 @@ async def show_panel_manage(
             users_line += f" · آنلاین: {st.users_online}"
         traffic_line = f"⬆️ {_fmt_bytes(st.traffic_up)} · ⬇️ {_fmt_bytes(st.traffic_down)}"
         status_block = (
-            f"• نسخه هسته/پنل: <b>{esc(st.version or '—')}</b> · هسته: <b>{core}</b>\n"
-            f"• پردازنده (CPU): <b>{cpu}</b>\n"
-            f"• حافظه (RAM): <b>{ram}</b>\n"
-            f"• دیسک: <b>{disk}</b> · آپتایم: <b>{_fmt_uptime(st.uptime_seconds)}</b>\n"
-            f"• کاربران پنل: <b>{users_line}</b>\n"
-            f"• ترافیک کل: <b>{traffic_line}</b>"
+            "<table>"
+            f"<tr><th>🧩 نسخه هسته</th><td>{esc(st.version or '—')} ({core})</td></tr>"
+            f"<tr><th>🖥 پردازنده (CPU)</th><td>{esc(cpu)}</td></tr>"
+            f"<tr><th>🧠 حافظه (RAM)</th><td>{esc(ram)}</td></tr>"
+            f"<tr><th>💾 دیسک و آپتایم</th><td>{esc(disk)} · {_fmt_uptime(st.uptime_seconds)}</td></tr>"
+            f"<tr><th>👥 کاربران پنل</th><td>{esc(users_line)}</td></tr>"
+            f"<tr><th>📡 ترافیک کل</th><td>{traffic_line}</td></tr>"
+            "</table>"
         )
     except PanelError as exc:
         status_block = f"⚠️ <i>خطا در دریافت وضعیت زنده پنل:</i> <code>{esc(fit(str(exc), 180))}</code>"

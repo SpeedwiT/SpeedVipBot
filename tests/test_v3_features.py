@@ -781,6 +781,15 @@ async def test_telegram_wallet_ton_payment_and_admin_notice(app, tg, session, mo
     assert from_unix(334350720000000) is None
     assert tg_wallet.is_valid_ton_address("ton://transfer/UQBvW8Z5huBkMJYdnfAEM5JqTNkuWX3diqYENkWsIL0XggGG?amount=1") is True
     assert tg_wallet.is_valid_ton_address("UQBvW8Z5huBkMJYdnfAEM5JqTNkuWX3diqYENkWsIL0X+gGG") is True
+
+    # Verify clicking Telegram Wallet -> 50,000 Toman renders invoice cleanly (no BTN_CANCEL_INVOICE crash)
+    from app.keyboards.wallet import TopupAmountCB, TopupMethodCB
+
+    user_tg = tg.as_user(tg.user_id, first_name="User", username="user1")
+    await user_tg.send("/start")
+    await user_tg.click_data(TopupMethodCB(method="tg_wallet", amount=0).pack())
+    await user_tg.click_data(TopupAmountCB(method="tg_wallet", amount=50_000).pack())
+    assert "TON" in (user_tg.screen().text or "")
     kariz_req = tm.start_tunnel_op(
         app,
         "install",
@@ -899,6 +908,16 @@ async def test_nova_panel_users_search_and_cancel(app, tg, session, monkeypatch)
     # 5. All inbounds including wireguard show when include_all=True
     inbs = await NovaClient(panel, app).list_inbounds(include_all=True)
     assert {i.protocol for i in inbs} == {"vless", "wireguard"}
+
+    # 6. NovaClient.list_users merges WireGuard peers and OpenVPN clients
+    async def fake_ovpn_status(self):
+        return {"clients": [{"name": "ovpn_ali", "total_used": 0, "total_gb": 5, "expiry_time": 0, "enable": True}]}
+
+    sample_inbounds[1]["settings"] = json.dumps({"peers": [{"email": "wg_peer1"}]})
+    monkeypatch.setattr(NovaClient, "_openvpn_status", fake_ovpn_status)
+    all_users, total_cnt = await NovaClient(panel, app).list_users(offset=0, limit=50)
+    assert total_cnt == 4
+    assert {"vless1speedit", "user:with:colons", "wg_peer1", "ovpn_ali"} == {u.username for u in all_users}
 
 
 

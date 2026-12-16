@@ -850,6 +850,53 @@ class NovaClient(XuiClient):
             info = await self._attach_openvpn_file(info)
         return info
 
+    async def list_users(
+        self, *, offset: int = 0, limit: int = 15, search: str = ""
+    ) -> tuple[list[VpnUserInfo], int]:
+        from app.services.panels.xui import _settings
+
+        q = search.strip().lower()
+        xray_items, _ = await super().list_users(offset=0, limit=10_000, search=search)
+        seen: dict[str, VpnUserInfo] = {u.username.lower(): u for u in xray_items}
+
+        # WireGuard peers (stored under inbound settings.peers rather than settings.clients)
+        with contextlib.suppress(PanelError):
+            for inbound in await self._inbounds():
+                if str(inbound.get("protocol") or "").lower() != "wireguard":
+                    continue
+                peers = _settings(inbound).get("peers") or []
+                for idx, peer in enumerate(peers):
+                    if not isinstance(peer, dict):
+                        continue
+                    name = str(peer.get("email") or peer.get("remark") or peer.get("name") or f"wg_{inbound.get('id')}_{idx + 1}").strip()
+                    if not name or (q and q not in name.lower()) or name.lower() in seen:
+                        continue
+                    seen[name.lower()] = VpnUserInfo(
+                        username=name,
+                        status="active",
+                        used_bytes=0,
+                        data_limit_bytes=None,
+                        expire_at=None,
+                        sub_url=None,
+                        panel_ref=f"{WG_PANEL_REF_PREFIX}{inbound.get('id')}:{idx}",
+                    )
+
+        # OpenVPN module clients
+        with contextlib.suppress(PanelError):
+            ovpn = await self._openvpn_status()
+            if isinstance(ovpn, dict):
+                for row in ovpn.get("clients") or []:
+                    if not isinstance(row, dict):
+                        continue
+                    name = str(row.get("name") or "").strip()
+                    if not name or (q and q not in name.lower()) or name.lower() in seen:
+                        continue
+                    seen[name.lower()] = self._openvpn_info(name, row)
+
+        items = sorted(seen.values(), key=lambda u: u.username.lower())
+        total = len(items)
+        return items[max(0, offset) : max(0, offset) + max(1, limit)], total
+
     async def renew_user(
         self, username: str, *, data_limit_bytes: int | None, expire_at: datetime | None,
         reset_usage: bool, panel_ref: str | None = None,
