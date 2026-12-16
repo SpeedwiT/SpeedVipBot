@@ -245,15 +245,19 @@ class HostApplication:
                 return _json_reply({"ok": False, "error": "forbidden"}, 403)
             xff = (hdrs.get("x-forwarded-for") or "").split(",")[0].strip()
             ip = xff or hdrs.get("x-real-ip") or remote
-            info = await ch.fetch_host_info(ip, "IP") if ip else {}
+            info: dict[str, str] = {}
+            if ip:
+                with contextlib.suppress(Exception):
+                    info = await _asyncio.wait_for(ch.fetch_host_info(ip, "IP"), timeout=2.5)
             country_str = info.get("country") or "—"
             cc = country_str.split("·", 1)[0].strip()[:2] if "·" in country_str else ""
-            try:
-                me = await self.bot.me()
-                brand_name = (me.first_name or "Speed iT").strip()
-                bot_handle = f"@{me.username}" if me.username else "@SpeediT_Bot"
-            except Exception:
-                brand_name, bot_handle = "Speed iT", "@SpeediT_Bot"
+            brand_name = "Speed iT"
+            bot_handle = f"@{self.vendor_bot}" if self.vendor_bot else "@SpeediT_Bot"
+            if not self.vendor_bot:
+                with contextlib.suppress(Exception):
+                    me = await self.bot.me()
+                    brand_name = (me.first_name or "Speed iT").strip()
+                    bot_handle = f"@{me.username}" if me.username else "@SpeediT_Bot"
             dl = round(float(payload.get("download_mbps") or 0), 1)
             ul = round(float(payload.get("upload_mbps") or 0), 1)
             ping = round(float(payload.get("ping_ms") or 0), 1)
@@ -273,7 +277,6 @@ class HostApplication:
                 bot_handle=bot_handle,
                 config_label="User Device · Live",
             )
-            png_bytes = await _asyncio.to_thread(render_speedtest_png, rep)
             req_host = host or hdrs.get("host", "")
             kb = Kb().row(green("🔄 تست مجدد", web_app=f"https://{req_host}/webapp/speedtest")).markup() if req_host else None
             caption = (
@@ -284,12 +287,17 @@ class HostApplication:
                 f"🌐 آی‌پی فعلی: <code>{esc(ip or '—')}</code> ({esc(country_str)})\n\n"
                 f"🤖 <b>Bot:</b> {esc(bot_handle)}"
             )
-            await self.bot.send_photo(
-                chat_id=uid,
-                photo=BufferedInputFile(png_bytes, filename="speedtest-report.png"),
-                caption=caption,
-                reply_markup=kb,
-            )
+            try:
+                png_bytes = await _asyncio.to_thread(render_speedtest_png, rep)
+                await self.bot.send_photo(
+                    chat_id=uid,
+                    photo=BufferedInputFile(png_bytes, filename="speedtest-report.png"),
+                    caption=caption,
+                    reply_markup=kb,
+                )
+            except Exception as exc:
+                logger.warning("Speedtest photo send failed for %s: %s", uid, exc)
+                await self.bot.send_message(chat_id=uid, text=caption, reply_markup=kb)
             return _json_reply({"ok": True})
 
         if m in ("GET", "POST") and norm_path == "/cron/tick":

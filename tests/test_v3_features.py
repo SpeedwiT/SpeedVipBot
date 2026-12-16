@@ -878,8 +878,12 @@ async def test_nova_panel_users_search_and_cancel(app, tg, session, monkeypatch)
     async def fake_sub_base(self):
         return "https://nova.example.com:2096/sub"
 
+    async def fake_modern(self):
+        return False
+
     monkeypatch.setattr(NovaClient, "_inbounds", fake_inbounds)
     monkeypatch.setattr(NovaClient, "_sub_base", fake_sub_base)
+    monkeypatch.setattr(NovaClient, "_modern", fake_modern)
 
     admin_tg = tg.as_user(ADMIN_ID, first_name="Boss", username="boss")
     await admin_tg.send("/start")

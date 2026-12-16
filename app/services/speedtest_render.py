@@ -311,7 +311,7 @@ SPEEDTEST_HTML = """<!DOCTYPE html>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;800&family=Outfit:wght@700;800;900&family=Vazirmatn:wght@400;600;700;800;900&display=swap" rel="stylesheet" />
 <style>
   :root {
-    --bg:#f1f5fb; --card:#ffffff; --card2:#f8fafc;
+    --bg:#eef4fc; --card:#ffffff; --card2:#f8fbff;
     --blue:#2563eb; --sky:#0ea5e9; --indigo:#4f46e5;
     --green:#10b981; --amber:#f59e0b; --red:#ef4444;
     --txt:#0f172a; --muted:#64748b; --line:#e2e8f0;
@@ -320,108 +320,146 @@ SPEEDTEST_HTML = """<!DOCTYPE html>
   body {
     font-family:'Vazirmatn',system-ui,-apple-system,sans-serif;
     background:
-      radial-gradient(circle at 12% 14%, rgba(37,99,235,.14), transparent 44%),
-      radial-gradient(circle at 88% 18%, rgba(14,165,233,.14), transparent 42%),
+      radial-gradient(circle at 12% 14%, rgba(37,99,235,.15), transparent 44%),
+      radial-gradient(circle at 88% 18%, rgba(14,165,233,.16), transparent 42%),
       radial-gradient(circle at 75% 88%, rgba(16,185,129,.12), transparent 45%),
       var(--bg);
     color:var(--txt); min-height:100vh; display:flex; align-items:center; justify-content:center;
-    padding:14px; overflow-x:hidden;
+    padding:14px; overflow-x:hidden; perspective:1200px;
   }
   .orb {
-    position:fixed; border-radius:50%; filter:blur(48px); opacity:.45; pointer-events:none; z-index:0;
-    animation:orbFloat 9s ease-in-out infinite alternate;
+    position:fixed; border-radius:50%; filter:blur(52px); opacity:.5; pointer-events:none; z-index:0;
+    animation:orbFloat 8s ease-in-out infinite alternate;
   }
-  .orb.a { width:220px; height:220px; background:#93c5fd; top:-60px; left:-50px; }
-  .orb.b { width:200px; height:200px; background:#6ee7b7; bottom:-50px; right:-40px; animation-delay:-4s; }
-  @keyframes orbFloat { from{transform:translate(0,0) scale(1)} to{transform:translate(18px,22px) scale(1.12)} }
+  .orb.a { width:240px; height:240px; background:#93c5fd; top:-70px; left:-60px; }
+  .orb.b { width:220px; height:220px; background:#6ee7b7; bottom:-60px; right:-50px; animation-delay:-4s; }
+  @keyframes orbFloat { from{transform:translate(0,0) scale(1)} to{transform:translate(20px,24px) scale(1.14)} }
 
   .shell {
-    position:relative; z-index:1; width:100%; max-width:430px; border-radius:28px; padding:1.5px;
-    background: linear-gradient(145deg, rgba(37,99,235,.32), rgba(255,255,255,.95) 45%, rgba(14,165,233,.32));
-    box-shadow: 0 24px 55px rgba(15,23,42,.10), 0 4px 16px rgba(37,99,235,.08);
-    animation:floatIn .55s cubic-bezier(.16,1,.3,1);
+    position:relative; z-index:1; width:100%; max-width:430px; border-radius:30px; padding:2px;
+    background: linear-gradient(145deg, rgba(37,99,235,.40), rgba(255,255,255,.98) 46%, rgba(14,165,233,.38));
+    box-shadow:
+      0 30px 65px rgba(15,23,42,.13),
+      0 10px 24px rgba(37,99,235,.10),
+      inset 0 2px 3px rgba(255,255,255,.9);
+    transform-style:preserve-3d;
+    animation:cardEnter .7s cubic-bezier(.16,1,.3,1);
   }
-  @keyframes floatIn {
-    from { opacity:0; transform:translateY(20px) scale(.97); }
-    to   { opacity:1; transform:translateY(0) scale(1); }
+  @keyframes cardEnter {
+    from { opacity:0; transform:translateY(28px) rotateX(10deg) scale(.95); }
+    to   { opacity:1; transform:translateY(0) rotateX(0) scale(1); }
   }
   .wrap {
-    background: linear-gradient(180deg, rgba(255,255,255,.96), rgba(248,250,252,.98));
-    backdrop-filter: blur(18px);
-    border-radius:26.5px; padding:20px 18px 18px; position:relative; overflow:hidden;
+    background: linear-gradient(180deg, rgba(255,255,255,.97), rgba(244,248,255,.98));
+    backdrop-filter: blur(20px);
+    border-radius:28px; padding:20px 18px 18px; position:relative; overflow:hidden;
   }
-  .top { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; padding-bottom:12px; border-bottom:1px solid var(--line); }
+  .wrap::before {
+    content:""; position:absolute; inset:0;
+    background-image:radial-gradient(rgba(37,99,235,.06) 1px, transparent 1px);
+    background-size:18px 18px; pointer-events:none; opacity:.7;
+  }
+  .top { position:relative; display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; padding-bottom:12px; border-bottom:1px solid var(--line); }
   .brand-row { display:flex; align-items:center; gap:10px; }
   .crest {
-    width:36px; height:36px; border-radius:12px;
-    background:linear-gradient(135deg,#2563eb,#0ea5e9);
-    display:grid; place-items:center; color:#fff; font-weight:900; font-size:16px;
-    box-shadow:0 8px 18px rgba(37,99,235,.28);
+    width:38px; height:38px; border-radius:13px;
+    background:linear-gradient(145deg,#3b82f6,#1d4ed8);
+    display:grid; place-items:center; color:#fff;
+    box-shadow:0 8px 18px rgba(37,99,235,.32), inset 0 1px 2px rgba(255,255,255,.55);
   }
   .brand { font-weight:900; font-size:16px; color:var(--txt); letter-spacing:-.2px; }
   .badge {
     font-size:11px; font-weight:800; padding:6px 12px; border-radius:999px;
     background:#eff6ff; border:1px solid #bfdbfe; color:#1d4ed8;
     display:flex; align-items:center; gap:6px;
+    box-shadow:0 4px 10px rgba(37,99,235,.08);
   }
-  .dot { width:8px; height:8px; border-radius:50%; background:var(--green); box-shadow:0 0 0 0 rgba(16,185,129,.55); animation:pulseRing 1.6s infinite; }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--green); animation:pulseRing 1.6s infinite; }
   @keyframes pulseRing {
     0%   { box-shadow:0 0 0 0 rgba(16,185,129,.55); }
     70%  { box-shadow:0 0 0 7px rgba(16,185,129,0); }
     100% { box-shadow:0 0 0 0 rgba(16,185,129,0); }
   }
 
-  /* Animated Light Speedometer */
-  .gauge-box { position:relative; width:250px; height:200px; margin:2px auto 0; display:grid; place-items:center; }
-  .gauge-svg { width:250px; height:215px; overflow:visible; }
+  /* 3D Animated SVG Speedometer */
+  .gauge-box { position:relative; width:256px; height:204px; margin:2px auto 0; display:grid; place-items:center; }
+  .gauge-svg { width:256px; height:220px; overflow:visible; filter:drop-shadow(0 10px 18px rgba(37,99,235,.10)); }
+  .orbit-ring {
+    fill:none; stroke:#bfdbfe; stroke-width:1.6; stroke-dasharray:5 7;
+    transform-box:view-box; transform-origin:120px 120px;
+    animation:spinOrbit 22s linear infinite;
+  }
+  @keyframes spinOrbit { from{transform:rotate(0deg)} to{transform:rotate(360deg)} }
   .arc-bg { fill:none; stroke:#e2e8f0; stroke-width:14; stroke-linecap:round; }
-  .arc-fg { fill:none; stroke:url(#skyGrad); stroke-width:14; stroke-linecap:round; transition:stroke-dashoffset .10s linear; filter:drop-shadow(0 4px 10px rgba(37,99,235,.28)); }
-  .needle { transform-origin:120px 118px; transition:transform .12s cubic-bezier(.22,1,.36,1); }
-  .gauge-center { position:absolute; top:59%; left:50%; transform:translate(-50%,-50%); text-align:center; }
+  .arc-fg { fill:none; stroke:url(#skyGrad); stroke-width:14; stroke-linecap:round; transition:stroke-dashoffset .10s linear; filter:drop-shadow(0 4px 10px rgba(37,99,235,.32)); }
+  .needle-wrap {
+    transform-box:view-box; transform-origin:120px 120px;
+    transform:rotate(-125deg);
+    transition:transform .14s cubic-bezier(.22,1,.36,1);
+  }
+  .gauge-center { position:absolute; top:60%; left:50%; transform:translate(-50%,-50%); text-align:center; }
   .speed {
-    font-family:'Outfit',sans-serif; font-size:46px; font-weight:900; line-height:1; letter-spacing:-1px;
-    background:linear-gradient(135deg,#0f172a 20%,#2563eb 75%,#0ea5e9 100%);
+    font-family:'Outfit',sans-serif; font-size:44px; font-weight:900; line-height:1; letter-spacing:-1px;
+    background:linear-gradient(135deg,#0f172a 15%,#2563eb 70%,#0ea5e9 100%);
     -webkit-background-clip:text; -webkit-text-fill-color:transparent;
   }
-  .unit { font-family:'JetBrains Mono',monospace; font-size:11px; font-weight:800; color:var(--muted); margin-top:4px; letter-spacing:1.6px; }
+  .unit { font-family:'JetBrains Mono',monospace; font-size:11px; font-weight:800; color:var(--muted); margin-top:3px; letter-spacing:1.6px; }
 
-  /* Stepper */
-  .steps { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin:4px 0 10px; }
+  /* Live Animated Equalizer */
+  .wave { display:flex; align-items:flex-end; justify-content:center; gap:4px; height:18px; margin:0 auto 10px; }
+  .wbar { width:4px; height:4px; border-radius:4px; background:#cbd5e1; transition:height .15s ease, background .2s ease; }
+  .wave.active .wbar { background:linear-gradient(180deg,#0ea5e9,#2563eb); animation:wavePulse .75s ease-in-out infinite alternate; }
+  .wave.active .wbar:nth-child(2n) { animation-delay:.15s; }
+  .wave.active .wbar:nth-child(3n) { animation-delay:.3s; }
+  .wave.active .wbar:nth-child(4n) { animation-delay:.45s; }
+  @keyframes wavePulse { from{height:4px;opacity:.55} to{height:17px;opacity:1} }
+
+  /* Stepper with crisp SVG icons (no emojis) */
+  .steps { position:relative; display:grid; grid-template-columns:repeat(4,1fr); gap:7px; margin:2px 0 10px; }
   .step {
-    text-align:center; font-size:10px; font-weight:800; padding:7px 4px; border-radius:11px;
-    background:var(--card2); border:1px solid var(--line); color:var(--muted); transition:all .22s ease;
+    display:flex; align-items:center; justify-content:center; gap:5px;
+    font-size:11px; font-weight:800; padding:8px 4px; border-radius:12px;
+    background:#ffffff; border:1px solid var(--line); color:var(--muted);
+    box-shadow:0 4px 10px rgba(15,23,42,.04);
+    transition:all .24s cubic-bezier(.16,1,.3,1);
   }
-  .step.active { border-color:#60a5fa; color:#1d4ed8; background:#eff6ff; box-shadow:0 4px 12px rgba(37,99,235,.14); transform:translateY(-2px); }
+  .step svg { width:13px; height:13px; flex-shrink:0; stroke:currentColor; fill:none; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+  .step.active { border-color:#60a5fa; color:#1d4ed8; background:#eff6ff; box-shadow:0 8px 18px rgba(37,99,235,.16); transform:translateY(-3px); }
   .step.done { border-color:#6ee7b7; color:#047857; background:#ecfdf5; }
-  .phase { text-align:center; font-size:13px; font-weight:700; color:#1e40af; min-height:20px; margin-bottom:12px; }
+  .phase { position:relative; text-align:center; font-size:13px; font-weight:700; color:#1e40af; min-height:20px; margin-bottom:12px; }
 
-  /* Light Metric Tiles */
-  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:14px; }
+  /* 3D Raised Metric Tiles */
+  .grid { position:relative; display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:14px; }
   .box {
-    background:#ffffff; border:1px solid var(--line); border-radius:16px; padding:12px 10px; text-align:center;
-    box-shadow:0 4px 14px rgba(15,23,42,.04);
-    transition:transform .2s ease, border-color .2s ease, box-shadow .2s ease;
+    background:linear-gradient(180deg,#ffffff 0%,#f8fbff 100%);
+    border:1px solid var(--line); border-top:1.5px solid #ffffff;
+    border-radius:16px; padding:12px 10px; text-align:center;
+    box-shadow:0 8px 18px rgba(15,23,42,.06), 0 2px 4px rgba(15,23,42,.03);
+    transition:transform .22s ease, border-color .22s ease, box-shadow .22s ease;
   }
-  .box.lit { border-color:#93c5fd; background:#f8fbff; transform:translateY(-2px); box-shadow:0 8px 20px rgba(37,99,235,.10); }
-  .lbl { font-size:11px; color:var(--muted); margin-bottom:5px; font-weight:700; }
+  .box.lit { border-color:#93c5fd; transform:translateY(-3px); box-shadow:0 12px 24px rgba(37,99,235,.14); }
+  .lbl { display:flex; align-items:center; justify-content:center; gap:5px; font-size:11px; color:var(--muted); margin-bottom:5px; font-weight:700; }
+  .lbl svg { width:12px; height:12px; stroke:currentColor; fill:none; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
   .val { font-family:'JetBrains Mono',monospace; font-size:18px; font-weight:800; color:var(--txt); }
 
   .btn {
-    position:relative; overflow:hidden; width:100%; padding:15px; border:0; border-radius:15px; cursor:pointer;
+    position:relative; overflow:hidden; width:100%; padding:15px; border:0; border-radius:16px; cursor:pointer;
+    display:flex; align-items:center; justify-content:center; gap:8px;
     background:linear-gradient(135deg,#2563eb 0%,#0ea5e9 100%);
     color:#fff; font-family:'Vazirmatn',sans-serif; font-weight:900; font-size:15px;
-    box-shadow:0 12px 24px rgba(37,99,235,.28);
-    transition:transform .15s ease, box-shadow .15s ease, opacity .2s ease;
+    box-shadow:0 14px 28px rgba(37,99,235,.30), inset 0 1.5px 1px rgba(255,255,255,.45);
+    transition:transform .16s ease, box-shadow .16s ease, opacity .2s ease;
   }
+  .btn svg { width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:2.4; stroke-linecap:round; stroke-linejoin:round; }
   .btn::after {
     content:""; position:absolute; top:0; left:-75%; width:50%; height:100%;
-    background:linear-gradient(90deg,transparent,rgba(255,255,255,.35),transparent);
-    transform:skewX(-20deg); animation:shine 2.8s infinite;
+    background:linear-gradient(90deg,transparent,rgba(255,255,255,.38),transparent);
+    transform:skewX(-20deg); animation:shine 2.6s infinite;
   }
   @keyframes shine { 0%{left:-75%} 45%,100%{left:130%} }
   .btn:active { transform:translateY(2px) scale(.99); box-shadow:0 6px 14px rgba(37,99,235,.22); }
   .btn:disabled { opacity:.65; cursor:wait; }
-  .note { text-align:center; font-size:11px; color:var(--muted); margin-top:10px; font-weight:600; }
+  .note { position:relative; text-align:center; font-size:11px; color:var(--muted); margin-top:10px; font-weight:600; }
 </style>
 </head>
 <body>
@@ -431,7 +469,9 @@ SPEEDTEST_HTML = """<!DOCTYPE html>
   <div class="wrap">
     <div class="top">
       <div class="brand-row">
-        <div class="crest">⚡</div>
+        <div class="crest">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        </div>
         <div class="brand">اسپید تست هوشمند</div>
       </div>
       <div class="badge"><span class="dot" id="dot"></span><span id="statusBadge">آماده</span></div>
@@ -446,11 +486,12 @@ SPEEDTEST_HTML = """<!DOCTYPE html>
             <stop offset="100%" stop-color="#2563eb" />
           </linearGradient>
         </defs>
-        <path class="arc-bg" d="M 38 168 A 96 96 0 1 1 202 168" />
-        <path class="arc-fg" id="arcFg" d="M 38 168 A 96 96 0 1 1 202 168" stroke-dasharray="435" stroke-dashoffset="435" />
-        <g class="needle" id="needle" transform="rotate(-128 120 118)">
-          <line x1="120" y1="118" x2="120" y2="38" stroke="#2563eb" stroke-width="3.2" stroke-linecap="round" />
-          <circle cx="120" cy="118" r="7" fill="#2563eb" stroke="#ffffff" stroke-width="2.5" />
+        <circle class="orbit-ring" cx="120" cy="120" r="106" />
+        <path class="arc-bg" d="M 45 173 A 92 92 0 1 1 195 173" />
+        <path class="arc-fg" id="arcFg" d="M 45 173 A 92 92 0 1 1 195 173" stroke-dasharray="405" stroke-dashoffset="405" />
+        <g class="needle-wrap" id="needle">
+          <line x1="120" y1="120" x2="120" y2="44" stroke="#2563eb" stroke-width="3.4" stroke-linecap="round" />
+          <circle cx="120" cy="120" r="7.5" fill="#2563eb" stroke="#ffffff" stroke-width="2.5" />
         </g>
       </svg>
       <div class="gauge-center">
@@ -459,23 +500,56 @@ SPEEDTEST_HTML = """<!DOCTYPE html>
       </div>
     </div>
 
+    <div class="wave" id="wave">
+      <div class="wbar"></div><div class="wbar"></div><div class="wbar"></div><div class="wbar"></div>
+      <div class="wbar"></div><div class="wbar"></div><div class="wbar"></div><div class="wbar"></div>
+      <div class="wbar"></div><div class="wbar"></div><div class="wbar"></div><div class="wbar"></div>
+    </div>
+
     <div class="steps">
-      <div class="step" id="st-ping">🏓 پینگ</div>
-      <div class="step" id="st-dl">📥 دانلود</div>
-      <div class="step" id="st-ul">📤 آپلود</div>
-      <div class="step" id="st-send">🖼 گزارش</div>
+      <div class="step" id="st-ping">
+        <svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        <span>پینگ</span>
+      </div>
+      <div class="step" id="st-dl">
+        <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>دانلود</span>
+      </div>
+      <div class="step" id="st-ul">
+        <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <span>آپلود</span>
+      </div>
+      <div class="step" id="st-send">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+        <span>گزارش</span>
+      </div>
     </div>
 
     <div class="phase" id="phaseText">برای تست سرعت واقعی با نت خودتان دکمه زیر را بزنید</div>
 
     <div class="grid">
-      <div class="box" id="boxDl"><div class="lbl">دانلود (Download)</div><div class="val" id="dlVal">—</div></div>
-      <div class="box" id="boxUl"><div class="lbl">آپلود (Upload)</div><div class="val" id="ulVal">—</div></div>
-      <div class="box" id="boxPing"><div class="lbl">پینگ (Ping)</div><div class="val" id="pingVal">—</div></div>
-      <div class="box" id="boxJit"><div class="lbl">جیتر (Jitter)</div><div class="val" id="jitVal">—</div></div>
+      <div class="box" id="boxDl">
+        <div class="lbl"><svg viewBox="0 0 24 24"><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>دانلود (Download)</div>
+        <div class="val" id="dlVal">—</div>
+      </div>
+      <div class="box" id="boxUl">
+        <div class="lbl"><svg viewBox="0 0 24 24"><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>آپلود (Upload)</div>
+        <div class="val" id="ulVal">—</div>
+      </div>
+      <div class="box" id="boxPing">
+        <div class="lbl"><svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>پینگ (Ping)</div>
+        <div class="val" id="pingVal">—</div>
+      </div>
+      <div class="box" id="boxJit">
+        <div class="lbl"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>جیتر (Jitter)</div>
+        <div class="val" id="jitVal">—</div>
+      </div>
     </div>
 
-    <button class="btn" id="startBtn" onclick="runTest()">🚀 شروع اسپید تست</button>
+    <button class="btn" id="startBtn" onclick="runTest()">
+      <svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+      <span>شروع اسپید تست</span>
+    </button>
     <div class="note">تصویر گزارش پس از پایان تست به‌صورت خودکار در چت ارسال می‌شود.</div>
   </div>
 </div>
@@ -484,13 +558,13 @@ SPEEDTEST_HTML = """<!DOCTYPE html>
 const tg = window.Telegram && window.Telegram.WebApp;
 if (tg) { tg.ready(); tg.expand(); }
 
-const ARC_LEN = 435;
+const ARC_LEN = 405;
 function setGauge(mbps) {
   document.getElementById('mainSpeed').textContent = mbps.toFixed(1);
   const ratio = Math.max(0, Math.min(1, mbps / 150));
   document.getElementById('arcFg').style.strokeDashoffset = (ARC_LEN * (1 - ratio)).toFixed(1);
-  const deg = -128 + ratio * 256;
-  document.getElementById('needle').setAttribute('transform', 'rotate(' + deg.toFixed(1) + ' 120 118)');
+  const deg = -125 + ratio * 250;
+  document.getElementById('needle').style.transform = 'rotate(' + deg.toFixed(1) + 'deg)';
 }
 function setStep(id, cls) {
   const el = document.getElementById(id);
@@ -575,14 +649,16 @@ function measureUpload() {
 
 async function runTest() {
   const btn = document.getElementById('startBtn');
+  const wave = document.getElementById('wave');
   btn.disabled = true;
+  wave.classList.add('active');
   document.getElementById('statusBadge').textContent = 'در حال تست...';
   ['st-ping','st-dl','st-ul','st-send'].forEach(s => setStep(s, ''));
   try {
     setStep('st-ping', 'active');
     document.getElementById('boxPing').classList.add('lit');
     document.getElementById('boxJit').classList.add('lit');
-    document.getElementById('phaseText').textContent = '🏓 در حال اندازه‌گیری پینگ و جیتر...';
+    document.getElementById('phaseText').textContent = 'در حال اندازه‌گیری پینگ و جیتر...';
     const { ping, jitter } = await measurePing();
     document.getElementById('pingVal').textContent = ping.toFixed(1) + ' ms';
     document.getElementById('jitVal').textContent = jitter.toFixed(1) + ' ms';
@@ -590,21 +666,21 @@ async function runTest() {
 
     setStep('st-dl', 'active');
     document.getElementById('boxDl').classList.add('lit');
-    document.getElementById('phaseText').textContent = '📥 در حال تست سرعت دانلود...';
+    document.getElementById('phaseText').textContent = 'در حال تست سرعت دانلود...';
     const dl = await measureDownload();
     document.getElementById('dlVal').textContent = dl.toFixed(1) + ' Mbps';
     setStep('st-dl', 'done');
 
     setStep('st-ul', 'active');
     document.getElementById('boxUl').classList.add('lit');
-    document.getElementById('phaseText').textContent = '📤 در حال تست سرعت آپلود...';
+    document.getElementById('phaseText').textContent = 'در حال تست سرعت آپلود...';
     const ul = await measureUpload();
     document.getElementById('ulVal').textContent = ul.toFixed(1) + ' Mbps';
     setGauge(dl);
     setStep('st-ul', 'done');
 
     setStep('st-send', 'active');
-    document.getElementById('phaseText').textContent = '🖼 در حال ارسال گزارش تصویری...';
+    document.getElementById('phaseText').textContent = 'در حال ساخت و ارسال گزارش تصویری...';
     const initData = (tg && tg.initData) ? tg.initData : '';
     const r = await fetch('/api/speedtest/report', {
       method: 'POST',
@@ -614,12 +690,13 @@ async function runTest() {
     if (!r.ok) throw new Error('report_failed');
     setStep('st-send', 'done');
     document.getElementById('statusBadge').textContent = 'تکمیل شد';
-    document.getElementById('phaseText').textContent = '✅ تصویر گزارش با موفقیت در چت ارسال شد!';
+    document.getElementById('phaseText').textContent = 'تصویر گزارش با موفقیت در چت ارسال شد';
     if (tg) setTimeout(() => tg.close(), 1100);
   } catch (e) {
     document.getElementById('statusBadge').textContent = 'خطا';
-    document.getElementById('phaseText').textContent = '❗️ خطا در اجرای تست. لطفاً دوباره تلاش کنید.';
+    document.getElementById('phaseText').textContent = 'خطا در اجرای تست. لطفاً دوباره تلاش کنید.';
   } finally {
+    wave.classList.remove('active');
     btn.disabled = false;
   }
 }
