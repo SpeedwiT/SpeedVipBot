@@ -50,6 +50,9 @@ class K:
     PHONE_VERIFY_IRAN_ONLY = "phone_verify_iran_only"
     PHONE_VERIFIED_USERS = "phone_verified_users"
     TUNNEL_CONFIGS = "tunnel_configs"
+    TG_WALLET_ENABLED = "tg_wallet_enabled"
+    TG_WALLET_ADDRESS = "tg_wallet_address"
+    TG_WALLET_API_KEY = "tg_wallet_api_key"
     FORCE_JOIN_LEAVE_MODE = "force_join_leave_mode"  # bot_only | bot_and_vpn
     CHANNEL_WELCOME_ENABLED = "channel_welcome_enabled"  # ephemeral "Only visible to you" welcome on channel join
     CHANNEL_WELCOME_TEXT = "channel_welcome_text"
@@ -473,6 +476,9 @@ DEFAULTS: dict[str, Any] = {
     K.PHONE_VERIFY_IRAN_ONLY: False,
     K.PHONE_VERIFIED_USERS: {},
     K.TUNNEL_CONFIGS: [],
+    K.TG_WALLET_ENABLED: False,
+    K.TG_WALLET_ADDRESS: "",
+    K.TG_WALLET_API_KEY: "",
     K.VPN_FIRST_OFFER: {},
     K.MANAGED_HOSTING_ENABLED: False,
     K.MANAGED_CAPACITY: 0,
@@ -559,6 +565,7 @@ SECRET_KEYS = frozenset({
     K.KARA_SMS_API_KEY,
     K.GITHUB_TOKEN,
     K.TUNNEL_CONFIGS,
+    K.TG_WALLET_API_KEY,
 })
 
 

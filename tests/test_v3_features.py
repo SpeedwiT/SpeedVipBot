@@ -698,5 +698,64 @@ async def test_product_max_per_user_and_account_phone(app, tg, session):
     assert "+989123456789" in tg.screen().text
 
 
+# ------------------------------------------------------------------ 13. Telegram Wallet (TON)
+
+
+async def test_telegram_wallet_ton_payment_and_admin_notice(app, tg, session, monkeypatch):
+    from app.services.payments import tg_wallet, topup
+
+    await make_user(session, ADMIN_ID, balance=0)
+    await make_user(session, tg.user_id, balance=0)
+    await session.commit()
+
+    await app.settings.set(K.USD_RATE, 70_000)
+    await app.settings.set(K.TG_WALLET_ENABLED, False)
+    await app.settings.set(K.TG_WALLET_ADDRESS, "")
+
+    # Hidden when admin wallet is disabled
+    assert await topup.tg_wallet_ready(app) is False
+    assert "tg_wallet" not in await topup.available_methods(app, session)
+
+    # Enable with valid TON address
+    ton_addr = "UQBvW8Z5huBkMJYdnfAEM5JqTNkuWX3diqYENkWsIL0XggGG"
+    assert tg_wallet.is_valid_ton_address(ton_addr) is True
+    await app.settings.set(K.TG_WALLET_ADDRESS, ton_addr)
+    await app.settings.set(K.TG_WALLET_ENABLED, True)
+    assert await topup.tg_wallet_ready(app) is True
+    assert "tg_wallet" in await topup.available_methods(app, session)
+
+    async def fake_ton_price(_app):
+        return 5.0
+
+    monkeypatch.setattr(tg_wallet, "fetch_ton_usd_price", fake_ton_price)
+
+    inv = await topup.start_tg_wallet(app, session, user_id=tg.user_id, amount=350_000)
+    await session.commit()
+    assert inv.gateway_data["ton"] == 1.0  # 350,000 / (70,000 * 5) = 1.0 TON
+    assert inv.gateway_data["comment"] == f"SVB-{inv.id}"
+
+    async def fake_verify(_app, *, address, expected_nanoton, comment):
+        assert address == ton_addr
+        assert comment == f"SVB-{inv.id}"
+        return True, "txhash_ton_001"
+
+    monkeypatch.setattr(tg_wallet, "verify_ton_payment", fake_verify)
+
+    admin_notices: list[str] = []
+
+    async def fake_notify_admins(_bot, _app, text, markup=None):
+        admin_notices.append(text)
+        return 1
+
+    monkeypatch.setattr(topup, "notify_admins", fake_notify_admins)
+
+    res = await topup.check_invoice(app, tg.bot, session, inv.id, notify_user=True)
+    assert res.outcome == "paid"
+    assert res.newly_paid is True
+    assert res.balance == 350_000
+    assert any("ولت تلگرام (TON)" in n for n in admin_notices)
+
+
+
 
 

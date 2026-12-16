@@ -53,6 +53,7 @@ class PaymentMethod(StrEnum):
     ZARINPAL = "zarinpal"
     CUBEPAY = "cubepay"  # card-to-card with automatic confirmation (cubevps.ir)
     NOWPAYMENTS = "nowpayments"
+    TG_WALLET = "tg_wallet"
     WALLET = "wallet"
     ADMIN = "admin"
     SYSTEM = "system"

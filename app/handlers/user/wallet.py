@@ -5,6 +5,7 @@ Owner: feature A.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 
@@ -351,6 +352,16 @@ async def start_topup(
                 await render(event, app, texts.GATEWAY_START_FAILED.format(reason=reason), kb.retry_topup())
                 return
             await show_zarinpal_invoice(event, app, invoice, pay_url)
+        elif method == PaymentMethod.TG_WALLET:
+            try:
+                invoice = await topup.start_tg_wallet(app, session, user_id=user.id, amount=amount)
+            except topup.GatewayUnavailable:
+                await render(event, app, texts.METHOD_UNAVAILABLE, kb.retry_topup())
+                return
+            except ValueError as exc:
+                await render(event, app, texts.GATEWAY_START_FAILED.format(reason=esc(str(exc))), kb.retry_topup())
+                return
+            await show_tg_wallet_invoice(event, app, invoice)
         else:
             await render(event, app, texts.METHOD_UNAVAILABLE, kb.retry_topup())
     finally:
@@ -495,6 +506,43 @@ def crypto_text(invoice: Invoice, tz_note: str = "") -> str:
     return text + tz_note
 
 
+async def _watch_tg_wallet_invoice(app: App, bot: Bot, invoice_id: int) -> None:
+    """Fast 3-minute auto-watcher (every 10s) so Telegram Wallet payments confirm almost instantly."""
+    for _ in range(18):
+        await asyncio.sleep(10)
+        try:
+            async with app.session_factory() as session:
+                res = await topup.check_invoice(app, bot, session, invoice_id, notify_user=True)
+                if res.outcome in ("paid", "failed", "closed"):
+                    return
+        except Exception:
+            return
+
+
+async def show_tg_wallet_invoice(event: Event, app: App, invoice: Invoice) -> None:
+    data = invoice.gateway_data or {}
+    ton = data.get("ton", "0")
+    address = str(data.get("address") or "")
+    comment = str(data.get("comment") or invoice.gateway_ref or "")
+    tk_url = str(data.get("tk_url") or "")
+    ton_usd = data.get("ton_usd", "")
+    usd_rate = data.get("usd_rate", "")
+    text = (
+        f"💎 <b>پرداخت با ولت تلگرام (TON)</b>\n\n"
+        f"• شماره فاکتور: <code>{esc(invoice.code)}</code>\n"
+        f"• مبلغ تومانی: <b>{money(invoice.amount)}</b>\n"
+        f"• مبلغ دقیق TON: <code>{ton}</code> <b>TON</b>\n"
+        f"  <i>(نرخ محاسبه‌شده: ۱ TON ≈ {ton_usd}$ · دلار {usd_rate:,} ت)</i>\n"
+        f"• آدرس ولت مقصد:\n<code>{esc(address)}</code>\n"
+        f"• کد یادداشت (Comment / Memo) <b>الزامی</b>:\n<code>{esc(comment)}</code>\n\n"
+        "📌 دکمه <b>«💎 پرداخت با ولت / Tonkeeper»</b> را بزنید (مبلغ و کد یادداشت خودکار پر می‌شوند) یا مبلغ دقیق را همراه با کد یادداشت واریز کنید. سیستم به‌صورت خودکار تراکنش را بررسی و فاکتور را تایید می‌کند."
+    )
+    bot = event.bot
+    if bot is not None:
+        asyncio.create_task(_watch_tg_wallet_invoice(app, bot, invoice.id))
+    await render(event, app, text, kb.tg_wallet_invoice(invoice, tk_url, address, comment))
+
+
 async def show_crypto_invoice(event: Event, app: App, invoice: Invoice, *, back_to_list: bool = False) -> None:
     await render(event, app, crypto_text(invoice), kb.crypto_invoice(invoice, back_to_list=back_to_list))
 
@@ -608,6 +656,8 @@ async def show_invoice(event: Event, app: App, session: AsyncSession, invoice: I
             await session.commit()
     if invoice.status == InvoiceStatus.PENDING and invoice.method == PaymentMethod.ZARINPAL:
         await show_zarinpal_invoice(event, app, invoice, data.get("pay_url"), back_to_list=True)
+    elif invoice.method == PaymentMethod.TG_WALLET:
+        await show_tg_wallet_invoice(event, app, invoice)
         return
     if invoice.status == InvoiceStatus.PENDING and invoice.method == PaymentMethod.CUBEPAY:
         await show_cubepay_invoice(event, app, invoice, back_to_list=True)

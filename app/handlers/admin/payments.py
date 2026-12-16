@@ -15,6 +15,8 @@ import re
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from app.ui.buttons import Kb, blue, red
 from aiogram.types import CallbackQuery, Message
 from aiogram.types import User as TgUser
 from sqlalchemy import func, select
@@ -156,6 +158,8 @@ async def cb_form_cancel(call: CallbackQuery, callback_data: kb.FormCB, app: App
         await show_cubepay(call, app)
     elif target == "np":
         await show_nowpayments(call, app)
+    elif target == "tgw":
+        await show_tg_wallet(call, app)
     elif target == "coins":
         await show_coins(call, app)
     else:
@@ -759,6 +763,109 @@ async def show_nowpayments(event: Event, app: App, note: str = "", *, delete_use
         min=money((await topup.limits(app, CRYPTO))[0]), max=money((await topup.limits(app, CRYPTO))[1]),
     )
     await render(event, app, _with_note(note, text), kb.nowpayments(enabled), delete_user_message=delete_user_message)
+
+
+class TgWalletForm(StatesGroup):
+    address = State()
+    api_key = State()
+
+
+async def show_tg_wallet(event: Event, app: App, note: str = "", *, delete_user_message: bool = False) -> None:
+    from app.services.payments import tg_wallet
+
+    enabled = bool(await app.settings.get(K.TG_WALLET_ENABLED))
+    address = str(await app.settings.get(K.TG_WALLET_ADDRESS) or "").strip()
+    api_key = str(await app.settings.get(K.TG_WALLET_API_KEY) or "").strip()
+    ton_rate_str = "—"
+    with contextlib.suppress(Exception):
+        p = await tg_wallet.fetch_ton_usd_price(app)
+        ton_rate_str = f"${p:.3f}"
+    text = (
+        f"💎 <b>تنظیمات ولت تلگرام (TON)</b>\n\n"
+        f"• وضعیت: <b>{'فعال ✅' if enabled else 'خاموش ⏸'}</b>\n"
+        f"• آدرس ولت TON (ادمین/سازنده): <code>{esc(address) if address else 'تنظیم نشده'}</code>\n"
+        f"• کلید API (اختیاری TonCenter): <code>{'تنظیم شده ✅' if api_key else 'حالت عمومی'}</code>\n"
+        f"• نرخ لحظه‌ای TON: <b>{ton_rate_str}</b>\n\n"
+        "<i>وقتی فعال و آدرس ثبت باشد، کاربران می‌توانند مبلغ محصولات یا شارژ کیف پول را با نرخ لحظه‌ای TON مستقیماً به ولت شما واریز کنند و ربات تراکنش را آنی تایید می‌کند. در صورت خاموش بودن، این گزینه به کاربران نمایش داده نمی‌شود.</i>"
+    )
+    markup = (
+        Kb()
+        .row(
+            kb.toggle(enabled, "✅ فعال‌سازی ولت", "⏸ غیرفعال‌سازی ولت", kb.PayAdminCB(action="tgw_tg")),
+            blue("💳 ثبت آدرس ولت TON", kb.PayAdminCB(action="tgw_addr")),
+        )
+        .row(blue("🔑 کلید API (اختیاری)", kb.PayAdminCB(action="tgw_key")))
+        .row(red(texts.BTN_ADM_BACK_PAYMENTS, AdminCB(section="payments")))
+        .markup()
+    )
+    await render(event, app, _with_note(note, text), markup, delete_user_message=delete_user_message)
+
+
+@router.callback_query(kb.PayAdminCB.filter(F.action == "tgw"))
+async def cb_tg_wallet(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.clear()
+    await show_tg_wallet(call, app)
+
+
+@router.callback_query(kb.PayAdminCB.filter(F.action == "tgw_tg"))
+async def cb_tg_wallet_toggle(call: CallbackQuery, app: App) -> None:
+    from app.services.payments import tg_wallet
+
+    cur = bool(await app.settings.get(K.TG_WALLET_ENABLED))
+    if not cur and not tg_wallet.is_valid_ton_address(str(await app.settings.get(K.TG_WALLET_ADDRESS) or "")):
+        await _alert(call, "❗️ ابتدا آدرس معتبر ولت TON خود را ثبت کنید.")
+        return
+    await app.settings.set(K.TG_WALLET_ENABLED, not cur)
+    await show_tg_wallet(call, app, texts.SAVED)
+
+
+@router.callback_query(kb.PayAdminCB.filter(F.action == "tgw_addr"))
+async def cb_tg_wallet_addr(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.set_state(TgWalletForm.address)
+    await render(
+        call,
+        app,
+        "💎 <b>ثبت آدرس ولت تلگرام (TON)</b>\n\n"
+        "آدرس TON ولت خود را ارسال کنید (شروع با <code>UQ...</code> یا <code>EQ...</code>):",
+        kb.form_cancel("tgw"),
+    )
+
+
+@router.message(TgWalletForm.address, F.text, NOT_COMMAND)
+async def msg_tg_wallet_addr(message: Message, app: App, state: FSMContext) -> None:
+    from app.services.payments import tg_wallet
+
+    addr = (message.text or "").strip()
+    if not tg_wallet.is_valid_ton_address(addr):
+        await render(
+            message,
+            app,
+            "❗️ فرمت آدرس TON معتبر نیست (باید با UQ یا EQ شروع شود و ۴۸ کاراکتر باشد). دوباره ارسال کنید:",
+            kb.form_cancel("tgw"),
+        )
+        return
+    await state.clear()
+    await app.settings.set(K.TG_WALLET_ADDRESS, addr)
+    await show_tg_wallet(message, app, "✅ آدرس ولت TON با موفقیت ذخیره شد.")
+
+
+@router.callback_query(kb.PayAdminCB.filter(F.action == "tgw_key"))
+async def cb_tg_wallet_key(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.set_state(TgWalletForm.api_key)
+    await render(
+        call,
+        app,
+        "🔑 کلید API سرویس TonCenter را ارسال کنید (برای افزایش سرعت و سقف استعلام) یا برای حذف <code>-</code> بفرستید:",
+        kb.form_cancel("tgw"),
+    )
+
+
+@router.message(TgWalletForm.api_key, F.text, NOT_COMMAND)
+async def msg_tg_wallet_key(message: Message, app: App, state: FSMContext) -> None:
+    key = (message.text or "").strip()
+    await state.clear()
+    await app.settings.set(K.TG_WALLET_API_KEY, "" if key == "-" else key)
+    await show_tg_wallet(message, app, "✅ کلید API ذخیره شد.", delete_user_message=True)
 
 
 @router.callback_query(kb.PayAdminCB.filter(F.action == "np"))

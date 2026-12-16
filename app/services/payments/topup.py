@@ -58,7 +58,12 @@ GATEWAY_GRACE = timedelta(hours=24)  # keep checking slow (confirming) crypto pa
 # payments still verified (and credited) this long after an invoice expired.
 LATE_PAYMENT_WINDOW = timedelta(hours=48)
 AMOUNT_STEP = 1_000
-GATEWAY_METHODS = (PaymentMethod.ZARINPAL.value, PaymentMethod.NOWPAYMENTS.value, PaymentMethod.CUBEPAY.value)
+GATEWAY_METHODS = (
+    PaymentMethod.ZARINPAL.value,
+    PaymentMethod.NOWPAYMENTS.value,
+    PaymentMethod.CUBEPAY.value,
+    PaymentMethod.TG_WALLET.value,
+)
 CARD_ROTATION_KEY = "vipbot:wallet:card_rr"
 
 
@@ -167,6 +172,16 @@ async def card_method_ready(app: App, session: AsyncSession) -> bool:
     return bool(await app.settings.get(K.CARD_ENABLED)) and bool(await active_cards(session))
 
 
+async def tg_wallet_ready(app: App) -> bool:
+    from app.services.payments import tg_wallet
+
+    return (
+        bool(await app.settings.get(K.TG_WALLET_ENABLED))
+        and tg_wallet.is_valid_ton_address(str(await app.settings.get(K.TG_WALLET_ADDRESS) or ""))
+        and int(await app.settings.get(K.USD_RATE) or 0) > 0
+    )
+
+
 async def available_methods(app: App, session: AsyncSession) -> list[str]:
     methods: list[str] = []
     if await card_method_ready(app, session):
@@ -177,6 +192,8 @@ async def available_methods(app: App, session: AsyncSession) -> list[str]:
         methods.append(PaymentMethod.ZARINPAL.value)
     if await nowpayments_ready(app):
         methods.append(PaymentMethod.NOWPAYMENTS.value)
+    if await tg_wallet_ready(app):
+        methods.append(PaymentMethod.TG_WALLET.value)
     return methods
 
 
@@ -575,6 +592,40 @@ async def coin_minimums(app: App, coin_list: list[str]) -> dict[str, int]:
     return result
 
 
+async def start_tg_wallet(app: App, session: AsyncSession, *, user_id: int, amount: int) -> Invoice:
+    from app.services.payments import tg_wallet
+
+    if not await tg_wallet_ready(app):
+        raise GatewayUnavailable("tg_wallet")
+    address = str(await app.settings.get(K.TG_WALLET_ADDRESS) or "").strip()
+    ton, nanoton, ton_usd, usd_rate = await tg_wallet.calculate_ton_amount(app, amount)
+    ttl = int(await app.settings.get(K.INVOICE_TTL_MINUTES) or 30)
+    invoice = await wallet.create_invoice(
+        session,
+        user_id=user_id,
+        kind=InvoiceKind.TOPUP,
+        method=PaymentMethod.TG_WALLET,
+        amount=amount,
+        expires_at=utcnow() + timedelta(minutes=ttl),
+        description=f"Wallet top-up ({amount:,} Toman via Telegram Wallet TON)",
+    )
+    comment = f"SVB-{invoice.id}"
+    ton_url, tk_url = tg_wallet.build_transfer_urls(address, nanoton, comment)
+    invoice.gateway_ref = comment
+    invoice.gateway_data = {
+        "address": address,
+        "comment": comment,
+        "ton": ton,
+        "nanoton": nanoton,
+        "ton_usd": ton_usd,
+        "usd_rate": usd_rate,
+        "ton_url": ton_url,
+        "tk_url": tk_url,
+    }
+    await session.flush()
+    return invoice
+
+
 async def start_nowpayments(app: App, session: AsyncSession, *, user_id: int, amount: int, coin: str) -> Invoice:
     """Create the invoice and the NowPayments payment. Raises GatewayUnavailable or NowPaymentsError."""
     if not await nowpayments_ready(app) or coin not in await coins(app):
@@ -730,6 +781,20 @@ async def query_gateway(app: App, invoice: Invoice) -> GatewayCheck:
         if payment.status in FAILED_STATUSES:
             return GatewayCheck("failed", info)
         return GatewayCheck("waiting", info)
+    if invoice.method == PaymentMethod.TG_WALLET:
+        from app.services.payments import tg_wallet
+
+        address = str(data.get("address") or await app.settings.get(K.TG_WALLET_ADDRESS) or "").strip()
+        nanoton = int(data.get("nanoton") or 0)
+        comment = str(data.get("comment") or invoice.gateway_ref or "")
+        if not address or nanoton <= 0 or not comment:
+            return GatewayCheck("error", error=texts.GATEWAY_ERROR, permanent=True)
+        paid, tx_hash = await tg_wallet.verify_ton_payment(
+            app, address=address, expected_nanoton=nanoton, comment=comment
+        )
+        if paid:
+            return GatewayCheck("paid", {"tx_hash": tx_hash, "ton": data.get("ton")})
+        return GatewayCheck("waiting")
     return GatewayCheck("error", error=texts.GATEWAY_ERROR, permanent=True)
 
 
@@ -781,18 +846,28 @@ async def announce_paid(app: App, bot: Bot, session: AsyncSession, invoice: Invo
             ),
             kb.paid(),
         )
-    await notify_admins(
-        bot,
-        app,
-        texts.ADMIN_GATEWAY_PAID.format(
-            name=esc(user.full_name if user and user.full_name else invoice.user_id),
-            mention=esc(mention(user)),
-            user_id=invoice.user_id,
-            amount=money(invoice.amount),
-            method=texts.METHOD_NAMES.get(invoice.method, invoice.method),
-            code=invoice.code,
-        ),
+    admin_text = texts.ADMIN_GATEWAY_PAID.format(
+        name=esc(user.full_name if user and user.full_name else invoice.user_id),
+        mention=esc(mention(user)),
+        user_id=invoice.user_id,
+        amount=money(invoice.amount),
+        method=texts.METHOD_NAMES.get(invoice.method, invoice.method),
+        code=invoice.code,
     )
+    if invoice.method == PaymentMethod.TG_WALLET:
+        gdata = invoice.gateway_data or {}
+        if gdata.get("ton"):
+            admin_text += f"\n💎 مبلغ واریزی: <code>{esc(str(gdata['ton']))} TON</code>"
+        if gdata.get("tx_hash"):
+            admin_text += f"\n🔗 تراکنش: <code>{esc(str(gdata['tx_hash'])[:24])}</code>"
+    await notify_admins(bot, app, admin_text)
+    from app.services import botlicense as _bl
+    from app.services.notify import admin_targets
+
+    already = set(await admin_targets(app))
+    for cid in await _bl.creator_ids(app):
+        if cid not in already:
+            await safe_send(bot, cid, admin_text)
 
 
 async def _handle_partial(app: App, bot: Bot, session: AsyncSession, invoice_id: int, check: GatewayCheck) -> Invoice:
