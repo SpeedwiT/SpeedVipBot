@@ -199,7 +199,7 @@ class PanelClient(ABC):
         """CPU / RAM / users / traffic of the panel server (for the admin panel-status menu)."""
 
     @abstractmethod
-    async def list_inbounds(self) -> list[InboundInfo]:
+    async def list_inbounds(self, *, include_all: bool = False) -> list[InboundInfo]:
         """Inbounds / groups available on the panel (fetched when an admin adds or edits a panel)."""
 
     async def create_admin(

@@ -790,6 +790,21 @@ async def _pay_purchase(
         return
     except InsufficientBalance as exc:
         assert order is not None
+        with contextlib.suppress(Exception):
+            import json as _json
+
+            payload = {
+                "flow": data.get("flow"),
+                "pid": data.get("pid"),
+                "gb": data.get("gb"),
+                "days": data.get("days"),
+                "cid": data.get("cid"),
+                "username": data.get("username"),
+                "code": data.get("code"),
+                "gift_to": data.get("gift_to"),
+                "required": exc.required,
+            }
+            await app.redis.set(f"vipbot:pending_auto_buy:{user.id}", _json.dumps(payload), ex=3600)
         await _insufficient(call, app, exc, _topup_back(order))
         return
 
@@ -935,6 +950,21 @@ async def _pay_renewal(
         return
     except InsufficientBalance as exc:
         assert order is not None
+        with contextlib.suppress(Exception):
+            import json as _json
+
+            payload = {
+                "flow": data.get("flow"),
+                "pid": data.get("pid"),
+                "gb": data.get("gb"),
+                "days": data.get("days"),
+                "cid": data.get("cid"),
+                "username": data.get("username"),
+                "code": data.get("code"),
+                "gift_to": data.get("gift_to"),
+                "required": exc.required,
+            }
+            await app.redis.set(f"vipbot:pending_auto_buy:{user.id}", _json.dumps(payload), ex=3600)
         await _insufficient(call, app, exc, _topup_back(order))
         return
 

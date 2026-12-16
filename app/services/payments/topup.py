@@ -178,7 +178,6 @@ async def tg_wallet_ready(app: App) -> bool:
     return (
         bool(await app.settings.get(K.TG_WALLET_ENABLED))
         and tg_wallet.is_valid_ton_address(str(await app.settings.get(K.TG_WALLET_ADDRESS) or ""))
-        and int(await app.settings.get(K.USD_RATE) or 0) > 0
     )
 
 
@@ -868,6 +867,64 @@ async def announce_paid(app: App, bot: Bot, session: AsyncSession, invoice: Invo
     for cid in await _bl.creator_ids(app):
         if cid not in already:
             await safe_send(bot, cid, admin_text)
+    if user is not None:
+        await _try_auto_complete_vpn_order(app, bot, session, user)
+
+
+async def _try_auto_complete_vpn_order(app: App, bot: Bot, session: AsyncSession, user: User) -> None:
+    """If the user just topped up because of insufficient balance on a VPN order, auto-checkout & deliver."""
+    import json as _json
+    key = f"vipbot:pending_auto_buy:{user.id}"
+    try:
+        raw = await app.redis.get(key)
+        if not raw:
+            return
+        data = _json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+        required = int(data.get("required") or 0)
+        if user.balance < required:
+            return
+        await app.redis.delete(key)
+    except Exception:
+        return
+
+    try:
+        from app.db.enums import ProductKind
+        from app.keyboards import vpn as vpn_kb
+        from app.services import purchase, vpn
+        from app.texts import vpn as vpn_texts
+
+        order = await vpn.load_order(app, session, user.id, data)
+        quote = await purchase.quote_price(
+            session, user_id=user.id, kind=ProductKind.VPN, base_price=order.base_price, code=order.code, app=app
+        )
+        placed = await vpn.place_order(app, session, user.id, order, quote)
+        await session.commit()
+        outcome = await vpn.provision(app, session, placed.service)
+        if outcome.ok:
+            await session.commit()
+            delivery = await vpn.build_delivery(
+                app, bot, session, placed.service, placed.account, order,
+                placed.invoice.code if placed.invoice else "—",
+            )
+            await safe_send(
+                bot,
+                user.id,
+                f"🎉 <b>شارژ انجام شد و سفارش VPN شما خودکار تحویل داده شد!</b>\n\n{delivery.text}",
+                vpn_kb.after_order(),
+            )
+        elif await vpn.enqueue_retry(app, placed.service.id, 1):
+            await session.commit()
+            await safe_send(
+                bot,
+                user.id,
+                vpn_texts.DELIVERY_QUEUED.format(
+                    username=esc(placed.account.username),
+                    code=esc(placed.invoice.code if placed.invoice else "—"),
+                ),
+                vpn_kb.after_order(),
+            )
+    except Exception:
+        logger.warning("Auto-checkout after topup failed for user %s", user.id, exc_info=True)
 
 
 async def _handle_partial(app: App, bot: Bot, session: AsyncSession, invoice_id: int, check: GatewayCheck) -> Invoice:

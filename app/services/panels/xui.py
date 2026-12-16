@@ -461,11 +461,11 @@ class XuiClient(HttpPanelClient):
             body = {"id": inbound_id, "settings": json.dumps({"clients": [updated]})}
             await self._obj("POST", f"/panel/api/inbounds/updateClient/{path_quote(key)}", "update client", json_body=body)
 
-    async def list_inbounds(self) -> list[InboundInfo]:
+    async def list_inbounds(self, *, include_all: bool = False) -> list[InboundInfo]:
         result = []
         for inbound in await self._inbounds():
             protocol = str(inbound.get("protocol") or "").lower()
-            if protocol in NON_CLIENT_PROTOCOLS:
+            if not include_all and protocol in NON_CLIENT_PROTOCOLS:
                 continue
             port = inbound.get("port")
             result.append(

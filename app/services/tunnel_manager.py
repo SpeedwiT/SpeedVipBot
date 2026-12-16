@@ -23,10 +23,19 @@ from app.services.settings import K
 
 TUNNEL_CATALOG: dict[str, dict[str, Any]] = {
     "backpack": {
-        "title": "تانل بک‌پک (BackPack 🎒)",
+        "title": "BackPack (بک‌پک 🎒)",
         "order": "iran_first",  # Reverse tunnel: Iran listens, Kharej dials Iran
         "transports": ("tcpmux", "tcp", "wsmux", "wssmux", "udp"),
         "default_port": 7070,
+        "default_forwards": ["443", "8443"],
+    },
+    "kariz": {
+        "title": "Kariz (کاریز 🌊)",
+        "order": "iran_first",  # Supports both reverse (Iran first) and direct (Kharej listens)
+        "transports": ("tcpmux", "tcp", "ws", "wss", "quic", "kcp"),
+        "modes": ("reverse", "direct"),
+        "profiles": ("ultraspeed", "balanced", "gaming"),
+        "default_port": 7080,
         "default_forwards": ["443", "8443"],
     },
 }
@@ -111,6 +120,9 @@ def start_tunnel_op(app: App, op: str, tunnel: dict[str, Any]) -> str:
         "op": op,
         "tunnel_type": str(tunnel.get("tunnel_type") or "backpack"),
         "order": str(tunnel.get("order") or "iran_first"),
+        "mode": str(tunnel.get("mode") or "reverse"),
+        "profile": str(tunnel.get("profile") or "ultraspeed"),
+        "kharej_host": str(tunnel.get("kharej_host") or ""),
         "name": name,
         "iran_host": str(tunnel.get("iran_host") or ""),
         "iran_ssh_port": int(tunnel.get("iran_ssh_port") or 22),

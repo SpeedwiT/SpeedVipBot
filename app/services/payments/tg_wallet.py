@@ -78,6 +78,11 @@ async def calculate_ton_amount(app: App, toman: int) -> tuple[float, int, float,
     """Return (ton_amount, nanoton, ton_usd_price, usd_toman_rate)."""
     usd_rate = int(await app.settings.get(K.USD_RATE) or 0)
     if usd_rate <= 0:
+        with contextlib.suppress(Exception):
+            from app.services import rates
+            await rates.refresh_usd_rate(app)
+            usd_rate = int(await app.settings.get(K.USD_RATE) or 0)
+    if usd_rate <= 0:
         raise ValueError("نرخ دلار تنظیم نشده است")
     ton_usd = await fetch_ton_usd_price(app)
     ton = round(max(0.001, float(toman) / (float(usd_rate) * ton_usd)), 4)

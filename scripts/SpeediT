@@ -893,15 +893,27 @@ agent_tunnel() {
   parsed=$(python3 -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
-ports_toml = ", ".join(json.dumps(str(p)) for p in d.get("forward_ports") or ["443"])
-for k in ("op", "name", "iran_host", "iran_ssh_port", "iran_user", "iran_pass", "tunnel_port", "transport", "token"):
+fports = [str(p) for p in (d.get("forward_ports") or ["443"])]
+ports_toml = ", ".join(json.dumps(p) for p in fports)
+kariz_fwd = []
+for p in fports:
+    if "=" in p:
+        lp, tp = p.split("=", 1)
+        kariz_fwd.append(f"[[forward]]\nlisten = \"0.0.0.0:{lp.strip()}\"\ntarget = \"{tp.strip()}\"\nprotocol = \"tcp+udp\"\n")
+    else:
+        kariz_fwd.append(f"[[forward]]\nlisten = \"0.0.0.0:{p}\"\ntarget = \"127.0.0.1:{p}\"\nprotocol = \"tcp+udp\"\n")
+for k in ("op", "tunnel_type", "profile", "name", "iran_host", "iran_ssh_port", "iran_user", "iran_pass", "tunnel_port", "transport", "token"):
     print(str(d.get(k, "")).replace("\n", " "))
 print(ports_toml)
+import base64
+print(base64.b64encode("".join(kariz_fwd).encode()).decode())
 ' "$req" 2>/dev/null) || return 0
 
-  local op name iran_host iran_ssh_port iran_user iran_pass tunnel_port transport token ports_toml
+  local op tunnel_type profile name iran_host iran_ssh_port iran_user iran_pass tunnel_port transport token ports_toml kariz_fwd_b64
   {
     IFS= read -r op
+    IFS= read -r tunnel_type
+    IFS= read -r profile
     IFS= read -r name
     IFS= read -r iran_host
     IFS= read -r iran_ssh_port
@@ -911,7 +923,10 @@ print(ports_toml)
     IFS= read -r transport
     IFS= read -r token
     IFS= read -r ports_toml
+    IFS= read -r kariz_fwd_b64
   } <<<"$parsed"
+  [[ -n $tunnel_type ]] || tunnel_type="backpack"
+  [[ -n $profile ]] || profile="ultraspeed"
 
   : >"$log"
   chown "$APP_UID:$APP_UID" -- "$log" 2>/dev/null || true
@@ -938,8 +953,103 @@ print(ports_toml)
       [[ -x /usr/local/bin/backpack ]] || { echo "ERROR: BackPack binary not found at /usr/local/bin/backpack"; exit 1; }
     }
 
+    install_kariz_here() {
+      if [[ ! -x /usr/local/bin/kariz ]]; then
+        echo "Installing Kariz binary locally..."
+        curl -fsSL https://raw.githubusercontent.com/Erfan-XRay/Kariz/main/scripts/kariz.sh -o /usr/local/bin/kariz-manager
+        chmod +x /usr/local/bin/kariz-manager
+        /usr/local/bin/kariz-manager install
+      fi
+      [[ -x /usr/local/bin/kariz ]] || { echo "ERROR: Kariz binary not found at /usr/local/bin/kariz"; exit 1; }
+    }
+
+    local svc_name="backpack-${name}.service"
+    [[ $tunnel_type == kariz ]] && svc_name="kariz@${name}.service"
+
     case $op in
       install)
+        if [[ $tunnel_type == kariz ]]; then
+          local kariz_fwd
+          kariz_fwd=$(printf '%s' "$kariz_fwd_b64" | base64 -d)
+          echo "[1/4] Connecting to Iran server (${iran_host}:${iran_ssh_port}) and installing Kariz..."
+          tunnel_status_write "$id" running "$op" "$name" "اتصال به سرور ایران و نصب کاریز" "" "" ""
+          run_iran "command -v curl >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq curl tar ca-certificates); \
+            if [ ! -x /usr/local/bin/kariz ]; then \
+              curl -fsSL https://raw.githubusercontent.com/Erfan-XRay/Kariz/main/scripts/kariz.sh -o /usr/local/bin/kariz-manager && \
+              chmod +x /usr/local/bin/kariz-manager && /usr/local/bin/kariz-manager install; \
+            fi; \
+            test -x /usr/local/bin/kariz"
+
+          echo "[2/4] Writing Iran Kariz entry config & starting service..."
+          tunnel_status_write "$id" running "$op" "$name" "پیکربندی و اجرای کاریز در سرور ایران" "" "" ""
+          run_iran "mkdir -p /etc/kariz && cat > /etc/kariz/${name}.toml << 'EOF'
+role = \"entry\"
+mode = \"reverse\"
+profile = \"${profile}\"
+
+[tunnel]
+transport = \"${transport}\"
+listen = \"0.0.0.0:${tunnel_port}\"
+token = \"${token}\"
+
+${kariz_fwd}
+EOF
+/usr/local/bin/kariz check -c /etc/kariz/${name}.toml
+cat > /etc/systemd/system/kariz@.service << 'EOF'
+[Unit]
+Description=Kariz Tunnel (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/kariz run -c /etc/kariz/%i.toml
+Restart=always
+RestartSec=2
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload && systemctl enable --now kariz@${name}.service"
+
+          echo "[3/4] Installing Kariz on Kharej server and connecting to Iran..."
+          tunnel_status_write "$id" running "$op" "$name" "نصب و اتصال خودکار کاریز روی سرور خارج" "فعال ✅" "" ""
+          install_kariz_here
+          mkdir -p /etc/kariz
+          cat > "/etc/kariz/${name}.toml" <<EOF
+role = "exit"
+mode = "reverse"
+profile = "${profile}"
+
+[tunnel]
+transport = "${transport}"
+remote = "${iran_host}:${tunnel_port}"
+token = "${token}"
+EOF
+          /usr/local/bin/kariz check -c "/etc/kariz/${name}.toml"
+          cat > /etc/systemd/system/kariz@.service <<'EOF'
+[Unit]
+Description=Kariz Tunnel (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/kariz run -c /etc/kariz/%i.toml
+Restart=always
+RestartSec=2
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
+EOF
+          systemctl daemon-reload && systemctl enable --now "kariz@${name}.service"
+
+          echo "[4/4] Verifying Iran & Kharej Kariz services..."
+          tunnel_status_write "$id" running "$op" "$name" "بررسی نهایی وضعیت کاریز" "" "" ""
+          run_iran "systemctl is-active --quiet kariz@${name}.service"
+          systemctl is-active --quiet "kariz@${name}.service"
+          echo "Kariz tunnel ${name} active on both Iran and Kharej!"
+        else
         echo "[1/4] Connecting to Iran server (${iran_host}:${iran_ssh_port}) and installing BackPack..."
         tunnel_status_write "$id" running "$op" "$name" "اتصال به سرور ایران و نصب بک‌پک" "" "" ""
         run_iran "command -v curl >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq curl tar ca-certificates); \
@@ -1014,26 +1124,50 @@ EOF
         run_iran "systemctl is-active --quiet backpack-${name}.service"
         systemctl is-active --quiet "backpack-${name}.service"
         echo "Tunnel ${name} active on both Iran and Kharej!"
+        fi
         ;;
       edit_ports)
         echo "Updating forwarded ports on Iran server..."
         tunnel_status_write "$id" running "$op" "$name" "ویرایش پورت‌های فوروارد روی سرور ایران" "" "" ""
-        run_iran "sed -i 's|^ports = .*|ports = [${ports_toml}]|' /etc/backpack/${name}.toml && systemctl restart backpack-${name}.service"
-        systemctl restart "backpack-${name}.service" || true
+        if [[ $tunnel_type == kariz ]]; then
+          local kariz_fwd
+          kariz_fwd=$(printf '%s' "$kariz_fwd_b64" | base64 -d)
+          run_iran "python3 -c '
+import pathlib, sys
+p = pathlib.Path(\"/etc/kariz/${name}.toml\")
+txt = p.read_text()
+head = txt.split(\"[[forward]]\")[0].rstrip()
+p.write_text(head + \"\n\n\" + sys.stdin.read())
+' << 'EOF'
+${kariz_fwd}
+EOF
+/usr/local/bin/kariz check -c /etc/kariz/${name}.toml && systemctl restart kariz@${name}.service"
+          systemctl restart "kariz@${name}.service" || true
+        else
+          run_iran "sed -i 's|^ports = .*|ports = [${ports_toml}]|' /etc/backpack/${name}.toml && systemctl restart backpack-${name}.service"
+          systemctl restart "backpack-${name}.service" || true
+        fi
         ;;
       restart|start|stop)
         echo "Running systemctl ${op} on Iran & Kharej..."
         tunnel_status_write "$id" running "$op" "$name" "اجرای ${op} روی ایران و خارج" "" "" ""
-        run_iran "systemctl ${op} backpack-${name}.service"
-        systemctl "${op}" "backpack-${name}.service"
+        run_iran "systemctl ${op} ${svc_name}"
+        systemctl "${op}" "${svc_name}"
         ;;
       delete)
         echo "Removing tunnel ${name} from Iran & Kharej..."
         tunnel_status_write "$id" running "$op" "$name" "حذف سرویس تانل از ایران و خارج" "" "" ""
-        run_iran "systemctl disable --now backpack-${name}.service 2>/dev/null || true; rm -f /etc/systemd/system/backpack-${name}.service /etc/backpack/${name}.toml; systemctl daemon-reload" || true
-        systemctl disable --now "backpack-${name}.service" 2>/dev/null || true
-        rm -f "/etc/systemd/system/backpack-${name}.service" "/etc/backpack/${name}.toml"
-        systemctl daemon-reload
+        if [[ $tunnel_type == kariz ]]; then
+          run_iran "systemctl disable --now kariz@${name}.service 2>/dev/null || true; rm -f /etc/kariz/${name}.toml; systemctl daemon-reload" || true
+          systemctl disable --now "kariz@${name}.service" 2>/dev/null || true
+          rm -f "/etc/kariz/${name}.toml"
+          systemctl daemon-reload
+        else
+          run_iran "systemctl disable --now backpack-${name}.service 2>/dev/null || true; rm -f /etc/systemd/system/backpack-${name}.service /etc/backpack/${name}.toml; systemctl daemon-reload" || true
+          systemctl disable --now "backpack-${name}.service" 2>/dev/null || true
+          rm -f "/etc/systemd/system/backpack-${name}.service" "/etc/backpack/${name}.toml"
+          systemctl daemon-reload
+        fi
         ;;
       test_all)
         echo "Testing all BackPack transports (tcpmux, tcp, wsmux, wssmux, udp) between Iran and Kharej..."
@@ -1082,18 +1216,26 @@ EOF
         echo "All transports tested!"
         ;;
       update_bp)
-        echo "Updating BackPack binary from GitHub on Iran and Kharej..."
-        tunnel_status_write "$id" running "$op" "$name" "آپدیت خودکار هسته بک‌پک از گیتهاب" "" "" ""
-        run_iran "curl -fsSL https://raw.githubusercontent.com/AminMGMT/BackPack/main/install.sh -o /tmp/bp_upd.sh && printf '0\n' | bash /tmp/bp_upd.sh || true; rm -f /tmp/bp_upd.sh; systemctl restart backpack-${name}.service"
-        curl -fsSL https://raw.githubusercontent.com/AminMGMT/BackPack/main/install.sh -o /tmp/bp_upd_kh.sh
-        printf '0\n' | bash /tmp/bp_upd_kh.sh || true
-        rm -f /tmp/bp_upd_kh.sh
-        systemctl restart "backpack-${name}.service" || {
-          echo "Config check fallback after BackPack upgrade..."
-          sed -i '/^peer_auth = /d' "/etc/backpack/${name}.toml" 2>/dev/null || true
-          systemctl restart "backpack-${name}.service"
-        }
-        echo "BackPack updated and restarted on both Iran and Kharej!"
+        if [[ $tunnel_type == kariz ]]; then
+          echo "Updating Kariz binary from GitHub on Iran and Kharej..."
+          tunnel_status_write "$id" running "$op" "$name" "آپدیت خودکار هسته کاریز از گیتهاب" "" "" ""
+          run_iran "/usr/local/bin/kariz-manager update --yes && systemctl restart kariz@${name}.service"
+          /usr/local/bin/kariz-manager update --yes && systemctl restart "kariz@${name}.service"
+          echo "Kariz updated and restarted on both Iran and Kharej!"
+        else
+          echo "Updating BackPack binary from GitHub on Iran and Kharej..."
+          tunnel_status_write "$id" running "$op" "$name" "آپدیت خودکار هسته بک‌پک از گیتهاب" "" "" ""
+          run_iran "curl -fsSL https://raw.githubusercontent.com/AminMGMT/BackPack/main/install.sh -o /tmp/bp_upd.sh && printf '0\n' | bash /tmp/bp_upd.sh || true; rm -f /tmp/bp_upd.sh; systemctl restart backpack-${name}.service"
+          curl -fsSL https://raw.githubusercontent.com/AminMGMT/BackPack/main/install.sh -o /tmp/bp_upd_kh.sh
+          printf '0\n' | bash /tmp/bp_upd_kh.sh || true
+          rm -f /tmp/bp_upd_kh.sh
+          systemctl restart "backpack-${name}.service" || {
+            echo "Config check fallback after BackPack upgrade..."
+            sed -i '/^peer_auth = /d' "/etc/backpack/${name}.toml" 2>/dev/null || true
+            systemctl restart "backpack-${name}.service"
+          }
+          echo "BackPack updated and restarted on both Iran and Kharej!"
+        fi
         ;;
     esac
   ) >>"$log" 2>&1 </dev/null

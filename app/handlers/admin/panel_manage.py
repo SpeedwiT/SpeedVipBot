@@ -51,7 +51,25 @@ class PmCB(CallbackData, prefix="pm"):
 class PmUserPickCB(CallbackData, prefix="pmu"):
     action: str  # view | enable | disable | renew30 | renew_custom | reset | del | del_ok
     panel_id: int
-    username: str
+    uref: str
+
+
+_USER_REF_CACHE: dict[str, str] = {}
+
+
+def _uref(username: str) -> str:
+    import hashlib
+
+    key = hashlib.sha1(username.encode("utf-8")).hexdigest()[:10]
+    _USER_REF_CACHE[key] = username
+    if len(_USER_REF_CACHE) > 5000:
+        _USER_REF_CACHE.clear()
+        _USER_REF_CACHE[key] = username
+    return key
+
+
+def _resolve_uref(uref: str) -> str:
+    return _USER_REF_CACHE.get(uref, uref)
 
 
 class PmInboundForm(StatesGroup):
@@ -66,6 +84,7 @@ class PmInboundForm(StatesGroup):
 
 class PmUserForm(StatesGroup):
     search = State()
+    add_proto = State()
     add_username = State()
     add_gb = State()
     add_days = State()
@@ -172,7 +191,10 @@ async def _show_inbounds(
     kb = Kb()
     try:
         client = panels.get_client(panel, app)
-        inbounds = await client.list_inbounds()
+        try:
+            inbounds = await client.list_inbounds(include_all=True)
+        except TypeError:
+            inbounds = await client.list_inbounds()
     except PanelError as exc:
         kb.back(PmCB(action="home", panel_id=panel_id))
         await render(event, app, f"❗️ خطا در دریافت اینباندها:\n<code>{esc(fit(str(exc), 200))}</code>", kb.markup())
@@ -217,7 +239,10 @@ async def cb_pm_inbound_view(
         return
     try:
         client = panels.get_client(panel, app)
-        inbounds = await client.list_inbounds()
+        try:
+            inbounds = await client.list_inbounds(include_all=True)
+        except TypeError:
+            inbounds = await client.list_inbounds()
         inb = next((x for x in inbounds if x.id == callback_data.arg), None)
     except PanelError as exc:
         await call.answer(fit(str(exc), 150), show_alert=True)
@@ -389,6 +414,10 @@ async def cb_pm_inbound_add_start(
             blue("Trojan", PmCB(action="i_proto", panel_id=callback_data.panel_id, arg="trojan")),
             blue("Shadowsocks", PmCB(action="i_proto", panel_id=callback_data.panel_id, arg="shadowsocks")),
         )
+        .row(
+            blue("WireGuard", PmCB(action="i_proto", panel_id=callback_data.panel_id, arg="wireguard")),
+            blue("OpenVPN", PmCB(action="i_proto", panel_id=callback_data.panel_id, arg="openvpn")),
+        )
         .cancel(PmCB(action="inbounds", panel_id=callback_data.panel_id))
         .markup()
     )
@@ -520,7 +549,7 @@ async def _show_panel_users(
             kb.row(
                 blue(
                     fit(f"{em} {u.username}", 28),
-                    PmUserPickCB(action="view", panel_id=panel_id, username=u.username[:40]),
+                    PmUserPickCB(action="view", panel_id=panel_id, uref=_uref(u.username)),
                 )
             )
         text = "\n".join(lines)
@@ -603,18 +632,19 @@ async def _show_panel_user_detail(
     kb = Kb()
     if u.sub_url:
         kb.row(blue("📋 کپی لینک اشتراک", copy_text=u.sub_url))
+    uref = _uref(username)
     is_active = u.status == "active"
     kb.row(
-        red("⏸ غیرفعال‌سازی", PmUserPickCB(action="disable", panel_id=panel_id, username=username[:40]))
+        red("⏸ غیرفعال‌سازی", PmUserPickCB(action="disable", panel_id=panel_id, uref=uref))
         if is_active
-        else green("✅ فعال‌سازی", PmUserPickCB(action="enable", panel_id=panel_id, username=username[:40])),
-        green("🔄 تمدید ۳۰ روز", PmUserPickCB(action="renew30", panel_id=panel_id, username=username[:40])),
+        else green("✅ فعال‌سازی", PmUserPickCB(action="enable", panel_id=panel_id, uref=uref)),
+        green("🔄 تمدید ۳۰ روز", PmUserPickCB(action="renew30", panel_id=panel_id, uref=uref)),
     )
     kb.row(
-        blue("✏️ تمدید دلخواه", PmUserPickCB(action="renew_custom", panel_id=panel_id, username=username[:40])),
-        blue("🧹 ریست ترافیک", PmUserPickCB(action="reset", panel_id=panel_id, username=username[:40])),
+        blue("✏️ تمدید دلخواه", PmUserPickCB(action="renew_custom", panel_id=panel_id, uref=uref)),
+        blue("🧹 ریست ترافیک", PmUserPickCB(action="reset", panel_id=panel_id, uref=uref)),
     )
-    kb.row(red("🗑 حذف کاربر", PmUserPickCB(action="del", panel_id=panel_id, username=username[:40])))
+    kb.row(red("🗑 حذف کاربر", PmUserPickCB(action="del", panel_id=panel_id, uref=uref)))
     kb.back(PmCB(action="users", panel_id=panel_id))
     await render(event, app, text, kb.markup())
 
@@ -624,7 +654,7 @@ async def cb_pm_user_view(
     call: CallbackQuery, callback_data: PmUserPickCB, state: FSMContext, app: App, session: AsyncSession
 ) -> None:
     await state.clear()
-    await _show_panel_user_detail(call, app, session, callback_data.panel_id, callback_data.username)
+    await _show_panel_user_detail(call, app, session, callback_data.panel_id, _resolve_uref(callback_data.uref))
 
 
 @router.callback_query(PmUserPickCB.filter(F.action.in_({"enable", "disable"})))
@@ -634,14 +664,15 @@ async def cb_pm_user_toggle(
     panel = await session.get(Panel, callback_data.panel_id)
     if panel is None:
         return
+    uname = _resolve_uref(callback_data.uref)
     enable = callback_data.action == "enable"
     try:
-        await panels.get_client(panel, app).set_user_enabled(callback_data.username, enable)
+        await panels.get_client(panel, app).set_user_enabled(uname, enable)
     except PanelError as exc:
         await call.answer(fit(str(exc), 150), show_alert=True)
         return
     await _show_panel_user_detail(
-        call, app, session, callback_data.panel_id, callback_data.username, "✅ کاربر فعال شد." if enable else "⏸ کاربر غیرفعال شد."
+        call, app, session, callback_data.panel_id, uname, "✅ کاربر فعال شد." if enable else "⏸ کاربر غیرفعال شد."
     )
 
 
@@ -652,12 +683,13 @@ async def cb_pm_user_reset(
     panel = await session.get(Panel, callback_data.panel_id)
     if panel is None:
         return
+    uname = _resolve_uref(callback_data.uref)
     try:
-        await panels.get_client(panel, app).reset_user_traffic(callback_data.username)
+        await panels.get_client(panel, app).reset_user_traffic(uname)
     except PanelError as exc:
         await call.answer(fit(str(exc), 150), show_alert=True)
         return
-    await _show_panel_user_detail(call, app, session, callback_data.panel_id, callback_data.username, "🧹 ترافیک کاربر ریست شد.")
+    await _show_panel_user_detail(call, app, session, callback_data.panel_id, uname, "🧹 ترافیک کاربر ریست شد.")
 
 
 @router.callback_query(PmUserPickCB.filter(F.action == "renew30"))
@@ -667,13 +699,14 @@ async def cb_pm_user_renew30(
     panel = await session.get(Panel, callback_data.panel_id)
     if panel is None:
         return
+    uname = _resolve_uref(callback_data.uref)
     try:
         client = panels.get_client(panel, app)
-        cur = await client.get_user(callback_data.username)
+        cur = await client.get_user(uname)
         now_dt = datetime.now(timezone.utc)
         base = cur.expire_at if (cur.expire_at and cur.expire_at > now_dt) else now_dt
         await client.renew_user(
-            callback_data.username,
+            uname,
             data_limit_bytes=cur.data_limit_bytes,
             expire_at=base + timedelta(days=30),
             reset_usage=False,
@@ -681,20 +714,21 @@ async def cb_pm_user_renew30(
     except PanelError as exc:
         await call.answer(fit(str(exc), 150), show_alert=True)
         return
-    await _show_panel_user_detail(call, app, session, callback_data.panel_id, callback_data.username, "✅ ۳۰ روز تمدید شد.")
+    await _show_panel_user_detail(call, app, session, callback_data.panel_id, uname, "✅ ۳۰ روز تمدید شد.")
 
 
 @router.callback_query(PmUserPickCB.filter(F.action == "renew_custom"))
 async def cb_pm_user_renew_custom(
     call: CallbackQuery, callback_data: PmUserPickCB, state: FSMContext, app: App
 ) -> None:
+    uname = _resolve_uref(callback_data.uref)
     await state.set_state(PmUserForm.renew_custom)
-    await state.update_data(panel_id=callback_data.panel_id, username=callback_data.username)
+    await state.update_data(panel_id=callback_data.panel_id, username=uname)
     await render(
         call,
         app,
         "✏️ تعداد روز و حجم (GB) را با فاصله بفرستید (مثال: <code>30 50</code> یا فقط <code>30</code>):",
-        Kb().cancel(PmUserPickCB(action="view", panel_id=callback_data.panel_id, username=callback_data.username)).markup(),
+        Kb().cancel(PmUserPickCB(action="view", panel_id=callback_data.panel_id, uref=callback_data.uref)).markup(),
     )
 
 
@@ -733,15 +767,16 @@ async def msg_pm_user_renew_custom(
 
 @router.callback_query(PmUserPickCB.filter(F.action == "del"))
 async def cb_pm_user_del_ask(call: CallbackQuery, callback_data: PmUserPickCB, app: App) -> None:
+    uname = _resolve_uref(callback_data.uref)
     kb = (
         Kb()
         .row(
-            red("🗑 بله، حذف شود", PmUserPickCB(action="del_ok", panel_id=callback_data.panel_id, username=callback_data.username)),
-            blue("انصراف", PmUserPickCB(action="view", panel_id=callback_data.panel_id, username=callback_data.username)),
+            red("🗑 بله، حذف شود", PmUserPickCB(action="del_ok", panel_id=callback_data.panel_id, uref=callback_data.uref)),
+            blue("انصراف", PmUserPickCB(action="view", panel_id=callback_data.panel_id, uref=callback_data.uref)),
         )
         .markup()
     )
-    await render(call, app, f"⚠️ آیا کاربر <code>{esc(callback_data.username)}</code> از پنل حذف شود؟", kb)
+    await render(call, app, f"⚠️ آیا کاربر <code>{esc(uname)}</code> از پنل حذف شود؟", kb)
 
 
 @router.callback_query(PmUserPickCB.filter(F.action == "del_ok"))
@@ -751,22 +786,60 @@ async def cb_pm_user_del_ok(
     panel = await session.get(Panel, callback_data.panel_id)
     if panel is None:
         return
+    uname = _resolve_uref(callback_data.uref)
     try:
-        await panels.get_client(panel, app).delete_user(callback_data.username)
+        await panels.get_client(panel, app).delete_user(uname)
     except PanelError as exc:
-        await _show_panel_user_detail(call, app, session, panel.id, callback_data.username, f"❗️ خطا: {esc(str(exc))}")
+        await _show_panel_user_detail(call, app, session, panel.id, uname, f"❗️ خطا: {esc(str(exc))}")
         return
-    await _show_panel_users(call, app, session, panel.id, note=f"🗑 کاربر <code>{esc(callback_data.username)}</code> حذف شد.")
+    await _show_panel_users(call, app, session, panel.id, note=f"🗑 کاربر <code>{esc(uname)}</code> حذف شد.")
 
 
 @router.callback_query(PmCB.filter(F.action == "u_add"))
-async def cb_pm_user_add_start(call: CallbackQuery, callback_data: PmCB, state: FSMContext, app: App) -> None:
-    await state.set_state(PmUserForm.add_username)
+async def cb_pm_user_add_start(
+    call: CallbackQuery, callback_data: PmCB, state: FSMContext, app: App, session: AsyncSession
+) -> None:
+    panel = await session.get(Panel, callback_data.panel_id)
+    if panel is None:
+        return
+    await state.set_state(PmUserForm.add_proto)
     await state.update_data(panel_id=callback_data.panel_id)
+    if panel.type == "nova":
+        kb = (
+            Kb()
+            .row(
+                green("V2Ray / Xray", PmCB(action="u_proto", panel_id=panel.id, arg="xray")),
+                blue("OpenVPN", PmCB(action="u_proto", panel_id=panel.id, arg="openvpn")),
+            )
+            .row(blue("WireGuard", PmCB(action="u_proto", panel_id=panel.id, arg="wireguard")))
+            .cancel(PmCB(action="home", panel_id=panel.id))
+            .markup()
+        )
+    else:
+        kb = (
+            Kb()
+            .row(
+                green("همه پروتکل‌ها", PmCB(action="u_proto", panel_id=panel.id, arg="all")),
+                blue("VLESS / V2Ray", PmCB(action="u_proto", panel_id=panel.id, arg="vless")),
+            )
+            .row(
+                blue("VMess", PmCB(action="u_proto", panel_id=panel.id, arg="vmess")),
+                blue("Trojan", PmCB(action="u_proto", panel_id=panel.id, arg="trojan")),
+            )
+            .cancel(PmCB(action="home", panel_id=panel.id))
+            .markup()
+        )
+    await render(call, app, "➕ <b>افزودن کاربر جدید (مرحله ۱ از ۴)</b>\n\nپروتکل کاربر را انتخاب کنید:", kb)
+
+
+@router.callback_query(PmUserForm.add_proto, PmCB.filter(F.action == "u_proto"))
+async def cb_pm_user_add_proto(call: CallbackQuery, callback_data: PmCB, state: FSMContext, app: App) -> None:
+    await state.update_data(proto=callback_data.arg)
+    await state.set_state(PmUserForm.add_username)
     await render(
         call,
         app,
-        "➕ <b>افزودن کاربر جدید روی پنل (مرحله ۱ از ۳)</b>\n\nنام کاربری را بفرستید (حروف انگلیسی و اعداد):",
+        "➕ <b>افزودن کاربر جدید (مرحله ۲ از ۴)</b>\n\nنام کاربری را بفرستید (حروف انگلیسی و اعداد):",
         Kb().cancel(PmCB(action="home", panel_id=callback_data.panel_id)).markup(),
     )
 
@@ -830,7 +903,9 @@ async def msg_pm_user_add_days(
     gb = int(data["gb"])
     username = str(data["username"])
     exp = datetime.now(timezone.utc) + timedelta(days=days) if days > 0 else None
-    spec = VpnUserSpec(username=username, data_limit_bytes=gb * GIB if gb > 0 else None, expire_at=exp)
+    proto = str(data.get("proto") or "all")
+    extras = {"nova_delivery": proto} if panel.type == "nova" and proto in ("xray", "openvpn", "wireguard") else {}
+    spec = VpnUserSpec(username=username, data_limit_bytes=gb * GIB if gb > 0 else None, expire_at=exp, extras=extras)
     try:
         info = await panels.get_client(panel, app).create_user(spec)
     except PanelError as exc:

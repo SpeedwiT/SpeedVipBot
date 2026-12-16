@@ -237,7 +237,7 @@ class PasarguardClient(BearerPanelClient):
             logger.info("Panel #%s: node state unavailable: %s", self.panel.id, exc)
         return status
 
-    async def list_inbounds(self) -> list[InboundInfo]:
+    async def list_inbounds(self, *, include_all: bool = False) -> list[InboundInfo]:
         return [
             InboundInfo(id=str(to_int(g["id"])), name=str(g.get("name") or f"group {g['id']}"))
             for g in await self._groups()

@@ -270,7 +270,7 @@ class HmPanelClient(BearerPanelClient):
             raise UserNotFound(f"user {username!r} not found on the panel")
         self._expect(resp, "enable client" if enabled else "disable client")
 
-    async def list_inbounds(self) -> list[InboundInfo]:
+    async def list_inbounds(self, *, include_all: bool = False) -> list[InboundInfo]:
         data = self._expect(await self._call("GET", f"{self.api}/inbounds"), "list inbounds")
         rows = data.get("data") if isinstance(data, dict) else data
         result: list[InboundInfo] = []

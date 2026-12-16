@@ -755,6 +755,44 @@ async def test_telegram_wallet_ton_payment_and_admin_notice(app, tg, session, mo
     assert res.balance == 350_000
     assert any("ولت تلگرام (TON)" in n for n in admin_notices)
 
+    # Verify PmUserPickCB handles long/colon usernames without CallbackData > 64 bytes crash
+    from app.handlers.admin.panel_manage import PmUserPickCB, _resolve_uref, _uref
+
+    long_uname = "vless1:speedit:" + ("x" * 60)
+    ref = _uref(long_uname)
+    packed = PmUserPickCB(action="view", panel_id=1, uref=ref).pack()
+    assert len(packed.encode("utf-8")) <= 64
+    assert _resolve_uref(ref) == long_uname
+
+    # Verify Kariz catalog & tunnel_req.json generation
+    from app.handlers.admin.tunnels import TnCB
+    from app.services import tunnel_manager as tm
+
+    assert "kariz" in tm.TUNNEL_CATALOG
+    admin_tg = tg.as_user(ADMIN_ID, first_name="Boss", username="boss")
+    await admin_tg.send("/start")
+    await admin_tg.click_data(TnCB(action="catalog").pack())
+    assert any("Kariz" in lbl for lbl in admin_tg.screen().labels())
+    kariz_req = tm.start_tunnel_op(
+        app,
+        "install",
+        {
+            "name": "kariz1",
+            "tunnel_type": "kariz",
+            "mode": "reverse",
+            "profile": "ultraspeed",
+            "iran_host": "5.160.10.21",
+            "iran_ssh_port": 22,
+            "iran_user": "root",
+            "iran_pass": "Secret",
+            "tunnel_port": 7080,
+            "forward_ports": ["443", "8443"],
+            "transport": "tcpmux",
+            "token": "kariz_secret_token_123456",
+        },
+    )
+    assert kariz_req.startswith("tn-")
+
 
 
 

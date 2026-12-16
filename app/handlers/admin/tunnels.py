@@ -89,8 +89,7 @@ async def show_tunnels_home(event: CallbackQuery | Message, app: App, note: str 
         text = (
             "🚇 <b>مدیریت تانل‌های سرور (ایران ⇄ خارج)</b>\n\n"
             "هنوز هیچ تانلی ثبت نشده است.\n"
-            "با زدن دکمه زیر می‌توانید <b>تانل بک‌پک (BackPack 🎒)</b> را بدون نیاز به ترمینال و به‌صورت کاملاً لایو "
-            "ابتدا روی سرور ایران و سپس به‌صورت خودکار روی سرور خارج راه‌اندازی کنید 👇"
+            "با زدن دکمه <b>«➕ نصب تانل»</b> می‌توانید تانل مورد نظر خود را انتخاب و به‌صورت کاملاً لایو راه‌اندازی کنید 👇"
         )
     if note:
         text = f"{note}\n\n{text}"
@@ -137,10 +136,14 @@ async def show_tunnel_detail(event: CallbackQuery | Message, app: App, name: str
     ping_str = f"🟢 {ping} ms" if ping is not None else "🔴 عدم پاسخ"
     iran_st = str(item.get("iran_status") or "نامشخص")
     kharej_st = str(item.get("kharej_status") or "نامشخص")
+    ttype = str(item.get("tunnel_type") or "backpack")
+    core_label = tm.TUNNEL_CATALOG.get(ttype, {}).get("title", ttype)
+    extra_line = f"• جهت/پروفایل: <code>{esc(str(item.get('mode') or 'reverse'))} · {esc(str(item.get('profile') or 'ultraspeed'))}</code>\n" if ttype == "kariz" else ""
 
     text = (
-        f"🎒 <b>مدیریت تانل: {esc(name)}</b>\n\n"
-        f"• هسته: <b>BackPack (ایران ← خارج)</b>\n"
+        f"🚇 <b>مدیریت تانل: {esc(name)}</b>\n\n"
+        f"• هسته: <b>{esc(core_label)}</b>\n"
+        f"{extra_line}"
         f"• سرور ایران: <code>{esc(host)}:{tport}</code>\n"
         f"• ترنسپورت: <code>{esc(str(item.get('transport') or 'tcpmux'))}</code>\n"
         f"• پورت‌های فوروارد: <code>{esc(fports or '—')}</code>\n"
@@ -327,30 +330,53 @@ async def msg_tn_ssh_pass(message: Message, state: FSMContext, app: App) -> None
         await render(message, app, "❗️ رمز عبور خالی نباشد.", delete_user_message=True)
         return
     await state.update_data(iran_pass=pwd)
-    kb = (
-        Kb()
-        .row(
-            green("tcpmux (توصیه‌شده)", TnCB(action="transport", arg="tcpmux")),
-            blue("tcp", TnCB(action="transport", arg="tcp")),
+    data = await state.get_data()
+    ttype = str(data.get("tunnel_type") or "backpack")
+    if ttype == "kariz":
+        kb = (
+            Kb()
+            .row(
+                green("tcpmux (توصیه‌شده)", TnCB(action="transport", arg="tcpmux")),
+                blue("tcp", TnCB(action="transport", arg="tcp")),
+                blue("ws", TnCB(action="transport", arg="ws")),
+            )
+            .row(
+                blue("wss", TnCB(action="transport", arg="wss")),
+                blue("quic", TnCB(action="transport", arg="quic")),
+                blue("kcp", TnCB(action="transport", arg="kcp")),
+            )
+            .cancel(TnCB(action="home"))
+            .markup()
         )
-        .row(
-            blue("wsmux", TnCB(action="transport", arg="wsmux")),
-            blue("wssmux", TnCB(action="transport", arg="wssmux")),
-            blue("udp", TnCB(action="transport", arg="udp")),
+        desc = (
+            "🚄 <b>مرحله ۶ از ۸: انتخاب ترنسپورت کاریز (Kariz)</b>\n\n"
+            "• <code>tcpmux</code>: پایدار و سریع (پیشنهادی)\n"
+            "• <code>ws / wss</code>: مناسب CDN و عبور از فیلتر HTTPS\n"
+            "• <code>quic / kcp</code>: مناسب مسیرهای پراتلاف روی UDP\n"
+            "• <code>tcp</code>: مستقیم بدون مالتی‌پلکس"
         )
-        .cancel(TnCB(action="home"))
-        .markup()
-    )
-    await render(
-        message,
-        app,
-        "🚄 <b>مرحله ۶ از ۸: انتخاب ترنسپورت (Transport)</b>\n\n"
-        "• <code>tcpmux</code>: پرسرعت و پایدار برای اکثر شبکه‌ها (پیشنهادی)\n"
-        "• <code>wsmux / wssmux</code>: مناسب مسیرهای حساس با WebSocket\n"
-        "• <code>tcp / udp</code>: تانل مستقیم بدون مالتی‌پلکس",
-        kb,
-        delete_user_message=True,
-    )
+    else:
+        kb = (
+            Kb()
+            .row(
+                green("tcpmux (توصیه‌شده)", TnCB(action="transport", arg="tcpmux")),
+                blue("tcp", TnCB(action="transport", arg="tcp")),
+            )
+            .row(
+                blue("wsmux", TnCB(action="transport", arg="wsmux")),
+                blue("wssmux", TnCB(action="transport", arg="wssmux")),
+                blue("udp", TnCB(action="transport", arg="udp")),
+            )
+            .cancel(TnCB(action="home"))
+            .markup()
+        )
+        desc = (
+            "🚄 <b>مرحله ۶ از ۸: انتخاب ترنسپورت (Transport)</b>\n\n"
+            "• <code>tcpmux</code>: پرسرعت و پایدار برای اکثر شبکه‌ها (پیشنهادی)\n"
+            "• <code>wsmux / wssmux</code>: مناسب مسیرهای حساس با WebSocket\n"
+            "• <code>tcp / udp</code>: تانل مستقیم بدون مالتی‌پلکس"
+        )
+    await render(message, app, desc, kb, delete_user_message=True)
 
 
 @router.callback_query(TnCB.filter(F.action == "transport"))
@@ -416,8 +442,10 @@ async def _show_tn_confirm(event: CallbackQuery | Message, state: FSMContext, ap
     token = tm.generate_token()
     await state.update_data(forward_ports=fports, token=token)
     data = await state.get_data()
+    ttype = str(data.get("tunnel_type") or "backpack")
+    title = tm.TUNNEL_CATALOG.get(ttype, {}).get("title", ttype)
     text = (
-        f"📋 <b>تایید راه‌اندازی تانل بک‌پک (BackPack 🎒)</b>\n\n"
+        f"📋 <b>تایید راه‌اندازی تانل {esc(title)}</b>\n\n"
         f"• نام تانل: <code>{esc(str(data['name']))}</code>\n"
         f"• ترتیب هوشمند: <b>ایران ← سپس خارج</b>\n"
         f"• سرور ایران: <code>{esc(str(data['iran_user']))}@{esc(str(data['iran_host']))}:{data['iran_ssh_port']}</code>\n"
@@ -425,7 +453,7 @@ async def _show_tn_confirm(event: CallbackQuery | Message, state: FSMContext, ap
         f"• پورت تانل: <code>{data['tunnel_port']}</code>\n"
         f"• پورت‌های فوروارد: <code>{esc(', '.join(fports))}</code>\n"
         f"• توکن اختصاصی: <code>{token[:12]}…</code> (تولید خودکار)\n\n"
-        "با زدن دکمه زیر، ربات به‌صورت خودکار به سرور ایران متصل شده، پیش‌نیازها و بک‌پک را نصب می‌کند و سپس سرور خارج را به آن متصل می‌سازد 👇"
+        f"با زدن دکمه زیر، ربات به‌صورت خودکار به سرور ایران متصل شده، پیش‌نیازها و <b>{esc(title)}</b> را نصب می‌کند و سپس سرور خارج را به آن متصل می‌سازد 👇"
     )
     kb = Kb().row(green("🚀 شروع نصب لایو تانل", TnCB(action="run"))).cancel(TnCB(action="home")).markup()
     await render(event, app, text, kb)

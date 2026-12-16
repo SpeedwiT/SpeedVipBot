@@ -214,7 +214,7 @@ class MarzbanClient(BearerPanelClient):
             logger.info("Panel #%s: core state unavailable: %s", self.panel.id, exc)
         return status
 
-    async def list_inbounds(self) -> list[InboundInfo]:
+    async def list_inbounds(self, *, include_all: bool = False) -> list[InboundInfo]:
         result: list[InboundInfo] = []
         for protocol, items in (await self._inbounds()).items():
             for item in items:
