@@ -496,7 +496,7 @@ async def show_panels(event: Message | CallbackQuery, app: App, session: AsyncSe
         green(t.BTN_PANEL_ADD, AvPanelCB(action="add")),
         green("🚀 نصب خودکار (لینوکس)", PiCB(action="start")),
     )
-    kb.row(blue("🚇 تانل بک‌پک (ایران ⇄ خارج)", TnCB(action="home")))
+    kb.row(blue("🚇 مدیریت تانل‌ها", TnCB(action="home")))
     if panels:
         kb.row(blue(t.BTN_PANELS_STATUS, AvPanelCB(action="status_all")))
     kb.row(admin_home())

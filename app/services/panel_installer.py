@@ -27,10 +27,10 @@ DEFAULT_PORTS = {
 }
 
 PANEL_TITLES = {
-    "marzban": "مرزبان (Marzban)",
-    "pasarguard": "پاسارگاد (Pasarguard)",
-    "xui": "ثنایی (3x-ui)",
-    "nova": "نوا (Nova-X)",
+    "marzban": "Marzban",
+    "pasarguard": "Pasarguard",
+    "xui": "3x-ui",
+    "nova": "Nova-X",
 }
 
 

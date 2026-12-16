@@ -194,9 +194,9 @@ def vd_address(has_custom: bool) -> InlineKeyboardMarkup:
 def vd_plans(items: list[BotLicensePlan]) -> InlineKeyboardMarkup:
     kb = Kb()
     for plan in items:
-        label = t.VD_PLAN_BUTTON.format(mark="" if plan.is_active else "⏸ ", title=plan.title, kind=kind(plan.days),
-                                        price=money(plan.price))
-        kb.row(blue(fit(label, 28), VdCB(action="plan", id=plan.id)))
+        mark = "" if plan.is_active else "⏸ "
+        label = f"{mark}{fit(plan.title, 12)} · {plan.price:,} ت"
+        kb.row(blue(fit(label, 32), VdCB(action="plan", id=plan.id)))
     kb.row(green(t.BTN_VD_ADD_PLAN, VdCB(action="plan_add")))
     return kb.back(VdCB(action="home"), t.BTN_VD_BACK).markup()
 
@@ -204,7 +204,14 @@ def vd_plans(items: list[BotLicensePlan]) -> InlineKeyboardMarkup:
 def vd_plan(plan: BotLicensePlan) -> InlineKeyboardMarkup:
     return (
         Kb()
-        .row(blue(t.BTN_VD_PLAN_OFF if plan.is_active else t.BTN_VD_PLAN_ON, VdCB(action="plan_toggle", id=plan.id)))
+        .row(
+            blue("✏️ ویرایش نام", VdCB(action="plan_edit_title", id=plan.id)),
+            blue("📅 ویرایش روز", VdCB(action="plan_edit_days", id=plan.id)),
+        )
+        .row(
+            blue("💰 ویرایش قیمت", VdCB(action="plan_edit_price", id=plan.id)),
+            blue(t.BTN_VD_PLAN_OFF if plan.is_active else t.BTN_VD_PLAN_ON, VdCB(action="plan_toggle", id=plan.id)),
+        )
         .row(red(t.BTN_VD_PLAN_DEL, VdCB(action="plan_del", id=plan.id)))
         .back(VdCB(action="plans"))
         .markup()

@@ -236,22 +236,21 @@ def service_view(service: Service, account: VpnAccount | None, *, speedtest_url:
         )
     else:
         kb.row(blue(texts.BTN_REFRESH, ServiceCB(kind="vpn", id=service.id, action="refresh")))
-    if link and len(link) <= COPY_TEXT_LIMIT:
-        kb.row(blue(texts.BTN_COPY_SUB, copy_text=link))
-    if has_file:
-        kb.row(blue(texts.BTN_CONFIG_FILE, ServiceCB(kind="vpn", id=service.id, action="file")))
-    if links:
-        kb.row(blue(texts.BTN_LINKS, ServiceCB(kind="vpn", id=service.id, action="links")))
-    if link or links:
-        from app.texts import monitor as mon_texts
-        kb.row(blue(mon_texts.BTN_USER_MONITOR, ServiceCB(kind="vpn", id=service.id, action="monitor")))
-    if link or links or (account is not None and account.panel_id):
-        kb.row(
-            green("⚡️ اسپید تست", web_app=speedtest_url) if speedtest_url else None,
-            blue("🏓 بررسی پینگ سرور", ServiceCB(kind="vpn", id=service.id, action="pinghost")),
+
+    mid_buttons = [
+        btn
+        for btn in (
+            blue("📋 کپی لینک", copy_text=link) if (link and len(link) <= COPY_TEXT_LIMIT) else None,
+            blue("📥 فایل کانفیگ", ServiceCB(kind="vpn", id=service.id, action="file")) if has_file else None,
+            blue("🔗 لینک‌های اتصال", ServiceCB(kind="vpn", id=service.id, action="links")) if links else None,
+            blue("📊 مانیتورینگ", ServiceCB(kind="vpn", id=service.id, action="monitor")) if (link or links) else None,
+            green("⚡️ اسپید تست", web_app=speedtest_url) if (speedtest_url and (link or links or (account is not None and account.panel_id))) else None,
+            blue("🏓 پینگ سرور", ServiceCB(kind="vpn", id=service.id, action="pinghost")) if (link or links or (account is not None and account.panel_id)) else None,
+            green(texts.BTN_RENEW, ServiceCB(kind="vpn", id=service.id, action="renew")) if (account is not None and not account.is_test and service.status in ("active", "expired")) else None,
         )
-    if account is not None and not account.is_test and service.status in ("active", "expired"):
-        kb.row(green(texts.BTN_RENEW, ServiceCB(kind="vpn", id=service.id, action="renew")))
+        if btn is not None
+    ]
+    kb.rows(mid_buttons, width=2)
     return kb.back(MenuCB(action="services"), texts.BTN_BACK).markup()
 
 

@@ -108,7 +108,7 @@ async def show_plans(event: Event, app: App, session: AsyncSession, note: str = 
     kb = Kb()
     for p in items:
         mark = "✅ " if p.is_active else "⏸ "
-        label = fit(f"{mark}{p.title} · {money(p.price)}", 34)
+        label = fit(f"{mark}{fit(p.title, 12)} · {p.price:,} ت", 32)
         kb.row(blue(label, RlCB(action="plan", id=p.id)))
     kb.row(green("➕ افزودن پلن جدید", RlCB(action="add")))
     kb.back(RlCB(action="home"))
@@ -238,13 +238,78 @@ async def _show_plan_card(event: Event, app: App, plan: BotLicensePlan, note: st
     markup = (
         Kb()
         .row(
-            blue("⏸ غیرفعال کردن" if plan.is_active else "✅ فعال کردن", RlCB(action="toggle", id=plan.id)),
-            red("🗑 حذف پلن", RlCB(action="del", id=plan.id)),
+            blue("✏️ ویرایش نام", RlCB(action="edit_title", id=plan.id)),
+            blue("📅 ویرایش روز", RlCB(action="edit_days", id=plan.id)),
         )
+        .row(
+            blue("💰 ویرایش قیمت", RlCB(action="edit_price", id=plan.id)),
+            blue("⏸ غیرفعال کردن" if plan.is_active else "✅ فعال کردن", RlCB(action="toggle", id=plan.id)),
+        )
+        .row(red("🗑 حذف پلن", RlCB(action="del", id=plan.id)))
         .back(RlCB(action="plans"))
         .markup()
     )
     await render(event, app, _with_note(note, text), markup)
+
+
+from aiogram.fsm.state import State, StatesGroup
+
+
+class ResellPlanEditForm(StatesGroup):
+    value = State()
+
+
+@router.callback_query(RlCB.filter(F.action.in_({"edit_title", "edit_days", "edit_price"})))
+async def cb_rl_plan_edit(
+    call: CallbackQuery, callback_data: RlCB, app: App, session: AsyncSession, state: FSMContext
+) -> None:
+    plan = await session.get(BotLicensePlan, callback_data.id)
+    if plan is None:
+        await show_plans(call, app, session)
+        return
+    field = callback_data.action.removeprefix("edit_")
+    prompts = {
+        "title": f"✏️ نام جدید پلن را بنویسید (فعلی: <b>{esc(plan.title)}</b>):",
+        "days": f"📅 مدت جدید به روز را وارد کنید (۰ = دائمی، فعلی: <b>{plan.days}</b>):",
+        "price": f"💰 قیمت جدید به تومان را وارد کنید (فعلی: <b>{plan.price:,}</b>):",
+    }
+    await state.set_state(ResellPlanEditForm.value)
+    await state.update_data(rl_edit_pid=plan.id, rl_edit_field=field)
+    await render(call, app, prompts[field], Kb().cancel(RlCB(action="plan", id=plan.id)).markup())
+
+
+@router.message(ResellPlanEditForm.value, F.text, NOT_COMMAND)
+async def msg_rl_plan_edit(message: Message, app: App, session: AsyncSession, state: FSMContext) -> None:
+    data = await state.get_data()
+    pid = int(data.get("rl_edit_pid") or 0)
+    field = str(data.get("rl_edit_field") or "")
+    plan = await session.get(BotLicensePlan, pid)
+    if plan is None:
+        await state.clear()
+        await show_plans(message, app, session)
+        return
+    raw = (message.text or "").strip()
+    if field == "title":
+        title = " ".join(raw.split())
+        if not title or len(title) > 64:
+            await render(message, app, "❗️ نام پلن باید بین ۱ تا ۶۴ کاراکتر باشد.")
+            return
+        plan.title = title
+    elif field == "days":
+        days = parse_int(raw)
+        if days is None or not 0 <= days <= bl.MAX_DAYS:
+            await render(message, app, f"❗️ عدد روز نامعتبر است (۰ تا {bl.MAX_DAYS}).")
+            return
+        plan.days = days
+    elif field == "price":
+        price = parse_int(raw)
+        if price is None or not MIN_PRICE <= price <= MAX_PRICE:
+            await render(message, app, f"❗️ قیمت نامعتبر است (بین {money(MIN_PRICE)} تا {money(MAX_PRICE)}).")
+            return
+        plan.price = price
+    await state.clear()
+    await session.flush()
+    await _show_plan_card(message, app, plan, "✅ پلن با موفقیت ویرایش شد.")
 
 
 @router.callback_query(RlCB.filter(F.action == "plan"))

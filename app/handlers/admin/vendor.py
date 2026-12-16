@@ -284,6 +284,69 @@ async def cb_plan(call: CallbackQuery, callback_data: kb.VdCB, app: App, session
     await show_plan(call, app, session, plan)
 
 
+from aiogram.fsm.state import State, StatesGroup
+
+
+class VendorPlanEditForm(StatesGroup):
+    value = State()
+
+
+@router.callback_query(kb.VdCB.filter(F.action.in_({"plan_edit_title", "plan_edit_days", "plan_edit_price"})))
+async def cb_plan_edit_start(
+    call: CallbackQuery, callback_data: kb.VdCB, app: App, session: AsyncSession, state: FSMContext
+) -> None:
+    if not _allowed(app, call):
+        await _deny(call, app)
+        return
+    plan = await session.get(BotLicensePlan, callback_data.id)
+    if plan is None:
+        await show_plans(call, app, session)
+        return
+    field = callback_data.action.removeprefix("plan_edit_")
+    prompts = {
+        "title": f"✏️ نام جدید پلن را بفرستید (فعلی: <b>{esc(plan.title)}</b>):",
+        "days": f"📅 مدت جدید به روز را بفرستید (۰ = دائمی، فعلی: <b>{plan.days}</b>):",
+        "price": f"💰 قیمت جدید به تومان را بفرستید (فعلی: <b>{plan.price:,}</b>):",
+    }
+    await state.set_state(VendorPlanEditForm.value)
+    await state.update_data(vd_edit_pid=plan.id, vd_edit_field=field)
+    await render(call, app, prompts[field], Kb().cancel(kb.VdCB(action="plan", id=plan.id)).markup())
+
+
+@router.message(VendorPlanEditForm.value, F.text, NOT_COMMAND)
+async def msg_plan_edit_save(message: Message, app: App, session: AsyncSession, state: FSMContext) -> None:
+    data = await state.get_data()
+    pid = int(data.get("vd_edit_pid") or 0)
+    field = str(data.get("vd_edit_field") or "")
+    plan = await session.get(BotLicensePlan, pid)
+    if plan is None:
+        await state.clear()
+        await show_plans(message, app, session)
+        return
+    raw = (message.text or "").strip()
+    if field == "title":
+        title = " ".join(raw.split())
+        if not title or len(title) > 64:
+            await render(message, app, "❗️ نام پلن باید بین ۱ تا ۶۴ کاراکتر باشد.")
+            return
+        plan.title = title
+    elif field == "days":
+        days = parse_int(raw)
+        if days is None or not 0 <= days <= bl.MAX_DAYS:
+            await render(message, app, f"❗️ عدد روز نامعتبر است (۰ تا {bl.MAX_DAYS}).")
+            return
+        plan.days = days
+    elif field == "price":
+        price = parse_int(raw)
+        if price is None or price < 0 or price > 1_000_000_000:
+            await render(message, app, "❗️ قیمت نامعتبر است.")
+            return
+        plan.price = price
+    await state.clear()
+    await session.flush()
+    await show_plan(message, app, session, plan)
+
+
 @router.callback_query(kb.VdCB.filter(F.action == "plan_add"))
 async def cb_plan_add(call: CallbackQuery, app: App, state: FSMContext) -> None:
     if not _allowed(app, call):

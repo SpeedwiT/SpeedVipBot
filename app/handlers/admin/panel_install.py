@@ -101,12 +101,12 @@ async def cb_pi_start(call: CallbackQuery, state: FSMContext, app: App) -> None:
     kb = (
         Kb()
         .row(
-            blue("🛡 مرزبان (Marzban)", PiCB(action="type", arg="marzban")),
-            blue("🚀 پاسارگاد (Pasarguard)", PiCB(action="type", arg="pasarguard")),
+            blue("🛡 Marzban", PiCB(action="type", arg="marzban")),
+            blue("🚀 Pasarguard", PiCB(action="type", arg="pasarguard")),
         )
         .row(
-            blue("⚡️ ثنایی (3x-ui)", PiCB(action="type", arg="xui")),
-            blue("🌟 نوا (Nova-X)", PiCB(action="type", arg="nova")),
+            blue("⚡️ 3x-ui", PiCB(action="type", arg="xui")),
+            blue("🌟 Nova-X", PiCB(action="type", arg="nova")),
         )
         .back(AvPanelCB(action="list"))
         .markup()

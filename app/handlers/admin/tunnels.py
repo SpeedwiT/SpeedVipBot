@@ -96,11 +96,27 @@ async def show_tunnels_home(event: CallbackQuery | Message, app: App, note: str 
         text = f"{note}\n\n{text}"
 
     kb.row(
-        green("➕ نصب تانل بک‌پک (BackPack 🎒)", TnCB(action="add", arg="backpack")),
+        green("➕ نصب تانل", TnCB(action="catalog")),
         blue("🔄 بروزرسانی", TnCB(action="home")),
     )
     kb.back(AvPanelCB(action="list"), "بازگشت به پنل‌ها 🔙")
     await render(event, app, text, kb.markup())
+
+
+@router.callback_query(TnCB.filter(F.action == "catalog"))
+async def cb_tn_catalog(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.clear()
+    kb = Kb()
+    for idx, (key, meta) in enumerate(tm.TUNNEL_CATALOG.items(), 1):
+        kb.row(green(f"{idx}. {meta['title']}", TnCB(action="add", arg=key)))
+    kb.back(TnCB(action="home"))
+    await render(
+        call,
+        app,
+        "➕ <b>نصب تانل</b>\n\n"
+        "هسته تانل مورد نظر را به ترتیب انتخاب کنید تا ربات مراحل را به‌صورت خودکار و لایو انجام دهد:",
+        kb.markup(),
+    )
 
 
 @router.callback_query(TnCB.filter(F.action == "home"))
