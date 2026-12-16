@@ -687,14 +687,18 @@ async function runTest() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ init_data: initData, download_mbps: dl, upload_mbps: ul, ping_ms: ping, jitter_ms: jitter })
     });
-    if (!r.ok) throw new Error('report_failed');
+    if (!r.ok) {
+      let errMsg = 'HTTP ' + r.status;
+      try { const j = await r.json(); if (j && j.error) errMsg += ' (' + j.error + ')'; } catch (_) {}
+      throw new Error(errMsg);
+    }
     setStep('st-send', 'done');
     document.getElementById('statusBadge').textContent = 'تکمیل شد';
     document.getElementById('phaseText').textContent = 'تصویر گزارش با موفقیت در چت ارسال شد';
     if (tg) setTimeout(() => tg.close(), 1100);
   } catch (e) {
     document.getElementById('statusBadge').textContent = 'خطا';
-    document.getElementById('phaseText').textContent = 'خطا در اجرای تست. لطفاً دوباره تلاش کنید.';
+    document.getElementById('phaseText').textContent = 'خطا در اجرای تست: ' + (e && e.message ? e.message : 'لطفاً دوباره تلاش کنید.');
   } finally {
     wave.classList.remove('active');
     btn.disabled = false;

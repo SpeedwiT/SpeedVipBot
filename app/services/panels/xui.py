@@ -483,10 +483,60 @@ class XuiClient(HttpPanelClient):
     ) -> tuple[list[VpnUserInfo], int]:
         q = search.strip().lower()
         seen: dict[str, VpnUserInfo] = {}
+
+        # Modern 3x-ui / Nova-X panels expose a dedicated client registry endpoint
+        if await self._modern():
+            raw_clients: list[Any] = []
+            for method, path in (
+                ("GET", "/panel/api/clients/list"),
+                ("POST", "/panel/api/clients/list"),
+                ("GET", "/panel/api/clients/all"),
+                ("GET", "/panel/api/clients"),
+            ):
+                with contextlib.suppress(PanelError):
+                    payload = await self._obj(method, path, "list clients", missing_ok=True)
+                    if isinstance(payload, list) and payload:
+                        raw_clients = payload
+                        break
+                    if isinstance(payload, dict):
+                        for key in ("clients", "items", "data", "list", "rows"):
+                            val = payload.get(key)
+                            if isinstance(val, list) and val:
+                                raw_clients = val
+                                break
+                        if raw_clients:
+                            break
+            for record in raw_clients:
+                if not isinstance(record, dict):
+                    continue
+                email = str(record.get("email") or record.get("username") or record.get("uuid") or record.get("id") or "").strip()
+                if not email or (q and q not in email.lower()) or email.lower() in seen:
+                    continue
+                used = max(to_int(record.get("usedTraffic"), -1), 0)
+                if used == 0:
+                    used = to_int(record.get("up")) + to_int(record.get("down"))
+                total_bytes = to_int(record.get("totalGB"))
+                exp_ms = to_int(record.get("expiryTime"))
+                exp_dt = from_ms(exp_ms) if exp_ms > 0 else None
+                enabled = bool(record.get("enable", True))
+                status = "active" if enabled else "disabled"
+                if enabled and exp_dt is not None and exp_dt <= datetime.now(timezone.utc):
+                    status = "expired"
+                elif enabled and total_bytes > 0 and used >= total_bytes:
+                    status = "limited"
+                sub_url = await self._sub_url(record.get("subId"))
+                seen[email.lower()] = VpnUserInfo(
+                    username=email,
+                    status=status,
+                    used_bytes=used,
+                    data_limit_bytes=total_bytes or None,
+                    expire_at=exp_dt,
+                    sub_url=sub_url,
+                    panel_ref=str(record.get("subId") or record.get("uuid") or record.get("id") or email),
+                )
+
         for inbound in await self._inbounds():
             protocol = str(inbound.get("protocol") or "").lower()
-            if protocol in NON_CLIENT_PROTOCOLS:
-                continue
             clients = _clients(inbound)
             traffics = {
                 str(cs.get("email") or "").lower(): cs
@@ -524,7 +574,31 @@ class XuiClient(HttpPanelClient):
                     data_limit_bytes=total_bytes or None,
                     expire_at=exp_dt,
                     sub_url=sub_url,
-                    panel_ref=str(_client_key(protocol, client)),
+                    panel_ref=str(_client_key(protocol, client) or email),
+                )
+            # Also include any clientStats entries missing from settings.clients
+            for email_low, cs in traffics.items():
+                if (q and q not in email_low) or email_low in seen:
+                    continue
+                email = str(cs.get("email") or email_low).strip()
+                used = to_int(cs.get("up")) + to_int(cs.get("down"))
+                total_bytes = to_int(cs.get("total"))
+                exp_ms = to_int(cs.get("expiryTime"))
+                exp_dt = from_ms(exp_ms) if exp_ms > 0 else None
+                enabled = bool(cs.get("enable", True))
+                status = "active" if enabled else "disabled"
+                if enabled and exp_dt is not None and exp_dt <= datetime.now(timezone.utc):
+                    status = "expired"
+                elif enabled and total_bytes > 0 and used >= total_bytes:
+                    status = "limited"
+                seen[email_low] = VpnUserInfo(
+                    username=email,
+                    status=status,
+                    used_bytes=used,
+                    data_limit_bytes=total_bytes or None,
+                    expire_at=exp_dt,
+                    sub_url=None,
+                    panel_ref=email,
                 )
         items = sorted(seen.values(), key=lambda u: u.username.lower())
         total = len(items)

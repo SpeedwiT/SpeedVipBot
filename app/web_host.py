@@ -240,9 +240,15 @@ class HostApplication:
                 payload = json.loads(body.decode("utf-8"))
             except Exception:
                 return _json_reply({"ok": False, "error": "invalid_json"}, 400)
-            uid = verify_tg_init_data(str(payload.get("init_data") or ""), self.config.bot_token.get_secret_value())
+            init_data_raw = str(payload.get("init_data") or "")
+            uid = verify_tg_init_data(init_data_raw, self.config.bot_token.get_secret_value())
             if uid is None:
-                return _json_reply({"ok": False, "error": "forbidden"}, 403)
+                logger.warning(
+                    "Speedtest report 403: init_data_len=%d host=%s",
+                    len(init_data_raw),
+                    host or hdrs.get("host", ""),
+                )
+                return _json_reply({"ok": False, "error": "forbidden_init_data"}, 403)
             xff = (hdrs.get("x-forwarded-for") or "").split(",")[0].strip()
             ip = xff or hdrs.get("x-real-ip") or remote
             info: dict[str, str] = {}
