@@ -65,7 +65,10 @@ class ButtonLoadingMiddleware(BaseMiddleware):
 
         loading_msg = None
         with contextlib.suppress(Exception):
-            loading_msg = await bot.send_message(chat_id=chat_id, text=emoji_text, disable_notification=True)
+            loading_msg = await asyncio.wait_for(
+                bot.send_message(chat_id=chat_id, text=emoji_text, disable_notification=True),
+                timeout=0.8,
+            )
         try:
             if loading_msg is not None and LOADING_DELAY > 0:
                 await asyncio.sleep(LOADING_DELAY)

@@ -835,7 +835,7 @@ async def cb_tg_wallet_addr(call: CallbackQuery, app: App, state: FSMContext) ->
 async def msg_tg_wallet_addr(message: Message, app: App, state: FSMContext) -> None:
     from app.services.payments import tg_wallet
 
-    addr = (message.text or "").strip()
+    addr = tg_wallet.normalize_ton_address(message.text)
     if not tg_wallet.is_valid_ton_address(addr):
         await render(
             message,
@@ -846,7 +846,8 @@ async def msg_tg_wallet_addr(message: Message, app: App, state: FSMContext) -> N
         return
     await state.clear()
     await app.settings.set(K.TG_WALLET_ADDRESS, addr)
-    await show_tg_wallet(message, app, "✅ آدرس ولت TON با موفقیت ذخیره شد.")
+    await app.settings.set(K.TG_WALLET_ENABLED, True)
+    await show_tg_wallet(message, app, "✅ آدرس ولت TON ذخیره و فعال شد.")
 
 
 @router.callback_query(kb.PayAdminCB.filter(F.action == "tgw_key"))

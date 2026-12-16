@@ -22,8 +22,17 @@ TON_PRICE_CACHE_KEY = "vipbot:ton_usd_price"
 TON_PRICE_TTL = 180
 
 
-def is_valid_ton_address(addr: str | None) -> bool:
+def normalize_ton_address(addr: str | None) -> str:
     s = (addr or "").strip()
+    if s.startswith("ton://transfer/"):
+        s = s[len("ton://transfer/") :].split("?", 1)[0].strip()
+    if not _TON_RAW_RE.match(s) and ("+" in s or "/" in s):
+        s = s.replace("+", "-").replace("/", "_")
+    return s
+
+
+def is_valid_ton_address(addr: str | None) -> bool:
+    s = normalize_ton_address(addr)
     return bool(_TON_FRIENDLY_RE.match(s) or _TON_RAW_RE.match(s))
 
 

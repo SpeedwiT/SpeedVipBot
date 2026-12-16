@@ -212,10 +212,11 @@ async def cb_tn_add(call: CallbackQuery, callback_data: TnCB, state: FSMContext,
     await state.set_state(TnForm.name)
     await state.update_data(tunnel_type=ttype, order=meta["order"])
     kb = Kb().row(green(f"نام پیشنهادی ({suggested})", TnCB(action="use_name", arg=suggested))).cancel(TnCB(action="home")).markup()
+    icon = meta.get("icon") or ("🌊" if ttype == "kariz" else "🎒")
     await render(
         call,
         app,
-        f"🎒 <b>راه‌اندازی {esc(meta['title'])} — مرحله ۱ از ۸</b>\n\n"
+        f"{icon} <b>راه‌اندازی {esc(meta['title'])} — مرحله ۱ از ۸</b>\n\n"
         "<i>این تانل به‌صورت معکوس (Reverse) کار می‌کند؛ یعنی ربات ابتدا به‌صورت خودکار روی <b>سرور ایران</b> نصب و راه‌اندازی می‌کند و سپس روی <b>سرور خارج</b> متصل می‌شود.</i>\n\n"
         "یک نام انگلیسی برای تانل بفرستید (مثال: <code>iran1</code>):",
         kb,

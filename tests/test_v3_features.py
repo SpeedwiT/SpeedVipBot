@@ -773,6 +773,14 @@ async def test_telegram_wallet_ton_payment_and_admin_notice(app, tg, session, mo
     await admin_tg.send("/start")
     await admin_tg.click_data(TnCB(action="catalog").pack())
     assert any("Kariz" in lbl for lbl in admin_tg.screen().labels())
+
+    # Verify Nova huge expiryTime guard & TON address normalization
+    from app.services.panels._common import from_ms, from_unix
+
+    assert from_ms(334350720000000) is None
+    assert from_unix(334350720000000) is None
+    assert tg_wallet.is_valid_ton_address("ton://transfer/UQBvW8Z5huBkMJYdnfAEM5JqTNkuWX3diqYENkWsIL0XggGG?amount=1") is True
+    assert tg_wallet.is_valid_ton_address("UQBvW8Z5huBkMJYdnfAEM5JqTNkuWX3diqYENkWsIL0X+gGG") is True
     kariz_req = tm.start_tunnel_op(
         app,
         "install",

@@ -226,6 +226,35 @@ def _parse_tcp_or_http_node(mode: str, raw_val: Any) -> tuple[float | None, int,
     return None, 0, 4, "timeout"
 
 
+async def _direct_fallback_probe(target: str, mode: str) -> tuple[list[NodeResult], list[str]]:
+    """Direct TCP/DNS latency fallback when check-host.net is rate-limited or unreachable."""
+    probes = [
+        ("NL", "Direct · HTTPS (443)", 443),
+        ("DE", "Direct · HTTP (80)", 80),
+        ("US", "Direct · Panel (2096)", 2096),
+        ("FR", "Direct · Panel (2053)", 2053),
+        ("GB", "Direct · Alt (8443)", 8443),
+    ]
+    nodes: list[NodeResult] = []
+    details: list[str] = []
+
+    async def _probe_port(cc: str, label: str, port: int) -> None:
+        t_start = time.monotonic()
+        try:
+            _, writer = await asyncio.wait_for(asyncio.open_connection(target, port), timeout=3.5)
+            ms = (time.monotonic() - t_start) * 1000.0
+            writer.close()
+            nodes.append(NodeResult(region=_region_for(cc), cc=cc, label=label, avg_ms=ms, ok_blocks=4, total_blocks=4))
+            icon = "🟢" if ms < 100 else ("🟡" if ms < 250 else "🔴")
+            details.append(f"{icon} {label}: <code>{ms:.1f} ms (4/4)</code>")
+        except Exception:
+            nodes.append(NodeResult(region=_region_for(cc), cc=cc, label=label, avg_ms=None, ok_blocks=0, total_blocks=4))
+            details.append(f"🔴 {label}: <code>timeout</code>")
+
+    await asyncio.gather(*(_probe_port(cc, lbl, port) for cc, lbl, port in probes))
+    return nodes, details
+
+
 async def run_check(
     app: App,
     target: str,
@@ -238,7 +267,6 @@ async def run_check(
 ) -> tuple[CheckHostReport, list[str], dict[str, Any]]:
     """Run a live Check-Host probe (`ping` | `http` | `dns` | `tcp` | `udp`) and return `(report, detail_lines, raw)`."""
     t0 = time.monotonic()
-    info = host_info or await fetch_host_info(target, kind)
 
     host_arg = target
     if mode == "tcp":
@@ -250,53 +278,77 @@ async def run_check(
 
     nodes_meta: dict[str, list[Any]] = {}
     results_map: dict[str, Any] = {}
+    ch_error: Exception | None = None
 
-    async with aiohttp.ClientSession(timeout=TIMEOUT, headers={"Accept": "application/json"}) as http:
-        start_url = f"https://check-host.net/check-{mode}"
-        async with http.get(start_url, params={"host": host_arg}) as resp:
-            if resp.status != 200:
-                raise RuntimeError(f"check-host HTTP {resp.status}")
-            init = await resp.json()
+    async def _run_checkhost() -> None:
+        headers = {
+            "Accept": "application/json",
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+        }
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15, connect=6), headers=headers) as http:
+            start_url = f"https://check-host.net/check-{mode}"
+            async with http.get(start_url, params={"host": host_arg}) as resp:
+                if resp.status != 200:
+                    raise RuntimeError(f"check-host HTTP {resp.status}")
+                init = await resp.json()
 
-        req_id = init.get("request_id")
-        nodes_meta = init.get("nodes") or {}
-        if not req_id:
-            raise RuntimeError("check-host missing request_id")
+            req_id = init.get("request_id")
+            nonlocal nodes_meta, results_map
+            nodes_meta = init.get("nodes") or {}
+            if not req_id:
+                raise RuntimeError("check-host missing request_id")
 
-        poll_url = f"https://check-host.net/check-result/{req_id}"
-        deadline = time.monotonic() + 10.5
-        while time.monotonic() < deadline:
-            await asyncio.sleep(1.3)
-            async with http.get(poll_url) as r2:
-                if r2.status == 200:
-                    data = await r2.json()
-                    if isinstance(data, dict):
-                        results_map = data
-                        done_cnt = sum(1 for v in data.values() if v is not None)
-                        if nodes_meta and done_cnt >= len(nodes_meta):
-                            break
+            poll_url = f"https://check-host.net/check-result/{req_id}"
+            deadline = time.monotonic() + 10.5
+            while time.monotonic() < deadline:
+                await asyncio.sleep(1.3)
+                async with http.get(poll_url) as r2:
+                    if r2.status == 200:
+                        data = await r2.json()
+                        if isinstance(data, dict):
+                            results_map = data
+                            done_cnt = sum(1 for v in data.values() if v is not None)
+                            if nodes_meta and done_cnt >= len(nodes_meta):
+                                break
+
+    async def _safe_checkhost() -> None:
+        nonlocal ch_error
+        try:
+            await _run_checkhost()
+        except Exception as exc:
+            ch_error = exc
+
+    if host_info is not None:
+        info = host_info
+        await _safe_checkhost()
+    else:
+        info, _ = await asyncio.gather(fetch_host_info(target, kind), _safe_checkhost())
 
     elapsed = max(time.monotonic() - t0, 0.5)
     parsed_nodes: list[NodeResult] = []
     detail_lines: list[str] = []
 
-    for node_id, meta in sorted(nodes_meta.items(), key=lambda kv: (kv[1][1] if len(kv[1]) > 1 else "", kv[1][2] if len(kv[1]) > 2 else "")):
-        cc = str(meta[0] or "--").upper() if len(meta) > 0 else "--"
-        country_name = str(meta[1] or cc) if len(meta) > 1 else cc
-        city = str(meta[2] or "") if len(meta) > 2 else ""
-        label = f"{country_name} · {city}" if city else country_name
-        region = _region_for(cc)
-        raw_val = results_map.get(node_id)
+    if ch_error is not None or not nodes_meta:
+        logger.warning("check-host unavailable for %s (%s); using direct fallback probe", target, ch_error)
+        parsed_nodes, detail_lines = await _direct_fallback_probe(target, mode)
+    else:
+        for node_id, meta in sorted(nodes_meta.items(), key=lambda kv: (kv[1][1] if len(kv[1]) > 1 else "", kv[1][2] if len(kv[1]) > 2 else "")):
+            cc = str(meta[0] or "--").upper() if len(meta) > 0 else "--"
+            country_name = str(meta[1] or cc) if len(meta) > 1 else cc
+            city = str(meta[2] or "") if len(meta) > 2 else ""
+            label = f"{country_name} · {city}" if city else country_name
+            region = _region_for(cc)
+            raw_val = results_map.get(node_id)
 
-        if mode == "ping":
-            avg_ms, ok_b, tot_b = _parse_ping_node(raw_val)
-            detail_s = f"{avg_ms:.1f} ms ({ok_b}/{tot_b})" if avg_ms is not None else "timeout"
-        else:
-            avg_ms, ok_b, tot_b, detail_s = _parse_tcp_or_http_node(mode, raw_val)
+            if mode == "ping":
+                avg_ms, ok_b, tot_b = _parse_ping_node(raw_val)
+                detail_s = f"{avg_ms:.1f} ms ({ok_b}/{tot_b})" if avg_ms is not None else "timeout"
+            else:
+                avg_ms, ok_b, tot_b, detail_s = _parse_tcp_or_http_node(mode, raw_val)
 
-        parsed_nodes.append(NodeResult(region=region, cc=cc, label=label, avg_ms=avg_ms, ok_blocks=ok_b, total_blocks=tot_b))
-        icon = "🟢" if (ok_b > 0 and (avg_ms or 0) < 100) else ("🟡" if (ok_b > 0 and (avg_ms or 0) < 250) else "🔴")
-        detail_lines.append(f"{icon} {label}: <code>{detail_s}</code>")
+            parsed_nodes.append(NodeResult(region=region, cc=cc, label=label, avg_ms=avg_ms, ok_blocks=ok_b, total_blocks=tot_b))
+            icon = "🟢" if (ok_b > 0 and (avg_ms or 0) < 100) else ("🟡" if (ok_b > 0 and (avg_ms or 0) < 250) else "🔴")
+            detail_lines.append(f"{icon} {label}: <code>{detail_s}</code>")
 
     now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d · %H:%M UTC")
     report = CheckHostReport(

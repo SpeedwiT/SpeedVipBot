@@ -104,6 +104,17 @@ def to_ms(value: datetime | None) -> int:
     return 0 if value is None else int(to_utc(value).timestamp() * 1000)
 
 
+def _safe_fromtimestamp(seconds: float) -> datetime | None:
+    # Python datetime supports years 1..9999 (~253402300799 unix seconds).
+    # Panels like Nova/3x-ui can store huge expiry timestamps (e.g. 999999+ days).
+    if seconds <= 0 or seconds >= 253402300799:
+        return None
+    try:
+        return datetime.fromtimestamp(seconds, UTC)
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
 def from_unix(value: Any) -> datetime | None:
     """Unix seconds (0 / None / negative = never) -> aware UTC datetime."""
     try:
@@ -114,7 +125,7 @@ def from_unix(value: Any) -> datetime | None:
         return None
     if number > 1e11:  # milliseconds slipped in
         number /= 1000
-    return datetime.fromtimestamp(number, UTC)
+    return _safe_fromtimestamp(number)
 
 
 def from_ms(value: Any) -> datetime | None:
@@ -122,7 +133,7 @@ def from_ms(value: Any) -> datetime | None:
         number = float(value)
     except (TypeError, ValueError):
         return None
-    return None if number <= 0 else datetime.fromtimestamp(number / 1000, UTC)
+    return _safe_fromtimestamp(number / 1000)
 
 
 def parse_datetime(value: Any) -> datetime | None:

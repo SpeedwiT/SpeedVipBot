@@ -350,6 +350,8 @@ async def startup_host(config: Settings | None = None, *, sync_webhook: bool = T
     bot = create_bot(app)
     dp = create_dispatcher(app, runtime.storage)
 
+    import asyncio as _asyncio
+
     username = ""
     try:
         me = await bot.get_me()
@@ -360,15 +362,19 @@ async def startup_host(config: Settings | None = None, *, sync_webhook: bool = T
             with contextlib.suppress(Exception):
                 if (await app.settings.get(_K.BOT_USERNAME)) != username:
                     await app.settings.set(_K.BOT_USERNAME, username)
+    except Exception:
+        logger.warning("Startup metadata fetch incomplete; HTTP host will still serve requests", exc_info=True)
+
+    host_app = HostApplication(config=cfg, runtime=runtime, app=app, bot=bot, dp=dp, vendor_bot=username)
+
+    async def _post_startup() -> None:
         with contextlib.suppress(Exception):
             await bl.auto_activate(app, username)
         with contextlib.suppress(Exception):
             await set_commands(bot, app)
-    except Exception:
-        logger.warning("Startup metadata/webhook setup incomplete; HTTP host will still serve requests", exc_info=True)
+        if sync_webhook and cfg.webhook_base_url:
+            with contextlib.suppress(Exception):
+                await host_app.sync_webhook()
 
-    host_app = HostApplication(config=cfg, runtime=runtime, app=app, bot=bot, dp=dp, vendor_bot=username)
-    if sync_webhook and cfg.webhook_base_url:
-        with contextlib.suppress(Exception):
-            await host_app.sync_webhook()
+    _asyncio.create_task(_post_startup())
     return host_app

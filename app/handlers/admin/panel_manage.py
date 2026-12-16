@@ -72,6 +72,29 @@ def _resolve_uref(uref: str) -> str:
     return _USER_REF_CACHE.get(uref, uref)
 
 
+async def _uref_save_many(app: App, usernames: list[str]) -> dict[str, str]:
+    mapping = {u: _uref(u) for u in usernames}
+    if mapping and getattr(app, "redis", None) is not None:
+        with contextlib.suppress(Exception):
+            for uname, key in mapping.items():
+                await app.redis.set(f"pm:uref:{key}", uname, ex=7 * 86400)
+    return mapping
+
+
+async def _resolve_uref_async(app: App, uref: str) -> str:
+    cached = _USER_REF_CACHE.get(uref)
+    if cached:
+        return cached
+    if getattr(app, "redis", None) is not None:
+        with contextlib.suppress(Exception):
+            raw = await app.redis.get(f"pm:uref:{uref}")
+            if raw:
+                val = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+                _USER_REF_CACHE[uref] = val
+                return val
+    return uref
+
+
 class PmInboundForm(StatesGroup):
     protocol = State()
     network = State()
@@ -533,37 +556,53 @@ async def _show_panel_users(
     try:
         client = panels.get_client(panel, app)
         users, total = await client.list_users(offset=offset, limit=USERS_PAGE, search=search)
-    except PanelError as exc:
+    except Exception as exc:
+        logger.warning("Panel #%s list_users failed: %s", panel_id, exc)
         kb.back(PmCB(action="home", panel_id=panel_id))
         await render(event, app, f"❗️ خطا در دریافت کاربران پنل:\n<code>{esc(fit(str(exc), 200))}</code>", kb.markup())
         return
 
     if users:
+        uref_map = await _uref_save_many(app, [u.username for u in users])
         q_note = f" · جستجو: <code>{esc(search)}</code>" if search else ""
-        lines = [f"👥 <b>کاربران پنل {esc(panel.name)}</b> (مجموع: {total:,}{q_note})\n"]
+        status_lbl = {"active": "✅ فعال", "disabled": "⏸ غیرفعال", "expired": "⌛️ منقضی", "limited": "🚫 تمام‌شده"}
+        rows_html = [
+            f"👥 <b>کاربران پنل {esc(panel.name)}</b> (مجموع: {total:,}{q_note})\n",
+            "<table>",
+            "<tr><th>کاربر</th><th>وضعیت</th><th>مصرف / حجم</th></tr>",
+        ]
+        user_btns = []
         for u in users:
             em = {"active": "✅", "disabled": "⏸", "expired": "⌛️", "limited": "🚫"}.get(u.status, "•")
+            st = status_lbl.get(u.status, esc(u.status))
             used_gb = u.used_bytes / GIB
             lim = f"{u.data_limit_bytes / GIB:.1f}G" if u.data_limit_bytes else "∞"
-            lines.append(f"{em} <code>{esc(u.username)}</code> — {used_gb:.2f} / {lim}")
-            kb.row(
+            rows_html.append(
+                f"<tr><td><code>{esc(fit(u.username, 18))}</code></td>"
+                f"<td>{st}</td>"
+                f"<td>{used_gb:.2f} / {lim}</td></tr>"
+            )
+            user_btns.append(
                 blue(
-                    fit(f"{em} {u.username}", 28),
-                    PmUserPickCB(action="view", panel_id=panel_id, uref=_uref(u.username)),
+                    fit(f"{em} {u.username}", 20),
+                    PmUserPickCB(action="view", panel_id=panel_id, uref=uref_map[u.username]),
                 )
             )
-        text = "\n".join(lines)
+        rows_html.append("</table>")
+        kb.rows(user_btns, width=2)
+        text = "\n".join(rows_html)
     else:
         text = f"👥 <b>کاربران پنل {esc(panel.name)}</b>\n\nکاربری یافت نشد."
 
     if note:
         text = f"{note}\n\n{text}"
 
+    safe_search = search.replace(":", " ")[:30]
     nav = []
     if page > 0:
-        nav.append(blue("⬅️ قبلی", PmCB(action="users", panel_id=panel_id, arg=search[:30], page=page - 1)))
+        nav.append(blue("⬅️ قبلی", PmCB(action="users", panel_id=panel_id, arg=safe_search, page=page - 1)))
     if offset + len(users) < total:
-        nav.append(blue("بعدی ➡️", PmCB(action="users", panel_id=panel_id, arg=search[:30], page=page + 1)))
+        nav.append(blue("بعدی ➡️", PmCB(action="users", panel_id=panel_id, arg=safe_search, page=page + 1)))
     if nav:
         kb.row(*nav)
     kb.row(
@@ -632,7 +671,8 @@ async def _show_panel_user_detail(
     kb = Kb()
     if u.sub_url:
         kb.row(blue("📋 کپی لینک اشتراک", copy_text=u.sub_url))
-    uref = _uref(username)
+    uref_map = await _uref_save_many(app, [username])
+    uref = uref_map[username]
     is_active = u.status == "active"
     kb.row(
         red("⏸ غیرفعال‌سازی", PmUserPickCB(action="disable", panel_id=panel_id, uref=uref))
@@ -654,7 +694,8 @@ async def cb_pm_user_view(
     call: CallbackQuery, callback_data: PmUserPickCB, state: FSMContext, app: App, session: AsyncSession
 ) -> None:
     await state.clear()
-    await _show_panel_user_detail(call, app, session, callback_data.panel_id, _resolve_uref(callback_data.uref))
+    uname = await _resolve_uref_async(app, callback_data.uref)
+    await _show_panel_user_detail(call, app, session, callback_data.panel_id, uname)
 
 
 @router.callback_query(PmUserPickCB.filter(F.action.in_({"enable", "disable"})))
@@ -664,7 +705,7 @@ async def cb_pm_user_toggle(
     panel = await session.get(Panel, callback_data.panel_id)
     if panel is None:
         return
-    uname = _resolve_uref(callback_data.uref)
+    uname = await _resolve_uref_async(app, callback_data.uref)
     enable = callback_data.action == "enable"
     try:
         await panels.get_client(panel, app).set_user_enabled(uname, enable)
@@ -683,7 +724,7 @@ async def cb_pm_user_reset(
     panel = await session.get(Panel, callback_data.panel_id)
     if panel is None:
         return
-    uname = _resolve_uref(callback_data.uref)
+    uname = await _resolve_uref_async(app, callback_data.uref)
     try:
         await panels.get_client(panel, app).reset_user_traffic(uname)
     except PanelError as exc:
@@ -699,7 +740,7 @@ async def cb_pm_user_renew30(
     panel = await session.get(Panel, callback_data.panel_id)
     if panel is None:
         return
-    uname = _resolve_uref(callback_data.uref)
+    uname = await _resolve_uref_async(app, callback_data.uref)
     try:
         client = panels.get_client(panel, app)
         cur = await client.get_user(uname)
@@ -721,7 +762,7 @@ async def cb_pm_user_renew30(
 async def cb_pm_user_renew_custom(
     call: CallbackQuery, callback_data: PmUserPickCB, state: FSMContext, app: App
 ) -> None:
-    uname = _resolve_uref(callback_data.uref)
+    uname = await _resolve_uref_async(app, callback_data.uref)
     await state.set_state(PmUserForm.renew_custom)
     await state.update_data(panel_id=callback_data.panel_id, username=uname)
     await render(
@@ -767,7 +808,7 @@ async def msg_pm_user_renew_custom(
 
 @router.callback_query(PmUserPickCB.filter(F.action == "del"))
 async def cb_pm_user_del_ask(call: CallbackQuery, callback_data: PmUserPickCB, app: App) -> None:
-    uname = _resolve_uref(callback_data.uref)
+    uname = await _resolve_uref_async(app, callback_data.uref)
     kb = (
         Kb()
         .row(
@@ -786,7 +827,7 @@ async def cb_pm_user_del_ok(
     panel = await session.get(Panel, callback_data.panel_id)
     if panel is None:
         return
-    uname = _resolve_uref(callback_data.uref)
+    uname = await _resolve_uref_async(app, callback_data.uref)
     try:
         await panels.get_client(panel, app).delete_user(uname)
     except PanelError as exc:
