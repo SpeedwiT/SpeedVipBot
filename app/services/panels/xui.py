@@ -487,7 +487,7 @@ class XuiClient(HttpPanelClient):
             protocol = str(inbound.get("protocol") or "").lower()
             if protocol in NON_CLIENT_PROTOCOLS:
                 continue
-            clients = _json_obj(inbound.get("settings")).get("clients") or []
+            clients = _clients(inbound)
             traffics = {
                 str(cs.get("email") or "").lower(): cs
                 for cs in (inbound.get("clientStats") or [])

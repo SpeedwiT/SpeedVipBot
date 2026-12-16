@@ -802,6 +802,106 @@ async def test_telegram_wallet_ton_payment_and_admin_notice(app, tg, session, mo
     assert kariz_req.startswith("tn-")
 
 
+async def test_nova_panel_users_search_and_cancel(app, tg, session, monkeypatch):
+    import json
+    from app.db.models import Panel
+    from app.handlers.admin.panel_manage import PmCB, PmUserPickCB
+    from app.services.panels.nova import NovaClient
+
+    await make_user(session, ADMIN_ID, balance=0)
+    panel = Panel(
+        name="NovaTest",
+        type="nova",
+        base_url="https://nova.example.com:2053",
+        username="admin",
+        password_enc="secret",
+        options={},
+        is_active=True,
+    )
+    session.add(panel)
+    await session.commit()
+
+    sample_inbounds = [
+        {
+            "id": 2,
+            "remark": "vless1",
+            "protocol": "vless",
+            "port": 9090,
+            "enable": True,
+            "settings": json.dumps(
+                {
+                    "clients": [
+                        {
+                            "id": "11111111-1111-1111-1111-111111111111",
+                            "email": "vless1speedit",
+                            "enable": True,
+                            "totalGB": 10 * 1024**3,
+                            "expiryTime": 334350720000000,  # huge Nova expiryTime
+                            "subId": "sub1",
+                        },
+                        {
+                            "id": "22222222-2222-2222-2222-222222222222",
+                            "email": "user:with:colons",
+                            "enable": True,
+                            "totalGB": 0,
+                            "expiryTime": 0,
+                        },
+                    ]
+                }
+            ),
+            "clientStats": [
+                {"email": "vless1speedit", "up": 1024**3, "down": 2 * 1024**3, "total": 10 * 1024**3, "expiryTime": 0}
+            ],
+        },
+        {
+            "id": 4,
+            "remark": "wg1",
+            "protocol": "wireguard",
+            "port": 51820,
+            "enable": True,
+            "settings": json.dumps({"peers": []}),
+        },
+    ]
+
+    async def fake_inbounds(self):
+        return sample_inbounds
+
+    async def fake_sub_base(self):
+        return "https://nova.example.com:2096/sub"
+
+    monkeypatch.setattr(NovaClient, "_inbounds", fake_inbounds)
+    monkeypatch.setattr(NovaClient, "_sub_base", fake_sub_base)
+
+    admin_tg = tg.as_user(ADMIN_ID, first_name="Boss", username="boss")
+    await admin_tg.send("/start")
+
+    # 1. Click "کاربران پنل"
+    await admin_tg.click_data(PmCB(action="users", panel_id=panel.id).pack())
+    scr = admin_tg.screen()
+    assert "vless1speedit" in (scr.text or "")
+    assert "<table>" in (scr.rich_html or "")
+
+    # 2. Click "🔍 جستجو" then "❌ لغو" -> returns cleanly to users list
+    await admin_tg.click_data(PmCB(action="u_search", panel_id=panel.id).pack())
+    assert "نام کاربری" in (admin_tg.screen().text or "")
+    await admin_tg.click("لغو")
+    assert "vless1speedit" in (admin_tg.screen().text or "")
+
+    # 3. Search for "colons"
+    await admin_tg.click_data(PmCB(action="u_search", panel_id=panel.id).pack())
+    await admin_tg.send("colons")
+    assert "user:with:colons" in (admin_tg.screen().text or "")
+
+    # 4. Click user button (including colon username via Redis uref)
+    await admin_tg.click("user:with:colons")
+    assert "user:with:colons" in (admin_tg.screen().text or "")
+
+    # 5. All inbounds including wireguard show when include_all=True
+    inbs = await NovaClient(panel, app).list_inbounds(include_all=True)
+    assert {i.protocol for i in inbs} == {"vless", "wireguard"}
+
+
+
 
 
 
