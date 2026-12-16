@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import fnmatch
 import json
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -57,6 +58,18 @@ class DbRedis:
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._session_factory = session_factory
         self._lock = asyncio.Lock()
+        self._l1: dict[str, tuple[float, bytes | None]] = {}
+
+    def _l1_get(self, key: str) -> tuple[bool, bytes | None]:
+        entry = self._l1.get(key)
+        if entry is not None and (time.monotonic() - entry[0]) < 2.0:
+            return True, entry[1]
+        return False, None
+
+    def _l1_set(self, key: str, val: bytes | None) -> None:
+        if len(self._l1) > 2048:
+            self._l1.clear()
+        self._l1[key] = (time.monotonic(), val)
 
     async def ping(self) -> bool:
         async with self._session_factory() as session:
@@ -73,16 +86,23 @@ class DbRedis:
 
     async def get(self, key: str | bytes) -> bytes | None:
         k = _to_str(key)
+        hit, cached = self._l1_get(k)
+        if hit:
+            return cached
         now = _utcnow()
         async with self._session_factory() as session:
             row = await session.get(KvEntry, k)
             if row is None:
+                self._l1_set(k, None)
                 return None
             if _is_expired(row.expires_at, now):
                 await session.delete(row)
                 await session.commit()
+                self._l1_set(k, None)
                 return None
-            return row.value.encode("utf-8")
+            val = row.value.encode("utf-8")
+            self._l1_set(k, val)
+            return val
 
     async def set(
         self,
@@ -124,12 +144,15 @@ class DbRedis:
                 await session.commit()
                 if nx and getattr(res, "rowcount", 1) == 0:
                     return None
+                self._l1_set(k, raw.encode("utf-8"))
                 return True
 
     async def delete(self, *keys: str | bytes) -> int:
         if not keys:
             return 0
         str_keys = [_to_str(k) for k in keys]
+        for k in str_keys:
+            self._l1.pop(k, None)
         async with self._lock:
             async with self._session_factory() as session:
                 res = await session.execute(delete(KvEntry).where(KvEntry.key.in_(str_keys)))

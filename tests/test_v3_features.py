@@ -930,7 +930,7 @@ async def test_nova_panel_users_search_and_cancel(app, tg, session, monkeypatch)
     assert {"modern_user1", "vless1speedit", "user:with:colons", "wg_peer1", "ovpn_ali"} == {u.username for u in all_users}
 
 
-async def test_speedtest_report_endpoint_e2e(app, tg, monkeypatch):
+async def test_speedtest_report_endpoint_e2e(app, tg, session, monkeypatch):
     import hashlib
     import hmac
     import json
@@ -970,6 +970,27 @@ async def test_speedtest_report_endpoint_e2e(app, tg, monkeypatch):
     user_tg = tg.as_user(tg.user_id, first_name="Tester", username="tester")
     await user_tg.send("/start st_72_42_2230_540")
     assert "7.2 Mbps" in (user_tg.screen().text or "")
+
+    # Verify tutorial per-button edit & delete
+    from app.db.models import Tutorial
+    from app.keyboards.support import AtuCB
+
+    await make_user(session, ADMIN_ID, balance=0)
+
+    tut = Tutorial(title="Guide1", text="Hello", buttons=[{"label": "Btn1", "target": "vpn", "color": "blue"}, {"label": "Btn2", "target": "wallet", "color": "green"}], is_active=True)
+    session.add(tut)
+    await session.commit()
+
+    adm = tg.as_user(ADMIN_ID, first_name="Boss", username="boss")
+    await adm.send("/start")
+    await adm.click_data(AtuCB(action="btnedit", id=tut.id).pack())
+    assert any("Btn1" in l for l in adm.screen().labels())
+    await adm.click_data(AtuCB(action="btn_one", id=0).pack())
+    await adm.click_data(AtuCB(action="btn_e_lbl", id=0).pack())
+    await adm.send("Btn1Updated")
+    assert any("Btn1Updated" in l for l in adm.screen().labels())
+    await adm.click_data(AtuCB(action="btn_del", id=1).pack())
+    assert not any("Btn2" in l for l in adm.screen().labels())
 
 
 

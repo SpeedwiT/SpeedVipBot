@@ -695,7 +695,7 @@ async function runTest() {
     document.getElementById('phaseText').textContent = 'در حال ساخت و ارسال گزارش تصویری...';
     const botParam = new URLSearchParams(location.search).get('bot') || '';
     if (botParam && tg && tg.openTelegramLink) {
-      const stArg = 'st_' + Math.round(dl * 10) + '_' + Math.round(ul * 10) + '_' + Math.round(ping * 10) + '_' + Math.round(jit * 10);
+      const stArg = 'st_' + Math.round(dl * 10) + '_' + Math.round(ul * 10) + '_' + Math.round(ping * 10) + '_' + Math.round(jitter * 10);
       setStep('st-send', 'done');
       document.getElementById('statusBadge').textContent = 'تکمیل شد';
       document.getElementById('phaseText').textContent = 'تصویر گزارش در حال ارسال در چت است';

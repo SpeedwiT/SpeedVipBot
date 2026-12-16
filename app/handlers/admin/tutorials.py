@@ -32,7 +32,7 @@ from app.ui import glass_buttons as gb
 from app.ui.buttons import Kb, blue, green, red
 from app.ui.screen import render
 from app.utils.jalali import jdate
-from app.utils.text import esc
+from app.utils.text import esc, fit
 
 router = Router(name="admin.tutorials")
 router.message.filter(IsAdmin())
@@ -298,6 +298,11 @@ async def show_builder(event: Message | CallbackQuery, state: FSMContext, app: A
     else:
         lines = texts.TUT_NO_BUTTONS
     builder = Kb()
+    for idx, b in enumerate(buttons):
+        builder.row(
+            blue(f"✏️ {fit(b['label'], 20)}", AtuCB(action="btn_one", id=idx)),
+            red("🗑", AtuCB(action="btn_del", id=idx)),
+        )
     if len(buttons) < gb.MAX_BUTTONS:
         builder.row(green(texts.TUT_BTN_ADD, AtuCB(action="btnadd")))
     if buttons:
@@ -336,8 +341,89 @@ async def cb_btn_add(call: CallbackQuery, app: App, state: FSMContext) -> None:
     if len(_tu_buttons(await state.get_data())) >= gb.MAX_BUTTONS:
         await call.answer(texts.TUT_MAX_BUTTONS, show_alert=True)
         return
+    await state.update_data(tu_edit_idx=None)
     await state.set_state(AdminTutorialForm.button_label)
     await render(call, app, texts.TUT_ASK_LABEL, Kb().back(AtuCB(action="builder")).markup())
+
+
+@router.callback_query(AtuCB.filter(F.action == "btn_del"))
+async def cb_btn_del_one(call: CallbackQuery, callback_data: AtuCB, app: App, state: FSMContext) -> None:
+    data = await state.get_data()
+    buttons = _tu_buttons(data)
+    idx = callback_data.id
+    if 0 <= idx < len(buttons):
+        removed = buttons.pop(idx)
+        await state.update_data(tu_buttons=buttons, tu_edit_idx=None)
+        await call.answer(f"🗑 کلید «{removed['label']}» حذف شد.")
+    await show_builder(call, app=app, state=state)
+
+
+@router.callback_query(AtuCB.filter(F.action == "btn_one"))
+async def cb_btn_one(call: CallbackQuery, callback_data: AtuCB, app: App, state: FSMContext) -> None:
+    data = await state.get_data()
+    buttons = _tu_buttons(data)
+    idx = callback_data.id
+    if not (0 <= idx < len(buttons)):
+        await show_builder(call, app=app, state=state)
+        return
+    b = buttons[idx]
+    await state.update_data(tu_edit_idx=idx)
+    kb_one = (
+        Kb()
+        .row(
+            blue("✏️ ویرایش متن", AtuCB(action="btn_e_lbl", id=idx)),
+            blue("🎨 تغییر رنگ", AtuCB(action="btn_e_col", id=idx)),
+        )
+        .row(
+            blue("🔗 تغییر مقصد", AtuCB(action="btn_e_tgt", id=idx)),
+            red("🗑 حذف این کلید", AtuCB(action="btn_del", id=idx)),
+        )
+        .back(AtuCB(action="builder"))
+        .markup()
+    )
+    await render(
+        call,
+        app,
+        f"🔘 <b>مدیریت کلید شیشه‌ای:</b> {esc(b['label'])}\n• مقصد فعلی: <code>{esc(gb.target_label(b))}</code>",
+        kb_one,
+    )
+
+
+@router.callback_query(AtuCB.filter(F.action == "btn_e_lbl"))
+async def cb_btn_edit_label(call: CallbackQuery, callback_data: AtuCB, app: App, state: FSMContext) -> None:
+    await state.update_data(tu_edit_idx=callback_data.id, tu_edit_field="label")
+    await state.set_state(AdminTutorialForm.button_label)
+    await render(call, app, texts.TUT_ASK_LABEL, Kb().back(AtuCB(action="btn_one", id=callback_data.id)).markup())
+
+
+@router.callback_query(AtuCB.filter(F.action == "btn_e_col"))
+async def cb_btn_edit_color(call: CallbackQuery, callback_data: AtuCB, app: App, state: FSMContext) -> None:
+    data = await state.get_data()
+    buttons = _tu_buttons(data)
+    idx = callback_data.id
+    if not (0 <= idx < len(buttons)):
+        await show_builder(call, app=app, state=state)
+        return
+    await state.update_data(tu_edit_idx=idx, tu_edit_field="color")
+    picker = Kb().row(
+        blue(texts.TUT_COLOR_BLUE, AtuCB(action="btncolor", arg="blue")),
+        green(texts.TUT_COLOR_GREEN, AtuCB(action="btncolor", arg="green")),
+        red(texts.TUT_COLOR_RED, AtuCB(action="btncolor", arg="red")),
+    )
+    picker.back(AtuCB(action="btn_one", id=idx))
+    await render(call, app, texts.TUT_ASK_COLOR.format(label=esc(buttons[idx]["label"])), picker.markup())
+
+
+@router.callback_query(AtuCB.filter(F.action == "btn_e_tgt"))
+async def cb_btn_edit_target(call: CallbackQuery, callback_data: AtuCB, app: App, state: FSMContext) -> None:
+    data = await state.get_data()
+    buttons = _tu_buttons(data)
+    idx = callback_data.id
+    if not (0 <= idx < len(buttons)):
+        await show_builder(call, app=app, state=state)
+        return
+    await state.update_data(tu_edit_idx=idx, tu_edit_field="target")
+    await _show_target(call, app, state, buttons[idx]["label"])
 
 
 @router.message(AdminTutorialForm.button_label, F.text, NOT_COMMAND)
@@ -346,6 +432,16 @@ async def msg_btn_label(message: Message, app: App, state: FSMContext) -> None:
     if not label or len(label) > 64:
         await message.answer(texts.TUT_LABEL_BAD)
         return
+    data = await state.get_data()
+    edit_idx = data.get("tu_edit_idx")
+    if edit_idx is not None and data.get("tu_edit_field") == "label":
+        buttons = _tu_buttons(data)
+        if 0 <= int(edit_idx) < len(buttons):
+            buttons[int(edit_idx)]["label"] = label
+            await state.update_data(tu_buttons=buttons, tu_edit_idx=None, tu_edit_field=None)
+            await state.set_state(None)
+            await show_builder(message, app=app, state=state)
+            return
     await state.update_data(tu_label=label)
     await state.set_state(None)
     picker = Kb().row(
@@ -370,8 +466,17 @@ async def _show_target(event: Message | CallbackQuery, app: App, state: FSMConte
 @router.callback_query(AtuCB.filter(F.action == "btncolor"))
 async def cb_btn_color(call: CallbackQuery, callback_data: AtuCB, app: App, state: FSMContext) -> None:
     color = callback_data.arg if callback_data.arg in gb.COLORS else gb.DEFAULT_COLOR
-    await state.update_data(tu_color=color)
     data = await state.get_data()
+    edit_idx = data.get("tu_edit_idx")
+    if edit_idx is not None and data.get("tu_edit_field") == "color":
+        buttons = _tu_buttons(data)
+        if 0 <= int(edit_idx) < len(buttons):
+            buttons[int(edit_idx)]["color"] = color
+            await state.update_data(tu_buttons=buttons, tu_edit_idx=None, tu_edit_field=None)
+            await call.answer("✅ رنگ کلید تغییر کرد.")
+            await show_builder(call, app=app, state=state)
+            return
+    await state.update_data(tu_color=color)
     await _show_target(call, app, state, str(data.get("tu_label") or ""))
 
 
@@ -388,6 +493,14 @@ async def cb_btn_target(call: CallbackQuery, callback_data: AtuCB, app: App, sta
         await call.answer()
         return
     buttons = _tu_buttons(data)
+    edit_idx = data.get("tu_edit_idx")
+    if edit_idx is not None and 0 <= int(edit_idx) < len(buttons):
+        buttons[int(edit_idx)]["target"] = callback_data.arg
+        buttons[int(edit_idx)].pop("url", None)
+        await state.update_data(tu_buttons=buttons, tu_edit_idx=None, tu_edit_field=None)
+        await call.answer("✅ مقصد کلید بروزرسانی شد.")
+        await show_builder(call, app=app, state=state)
+        return
     buttons.append({"label": label, "target": callback_data.arg, "color": color})
     await state.update_data(tu_buttons=buttons, tu_label=None, tu_color=None)
     await call.answer(texts.TUT_BUTTON_ADDED.format(label=label))
@@ -402,6 +515,13 @@ async def msg_btn_url(message: Message, app: App, state: FSMContext) -> None:
         return
     data = await state.get_data()
     buttons = _tu_buttons(data)
+    edit_idx = data.get("tu_edit_idx")
+    if edit_idx is not None and 0 <= int(edit_idx) < len(buttons):
+        buttons[int(edit_idx)]["url"] = url
+        buttons[int(edit_idx)].pop("target", None)
+        await state.update_data(tu_buttons=buttons, tu_edit_idx=None, tu_edit_field=None)
+        await show_builder(message, app=app, state=state)
+        return
     buttons.append({"label": str(data.get("tu_label") or ""), "url": url, "color": str(data.get("tu_color") or gb.DEFAULT_COLOR)})
     await state.update_data(tu_buttons=buttons, tu_label=None, tu_color=None)
     await show_builder(message, app=app, state=state)
