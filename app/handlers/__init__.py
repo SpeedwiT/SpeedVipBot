@@ -21,7 +21,10 @@ def get_routers() -> list[Router]:
     from app.handlers.admin import host_panel as admin_host_panel
     from app.handlers.admin import menu_toggle as admin_menu_toggle
     from app.handlers.admin import restart as admin_restart
+    from app.handlers.admin import panel_install as admin_panel_install
+    from app.handlers.admin import panel_manage as admin_panel_manage
     from app.handlers.admin import panels as admin_panels
+    from app.handlers.admin import tunnels as admin_tunnels
     from app.handlers.admin import diagnostics as admin_diagnostics
     from app.handlers.admin import kyc as admin_kyc
     from app.handlers.admin import payments as admin_payments
@@ -34,6 +37,7 @@ def get_routers() -> list[Router]:
     from app.handlers.admin import tickets as admin_tickets
     from app.handlers.admin import tutorials as admin_tutorials
     from app.handlers.admin import updater as admin_updater
+    from app.handlers.admin import user_services as admin_user_services
     from app.handlers.admin import users as admin_users
     from app.handlers.admin import vendor as admin_vendor
     from app.handlers.admin import managed as admin_managed
@@ -52,6 +56,7 @@ def get_routers() -> list[Router]:
         service_transfer.router,
         admin_home.router,
         admin_users.router,
+        admin_user_services.router,
         admin_broadcast.router,
         admin_channel_post.router,
         admin_settings.router,
@@ -65,6 +70,9 @@ def get_routers() -> list[Router]:
         admin_discounts.router,
         admin_referral.router,
         admin_panels.router,
+        admin_panel_manage.router,
+        admin_panel_install.router,
+        admin_tunnels.router,
         admin_vpn.router,
         admin_vps.router,
         admin_domains.router,

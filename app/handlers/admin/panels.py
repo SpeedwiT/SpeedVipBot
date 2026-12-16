@@ -489,7 +489,14 @@ async def show_panels(event: Message | CallbackQuery, app: App, session: AsyncSe
                 AvPanelCB(action="view", id=panel.id),
             )
         )
-    kb.row(green(t.BTN_PANEL_ADD, AvPanelCB(action="add")))
+    from app.handlers.admin.panel_install import PiCB
+    from app.handlers.admin.tunnels import TnCB
+
+    kb.row(
+        green(t.BTN_PANEL_ADD, AvPanelCB(action="add")),
+        green("🚀 نصب خودکار (لینوکس)", PiCB(action="start")),
+    )
+    kb.row(blue("🚇 تانل بک‌پک (ایران ⇄ خارج)", TnCB(action="home")))
     if panels:
         kb.row(blue(t.BTN_PANELS_STATUS, AvPanelCB(action="status_all")))
     kb.row(admin_home())
@@ -524,8 +531,11 @@ async def show_panel(event: Message | CallbackQuery, app: App, session: AsyncSes
         custom=t.PANEL_IS_CUSTOM if custom_panel and int(custom_panel) == panel.id else "",
         created=jdate(panel.created_at, app.config.tz),
     )
+    from app.handlers.admin.panel_manage import PmCB
+
     kb = (
         Kb()
+        .row(green("🎛 مدیریت کل پنل", PmCB(action="home", panel_id=panel.id)))
         .row(
             blue(t.BTN_PANEL_TEST, AvPanelCB(action="test", id=panel.id)),
             blue(t.BTN_PANEL_STATUS, AvPanelCB(action="status", id=panel.id, arg="view")),

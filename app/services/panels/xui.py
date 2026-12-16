@@ -37,7 +37,7 @@ import secrets
 import time
 import uuid
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from app.db.enums import PanelType
@@ -477,6 +477,167 @@ class XuiClient(HttpPanelClient):
                 )
             )
         return result
+
+    async def list_users(
+        self, *, offset: int = 0, limit: int = 15, search: str = ""
+    ) -> tuple[list[VpnUserInfo], int]:
+        q = search.strip().lower()
+        seen: dict[str, VpnUserInfo] = {}
+        for inbound in await self._inbounds():
+            protocol = str(inbound.get("protocol") or "").lower()
+            if protocol in NON_CLIENT_PROTOCOLS:
+                continue
+            clients = _json_obj(inbound.get("settings")).get("clients") or []
+            traffics = {
+                str(cs.get("email") or "").lower(): cs
+                for cs in (inbound.get("clientStats") or [])
+                if isinstance(cs, dict) and cs.get("email")
+            }
+            for client in clients:
+                if not isinstance(client, dict):
+                    continue
+                email = str(client.get("email") or client.get("id") or "").strip()
+                if not email:
+                    continue
+                if q and q not in email.lower():
+                    continue
+                if email.lower() in seen:
+                    continue
+                cs = traffics.get(email.lower()) or {}
+                up = to_int(cs.get("up"))
+                down = to_int(cs.get("down"))
+                used = up + down
+                total_bytes = to_int(client.get("totalGB")) or to_int(cs.get("total"))
+                exp_ms = to_int(client.get("expiryTime")) or to_int(cs.get("expiryTime"))
+                exp_dt = from_ms(exp_ms) if exp_ms > 0 else None
+                enabled = bool(client.get("enable", True))
+                status = "active" if enabled else "disabled"
+                if enabled and exp_dt is not None and exp_dt <= datetime.now(timezone.utc):
+                    status = "expired"
+                elif enabled and total_bytes > 0 and used >= total_bytes:
+                    status = "limited"
+                sub_url = await self._sub_url(client.get("subId"))
+                seen[email.lower()] = VpnUserInfo(
+                    username=email,
+                    status=status,
+                    used_bytes=used,
+                    data_limit_bytes=total_bytes or None,
+                    expire_at=exp_dt,
+                    sub_url=sub_url,
+                    panel_ref=str(_client_key(protocol, client)),
+                )
+        items = sorted(seen.values(), key=lambda u: u.username.lower())
+        total = len(items)
+        return items[max(0, offset) : max(0, offset) + max(1, limit)], total
+
+    async def reset_user_traffic(self, username: str, *, panel_ref: str | None = None) -> VpnUserInfo:
+        matches = await self._classic_find(username, panel_ref)
+        if not matches:
+            raise UserNotFound(f"user {username!r} not found on the panel")
+        for inbound, client, _ in matches:
+            inbound_id = to_int(inbound["id"])
+            email = str(client.get("email") or username)
+            await self._obj(
+                "POST",
+                f"/panel/api/inbounds/{inbound_id}/resetClientTraffic/{path_quote(email)}",
+                "reset client traffic",
+                missing_ok=True,
+            )
+        return await self.get_user(username, panel_ref=panel_ref)
+
+    async def create_inbound(
+        self,
+        *,
+        protocol: str,
+        port: int,
+        remark: str,
+        network: str = "tcp",
+        security: str = "none",
+    ) -> InboundInfo:
+        import secrets as _secrets
+        import uuid as _uuid
+
+        proto = protocol.strip().lower()
+        net = network.strip().lower() or "tcp"
+        sec = security.strip().lower() or "none"
+        if proto in ("vless", "vmess"):
+            clients = [{"id": str(_uuid.uuid4()), "flow": "", "email": f"init_{port}", "totalGB": 0, "expiryTime": 0, "enable": True}]
+            settings = {"clients": clients, "decryption": "none", "fallbacks": []} if proto == "vless" else {"clients": clients}
+        elif proto == "trojan":
+            settings = {"clients": [{"password": _secrets.token_urlsafe(12), "email": f"init_{port}", "totalGB": 0, "expiryTime": 0, "enable": True}], "fallbacks": []}
+        else:
+            settings = {"method": "2022-blake3-aes-128-gcm", "password": _secrets.token_urlsafe(16), "network": "tcp,udp", "clients": []}
+
+        stream: dict[str, Any] = {"network": net, "security": sec, "externalProxy": []}
+        if net == "ws":
+            stream["wsSettings"] = {"acceptProxyProtocol": False, "path": "/", "headers": {}}
+        elif net == "grpc":
+            stream["grpcSettings"] = {"serviceName": f"grpc{port}", "multiMode": False}
+        else:
+            stream["tcpSettings"] = {"acceptProxyProtocol": False, "header": {"type": "none"}}
+
+        body = {
+            "up": 0,
+            "down": 0,
+            "total": 0,
+            "remark": remark[:64],
+            "enable": True,
+            "expiryTime": 0,
+            "listen": "",
+            "port": int(port),
+            "protocol": proto,
+            "settings": json.dumps(settings),
+            "streamSettings": json.dumps(stream),
+            "sniffing": json.dumps({"enabled": True, "destOverride": ["http", "tls", "quic", "fakedns"]}),
+        }
+        obj = await self._obj("POST", "/panel/api/inbounds/add", "create inbound", json_body=body)
+        if not isinstance(obj, dict):
+            raise PanelError("unexpected response creating inbound")
+        return InboundInfo(
+            id=str(to_int(obj.get("id"))),
+            name=str(obj.get("remark") or remark),
+            protocol=proto,
+            port=int(port),
+        )
+
+    async def update_inbound(
+        self,
+        inbound_id: str,
+        *,
+        remark: str | None = None,
+        port: int | None = None,
+        enable: bool | None = None,
+    ) -> InboundInfo:
+        iid = to_int(inbound_id)
+        current = await self._obj("GET", f"/panel/api/inbounds/get/{iid}", "get inbound")
+        if not isinstance(current, dict):
+            raise PanelError(f"inbound {inbound_id} not found")
+        payload = {
+            "up": current.get("up", 0),
+            "down": current.get("down", 0),
+            "total": current.get("total", 0),
+            "remark": remark[:64] if remark is not None else current.get("remark", ""),
+            "enable": bool(enable) if enable is not None else bool(current.get("enable", True)),
+            "expiryTime": current.get("expiryTime", 0),
+            "listen": current.get("listen", ""),
+            "port": int(port) if port is not None else to_int(current.get("port")),
+            "protocol": current.get("protocol", "vless"),
+            "settings": current.get("settings", "{}"),
+            "streamSettings": current.get("streamSettings", "{}"),
+            "sniffing": current.get("sniffing", "{}"),
+        }
+        obj = await self._obj("POST", f"/panel/api/inbounds/update/{iid}", "update inbound", json_body=payload)
+        updated = obj if isinstance(obj, dict) else payload
+        return InboundInfo(
+            id=str(iid),
+            name=str(updated.get("remark") or payload["remark"]),
+            protocol=str(updated.get("protocol") or payload["protocol"]),
+            port=to_int(updated.get("port") or payload["port"]),
+        )
+
+    async def delete_inbound(self, inbound_id: str) -> None:
+        iid = to_int(inbound_id)
+        await self._obj("POST", f"/panel/api/inbounds/del/{iid}", "delete inbound")
 
     async def system_status(self) -> PanelStatus:
         obj = await self._obj("GET", "/panel/api/server/status", "server status", missing_ok=True)

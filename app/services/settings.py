@@ -49,6 +49,7 @@ class K:
     PHONE_VERIFY_ENABLED = "phone_verify_enabled"
     PHONE_VERIFY_IRAN_ONLY = "phone_verify_iran_only"
     PHONE_VERIFIED_USERS = "phone_verified_users"
+    TUNNEL_CONFIGS = "tunnel_configs"
     FORCE_JOIN_LEAVE_MODE = "force_join_leave_mode"  # bot_only | bot_and_vpn
     CHANNEL_WELCOME_ENABLED = "channel_welcome_enabled"  # ephemeral "Only visible to you" welcome on channel join
     CHANNEL_WELCOME_TEXT = "channel_welcome_text"
@@ -471,6 +472,7 @@ DEFAULTS: dict[str, Any] = {
     K.PHONE_VERIFY_ENABLED: False,
     K.PHONE_VERIFY_IRAN_ONLY: False,
     K.PHONE_VERIFIED_USERS: {},
+    K.TUNNEL_CONFIGS: [],
     K.VPN_FIRST_OFFER: {},
     K.MANAGED_HOSTING_ENABLED: False,
     K.MANAGED_CAPACITY: 0,
@@ -556,6 +558,7 @@ SECRET_KEYS = frozenset({
     K.KARA_ADMIN_PASSWORD_HASH,
     K.KARA_SMS_API_KEY,
     K.GITHUB_TOKEN,
+    K.TUNNEL_CONFIGS,
 })
 
 

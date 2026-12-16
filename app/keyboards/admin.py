@@ -263,7 +263,10 @@ def user_card(user_id: int, *, banned: bool, f: str = "", page: int = 0, cards: 
         blue(t.BTN_USER_INVOICES, AdminListCB(what="invoices", id=user_id)),
     )
     kb.row(blue(t.BTN_USER_TX, AdminListCB(what="tx", id=user_id)), green(t.BTN_USER_MESSAGE, UserCB(action="msg", id=user_id)))
-    kb.row(green(t.BTN_BILL, UserCB(action="bill", id=user_id)))
+    kb.row(
+        green(t.BTN_BILL, UserCB(action="bill", id=user_id)),
+        blue("🛠 مدیریت سرویس‌ها", UserCB(action="services", id=user_id)),
+    )
     kb.row(
         green(t.BTN_UNBAN, UserCB(action="unban", id=user_id)) if banned else red(t.BTN_BAN, UserCB(action="ban", id=user_id)),
         blue(t.BTN_RESET_TEST, UserCB(action="reset_test", id=user_id)),

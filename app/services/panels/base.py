@@ -157,6 +157,43 @@ class PanelClient(ABC):
         """Enable or temporarily disable a VPN user without resetting usage or expiry."""
         raise NotSupported(f"{self.panel.type} panels do not support toggling user status")
 
+    async def list_users(
+        self, *, offset: int = 0, limit: int = 15, search: str = ""
+    ) -> tuple[list[VpnUserInfo], int]:
+        """List/search users directly on the panel. Returns (page_items, total_count)."""
+        raise NotSupported(f"{self.panel.type} panels do not support listing users")
+
+    async def reset_user_traffic(self, username: str, *, panel_ref: str | None = None) -> VpnUserInfo:
+        """Reset a user's consumed traffic to 0 without changing limits or expiry."""
+        raise NotSupported(f"{self.panel.type} panels do not support resetting traffic")
+
+    async def create_inbound(
+        self,
+        *,
+        protocol: str,
+        port: int,
+        remark: str,
+        network: str = "tcp",
+        security: str = "none",
+    ) -> InboundInfo:
+        """Create a new inbound on the panel."""
+        raise NotSupported(f"{self.panel.type} panels do not support creating inbounds via API")
+
+    async def update_inbound(
+        self,
+        inbound_id: str,
+        *,
+        remark: str | None = None,
+        port: int | None = None,
+        enable: bool | None = None,
+    ) -> InboundInfo:
+        """Edit an existing inbound on the panel."""
+        raise NotSupported(f"{self.panel.type} panels do not support editing inbounds via API")
+
+    async def delete_inbound(self, inbound_id: str) -> None:
+        """Delete an inbound from the panel."""
+        raise NotSupported(f"{self.panel.type} panels do not support deleting inbounds via API")
+
     @abstractmethod
     async def system_status(self) -> PanelStatus:
         """CPU / RAM / users / traffic of the panel server (for the admin panel-status menu)."""

@@ -451,3 +451,203 @@ async def test_host_auto_check_sends_structured_notification(app, tg, session, m
     assert "باگ‌های رفع‌شده" in sent_messages[0][1]
     assert "آپدیت مهم امنیتی" in sent_messages[0][1]
 
+
+# ------------------------------------------------------------------ 10. User Services, Full Panel Manage & Linux Panel Installer
+
+
+async def test_admin_user_services_management(app, tg, session, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.db.enums import PanelType, ServiceStatus
+    from app.db.models import Panel, Service, VpnAccount
+    from app.handlers.admin.user_services import UserSvcCB
+    from app.services import panels
+    from app.services.panels.base import VpnUserInfo
+
+    await make_user(session, ADMIN_ID, balance=0)
+    await make_user(session, USER_ID, balance=0)
+    panel = Panel(
+        name="Test Marzban",
+        type=PanelType.MARZBAN.value,
+        base_url="https://panel.example.com:8000",
+        username="admin",
+        password_enc="enc",
+        is_active=True,
+    )
+    session.add(panel)
+    await session.flush()
+
+    svc = Service(
+        user_id=USER_ID,
+        kind=ProductKind.VPN.value,
+        title="VIP 50G",
+        price=100_000,
+        status=ServiceStatus.ACTIVE.value,
+        expires_at=datetime.now(timezone.utc) + timedelta(days=10),
+    )
+    session.add(svc)
+    await session.flush()
+    acc = VpnAccount(service_id=svc.id, panel_id=panel.id, username="ali_vpn", data_limit_gb=50, days=30, used_bytes=1024**3)
+    session.add(acc)
+    await session.commit()
+
+    calls: list[str] = []
+
+    class FakeClient:
+        async def get_user(self, username, panel_ref=None):
+            return VpnUserInfo(username=username, status="active", used_bytes=1024**3, data_limit_bytes=50 * 1024**3, expire_at=svc.expires_at, sub_url="https://sub.example.com/u")
+
+        async def set_user_enabled(self, username, enabled, *, panel_ref=None):
+            calls.append(f"enabled:{enabled}")
+
+        async def renew_user(self, username, *, data_limit_bytes, expire_at, reset_usage=True, panel_ref=None):
+            calls.append(f"renew:{reset_usage}")
+            return await self.get_user(username)
+
+        async def reset_user_traffic(self, username, *, panel_ref=None):
+            calls.append("reset")
+            return await self.get_user(username)
+
+        async def delete_user(self, username, panel_ref=None):
+            calls.append("delete")
+
+    monkeypatch.setattr(panels, "get_client", lambda _p, _a: FakeClient())
+
+    admin_tg = tg.as_user(ADMIN_ID, first_name="Boss", username="boss")
+    await admin_tg.send("/start")
+    await admin_tg.click_data(UserSvcCB(action="list", user_id=USER_ID).pack())
+    assert "ali_vpn" in admin_tg.screen().text
+
+    await admin_tg.click_data(UserSvcCB(action="view", user_id=USER_ID, service_id=svc.id).pack())
+    assert "مدیریت سرویس" in admin_tg.screen().text
+
+    await admin_tg.click_data(UserSvcCB(action="disable", user_id=USER_ID, service_id=svc.id).pack())
+    assert "enabled:False" in calls
+    await admin_tg.click_data(UserSvcCB(action="enable", user_id=USER_ID, service_id=svc.id).pack())
+    assert "enabled:True" in calls
+    await admin_tg.click_data(UserSvcCB(action="reset", user_id=USER_ID, service_id=svc.id).pack())
+    assert "reset" in calls
+    await admin_tg.click_data(UserSvcCB(action="renew", user_id=USER_ID, service_id=svc.id, arg="30").pack())
+    assert any(c.startswith("renew:") for c in calls)
+    await admin_tg.click_data(UserSvcCB(action="delete_ok", user_id=USER_ID, service_id=svc.id).pack())
+    assert "delete" in calls
+
+
+async def test_admin_full_panel_manage_and_linux_installer(app, tg, session, tmp_path, monkeypatch):
+    from app.db.enums import PanelType
+    from app.db.models import Panel
+    from app.handlers.admin.panel_install import PiCB
+    from app.handlers.admin.panel_manage import PmCB
+    from app.services import github_updater, panel_installer as pi, panels, updater
+    from app.services.panels.base import InboundInfo, PanelStatus, VpnUserInfo
+
+    await make_user(session, ADMIN_ID, balance=0)
+    panel = Panel(
+        name="Sanaei Main",
+        type=PanelType.XUI.value,
+        base_url="https://xui.example.com:2053",
+        username="admin",
+        password_enc="enc",
+        is_active=True,
+    )
+    session.add(panel)
+    await session.commit()
+
+    class FakePanelClient:
+        async def system_status(self):
+            return PanelStatus(version="2.5.0", cpu_cores=4, cpu_percent=18.5, mem_used=2 * 1024**3, mem_total=8 * 1024**3, core_running=True, users_total=12, users_active=10, users_online=4)
+
+        async def list_inbounds(self):
+            return [InboundInfo(id="1", name="VLESS-443", protocol="vless", port=443)]
+
+        async def list_users(self, *, offset=0, limit=15, search=""):
+            return [VpnUserInfo(username="reza_01", status="active", used_bytes=512 * 1024**2, data_limit_bytes=20 * 1024**3, expire_at=None)], 1
+
+    monkeypatch.setattr(panels, "get_client", lambda _p, _a: FakePanelClient())
+
+    admin_tg = tg.as_user(ADMIN_ID, first_name="Boss", username="boss")
+    await admin_tg.send("/start")
+    await admin_tg.click_data(PmCB(action="home", panel_id=panel.id).pack())
+    assert "18.5%" in admin_tg.screen().text
+    assert "Sanaei Main" in admin_tg.screen().text
+
+    await admin_tg.click_data(PmCB(action="inbounds", panel_id=panel.id).pack())
+    assert "VLESS-443" in admin_tg.screen().text
+
+    await admin_tg.click_data(PmCB(action="users", panel_id=panel.id, page=0).pack())
+    assert "reza_01" in admin_tg.screen().text
+
+    # Shared hosting blocks auto-installer cleanly
+    monkeypatch.setattr(github_updater, "is_host_environment", lambda _a: True)
+    await admin_tg.click_data(PiCB(action="start").pack())
+    assert "فقط روی سرور لینوکس" in admin_tg.screen().text
+
+    # Linux mode writes install request & diagnoses errors
+    monkeypatch.setattr(github_updater, "is_host_environment", lambda _a: False)
+    monkeypatch.setattr(updater, "agent_installed", lambda _a: True)
+    monkeypatch.setattr(app.config, "control_dir", str(tmp_path))
+
+    req_id = pi.start_install(
+        app,
+        pi.PanelInstallSpec(panel_type="marzban", host="1.2.3.4", port=8000, db_type="sqlite", ssl_mode="selfsigned", admin_user="admin", admin_pass="Secret123"),
+    )
+    assert req_id.startswith("pi-")
+    assert (tmp_path / "panel_install_req.json").is_file()
+    assert (tmp_path / "request.json").is_file()
+    assert "Self-Signed" in pi.diagnose_error("certbot failed", "acme challenge error")
+
+
+# ------------------------------------------------------------------ 11. BackPack Tunnel Manager
+
+
+async def test_backpack_tunnel_manager_and_handlers(app, tg, session, tmp_path, monkeypatch):
+    from app.handlers.admin.tunnels import TnCB
+    from app.services import github_updater, tunnel_manager as tm, updater
+
+    await make_user(session, ADMIN_ID, balance=0)
+    await session.commit()
+
+    assert tm.parse_forward_ports("443, 8443 2053=127.0.0.1:2053") == ["443", "8443", "2053=127.0.0.1:2053"]
+    assert "SSH" in tm.diagnose_tunnel_error("Permission denied (publickey,password)")
+
+    monkeypatch.setattr(github_updater, "is_host_environment", lambda _a: False)
+    monkeypatch.setattr(updater, "agent_installed", lambda _a: True)
+    monkeypatch.setattr(app.config, "control_dir", str(tmp_path))
+
+    entry = {
+        "name": "iran1",
+        "tunnel_type": "backpack",
+        "order": "iran_first",
+        "iran_host": "5.160.10.20",
+        "iran_ssh_port": 22,
+        "iran_user": "root",
+        "iran_pass": "SecretSSH",
+        "tunnel_port": 7070,
+        "forward_ports": ["443", "8443"],
+        "transport": "tcpmux",
+        "token": "tok123",
+        "iran_status": "فعال ✅",
+        "kharej_status": "فعال ✅",
+    }
+    await tm.upsert_tunnel(app, entry)
+    req_id = tm.start_tunnel_op(app, "install", entry)
+    assert req_id.startswith("tn-")
+    assert (tmp_path / "tunnel_req.json").is_file()
+    assert (tmp_path / "request.json").is_file()
+
+    async def fake_ping(_h, _p, timeout=2.0):
+        return 24.5
+
+    monkeypatch.setattr(tm, "measure_tcp_ping", fake_ping)
+
+    admin_tg = tg.as_user(ADMIN_ID, first_name="Boss", username="boss")
+    await admin_tg.send("/start")
+    await admin_tg.click_data(TnCB(action="home").pack())
+    assert "iran1" in admin_tg.screen().text
+    assert "24.5 ms" in admin_tg.screen().text
+
+    await admin_tg.click_data(TnCB(action="view", arg="iran1").pack())
+    assert "443, 8443" in admin_tg.screen().text
+    assert "tcpmux" in admin_tg.screen().text
+
+
+

@@ -748,6 +748,307 @@ agent_restart() {
   agent_status "$id" restart done "" "" "" "$target"
 }
 
+panel_install_write() {
+  local tmp="$CONTROL_DIR/.pi_status.tmp"
+  printf '{"id":"%s","state":"%s","panel_type":"%s","step":"%s","url":"%s","username":"%s","password":"%s","error":"%s"}\n' \
+    "$(json_escape "$1")" "$(json_escape "$2")" "$(json_escape "$3")" "$(json_escape "$4")" \
+    "$(json_escape "$5")" "$(json_escape "$6")" "$(json_escape "$7")" "$(json_escape "$8")" >"$tmp"
+  chown "$APP_UID:$APP_UID" -- "$tmp" 2>/dev/null || true
+  mv -f -- "$tmp" "$CONTROL_DIR/panel_install_status.json"
+}
+
+agent_panel_install() {
+  local id=$1 req="$CONTROL_DIR/panel_install_req.json" log="$CONTROL_DIR/panel_install_log.txt"
+  [[ -r $req ]] || return 0
+  local body ptype host port db_type ssl_mode auser apass
+  body=$(cat "$req" 2>/dev/null) || return 0
+  ptype=$(json_string panel_type "$body")
+  host=$(json_string host "$body")
+  port=$(json_string port "$body")
+  db_type=$(json_string db_type "$body")
+  ssl_mode=$(json_string ssl_mode "$body")
+  auser=$(json_string admin_user "$body")
+  apass=$(json_string admin_pass "$body")
+  [[ -n $port ]] || port=8000
+  [[ -n $auser ]] || auser="admin"
+
+  local scheme="https"
+  [[ $ssl_mode == none ]] && scheme="http"
+  local url="${scheme}://${host}:${port}"
+  [[ $ptype == xui || $ptype == nova ]] && url="${scheme}://${host}:${port}"
+
+  : >"$log"
+  chown "$APP_UID:$APP_UID" -- "$log" 2>/dev/null || true
+
+  (
+    set -e
+    echo "[1/4] Checking prerequisites and port $port..."
+    panel_install_write "$id" running "$ptype" "بررسی پیش‌نیازها و پورت $port" "" "$auser" "$apass" ""
+    if ss -tuln 2>/dev/null | grep -qE ":${port}[[:space:]]"; then
+      echo "ERROR: port $port is already in use"
+      exit 1
+    fi
+    command -v curl >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq curl openssl socat)
+    command -v openssl >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq openssl)
+
+    local cert_dir="/etc/ssl/speedit-${ptype}"
+    local cert_file="${cert_dir}/fullchain.pem"
+    local key_file="${cert_dir}/privkey.pem"
+    if [[ $ssl_mode == selfsigned ]]; then
+      echo "[2/4] Generating self-signed SSL certificate..."
+      panel_install_write "$id" running "$ptype" "صدور گواهی Self-Signed" "" "$auser" "$apass" ""
+      mkdir -p "$cert_dir"
+      openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 3650 \
+        -subj "/CN=${host}" -keyout "$key_file" -out "$cert_file" >/dev/null 2>&1
+    elif [[ $ssl_mode == letsencrypt ]]; then
+      echo "[2/4] Issuing Let's Encrypt SSL certificate for $host..."
+      panel_install_write "$id" running "$ptype" "دریافت گواهی Let's Encrypt" "" "$auser" "$apass" ""
+      command -v certbot >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq certbot)
+      certbot certonly --standalone -d "$host" --non-interactive --agree-tos --register-unsafely-without-email
+      cert_file="/etc/letsencrypt/live/${host}/fullchain.pem"
+      key_file="/etc/letsencrypt/live/${host}/privkey.pem"
+    else
+      echo "[2/4] Skipping SSL (HTTP mode)..."
+      panel_install_write "$id" running "$ptype" "تنظیم حالت HTTP" "" "$auser" "$apass" ""
+    fi
+
+    echo "[3/4] Installing $ptype..."
+    panel_install_write "$id" running "$ptype" "نصب و راه‌اندازی پنل $ptype" "" "$auser" "$apass" ""
+    case $ptype in
+      xui)
+        printf 'n\n' | bash <(curl -Ls https://raw.githubusercontent.com/mhsanaei/3x-ui/master/install.sh) || true
+        x-ui setting -username "$auser" -password "$apass" -port "$port"
+        if [[ $ssl_mode != none && -f $cert_file && -f $key_file ]]; then
+          x-ui cert -webCert "$cert_file" -webCertKey "$key_file" || true
+        fi
+        x-ui restart || systemctl restart x-ui || true
+        ;;
+      nova)
+        curl -fsSL https://raw.githubusercontent.com/NOVA-X-PANEL/NOVA-X-PANEL/main/install.sh -o /tmp/nova_install.sh
+        chmod +x /tmp/nova_install.sh
+        NONINTERACTIVE=1 PANEL_PORT="$port" ADMIN_USER="$auser" ADMIN_PASS="$apass" bash /tmp/nova_install.sh
+        rm -f /tmp/nova_install.sh
+        ;;
+      marzban)
+        bash -c "$(curl -sL https://github.com/Gozargah/Marzban-scripts/raw/master/marzban.sh)" @ install --no-tui || \
+          bash -c "$(curl -sL https://github.com/Gozargah/Marzban-scripts/raw/master/marzban.sh)" @ install
+        if [[ -f /opt/marzban/.env ]]; then
+          sed -i "s|^UVICORN_PORT=.*|UVICORN_PORT=${port}|" /opt/marzban/.env || echo "UVICORN_PORT=${port}" >> /opt/marzban/.env
+          if [[ $ssl_mode != none && -f $cert_file && -f $key_file ]]; then
+            sed -i "s|^UVICORN_SSL_CERTFILE=.*|UVICORN_SSL_CERTFILE=${cert_file}|" /opt/marzban/.env || echo "UVICORN_SSL_CERTFILE=${cert_file}" >> /opt/marzban/.env
+            sed -i "s|^UVICORN_SSL_KEYFILE=.*|UVICORN_SSL_KEYFILE=${key_file}|" /opt/marzban/.env || echo "UVICORN_SSL_KEYFILE=${key_file}" >> /opt/marzban/.env
+          fi
+          if [[ $db_type == mysql ]]; then
+            echo "# MySQL selected via SpeediT" >> /opt/marzban/.env
+          fi
+        fi
+        marzban restart -n || (cd /opt/marzban && docker compose up -d)
+        sleep 3
+        marzban cli admin create --username "$auser" --password "$apass" --sudo -y || true
+        ;;
+      pasarguard)
+        bash -c "$(curl -sL https://github.com/PasarGuard/scripts/raw/main/pasarguard.sh)" @ install
+        if [[ -f /opt/pasarguard/.env ]]; then
+          sed -i "s|^UVICORN_PORT=.*|UVICORN_PORT=${port}|" /opt/pasarguard/.env || echo "UVICORN_PORT=${port}" >> /opt/pasarguard/.env
+          if [[ $ssl_mode != none && -f $cert_file && -f $key_file ]]; then
+            sed -i "s|^UVICORN_SSL_CERTFILE=.*|UVICORN_SSL_CERTFILE=${cert_file}|" /opt/pasarguard/.env || echo "UVICORN_SSL_CERTFILE=${cert_file}" >> /opt/pasarguard/.env
+            sed -i "s|^UVICORN_SSL_KEYFILE=.*|UVICORN_SSL_KEYFILE=${key_file}|" /opt/pasarguard/.env || echo "UVICORN_SSL_KEYFILE=${key_file}" >> /opt/pasarguard/.env
+          fi
+        fi
+        pasarguard restart -n || (cd /opt/pasarguard && docker compose up -d)
+        sleep 3
+        pasarguard cli admin create --username "$auser" --password "$apass" --sudo -y || true
+        ;;
+      *)
+        echo "ERROR: unsupported panel $ptype"
+        exit 1
+        ;;
+    esac
+    echo "[4/4] Done! URL=$url"
+  ) >>"$log" 2>&1 </dev/null
+  local rc=$?
+  chown "$APP_UID:$APP_UID" -- "$log" 2>/dev/null || true
+  if ((rc == 0)); then
+    panel_install_write "$id" done "$ptype" "نصب کامل شد" "$url" "$auser" "$apass" ""
+  else
+    local err_tail
+    err_tail=$(tail -n 6 "$log" | tr '\n' ' ' | sed 's/\x1b\[[0-9;]*m//g')
+    panel_install_write "$id" failed "$ptype" "خطا در نصب" "" "$auser" "$apass" "$err_tail"
+  fi
+}
+
+tunnel_status_write() {
+  local tmp="$CONTROL_DIR/.tn_status.tmp"
+  printf '{"id":"%s","state":"%s","op":"%s","name":"%s","step":"%s","iran_status":"%s","kharej_status":"%s","error":"%s"}\n' \
+    "$(json_escape "$1")" "$(json_escape "$2")" "$(json_escape "$3")" "$(json_escape "$4")" \
+    "$(json_escape "$5")" "$(json_escape "$6")" "$(json_escape "$7")" "$(json_escape "$8")" >"$tmp"
+  chown "$APP_UID:$APP_UID" -- "$tmp" 2>/dev/null || true
+  mv -f -- "$tmp" "$CONTROL_DIR/tunnel_status.json"
+}
+
+agent_tunnel() {
+  local id=$1 req="$CONTROL_DIR/tunnel_req.json" log="$CONTROL_DIR/tunnel_log.txt"
+  [[ -r $req ]] || return 0
+  local parsed
+  parsed=$(python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+ports_toml = ", ".join(json.dumps(str(p)) for p in d.get("forward_ports") or ["443"])
+for k in ("op", "name", "iran_host", "iran_ssh_port", "iran_user", "iran_pass", "tunnel_port", "transport", "token"):
+    print(str(d.get(k, "")).replace("\n", " "))
+print(ports_toml)
+' "$req" 2>/dev/null) || return 0
+
+  local op name iran_host iran_ssh_port iran_user iran_pass tunnel_port transport token ports_toml
+  {
+    IFS= read -r op
+    IFS= read -r name
+    IFS= read -r iran_host
+    IFS= read -r iran_ssh_port
+    IFS= read -r iran_user
+    IFS= read -r iran_pass
+    IFS= read -r tunnel_port
+    IFS= read -r transport
+    IFS= read -r token
+    IFS= read -r ports_toml
+  } <<<"$parsed"
+
+  : >"$log"
+  chown "$APP_UID:$APP_UID" -- "$log" 2>/dev/null || true
+
+  local iran_st="فعال ✅" kharej_st="فعال ✅"
+  (
+    set -e
+    export SSHPASS="$iran_pass"
+    command -v sshpass >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq sshpass openssh-client curl)
+    command -v ssh >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq openssh-client)
+
+    run_iran() {
+      sshpass -e ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=12 \
+        -p "$iran_ssh_port" "${iran_user}@${iran_host}" "$@"
+    }
+
+    install_backpack_here() {
+      if [[ ! -x /usr/local/bin/backpack ]]; then
+        echo "Installing BackPack binary locally..."
+        curl -fsSL https://raw.githubusercontent.com/AminMGMT/BackPack/main/install.sh -o /tmp/bp_install.sh
+        printf '0\n' | bash /tmp/bp_install.sh || true
+        rm -f /tmp/bp_install.sh
+      fi
+      [[ -x /usr/local/bin/backpack ]] || { echo "ERROR: BackPack binary not found at /usr/local/bin/backpack"; exit 1; }
+    }
+
+    case $op in
+      install)
+        echo "[1/4] Connecting to Iran server (${iran_host}:${iran_ssh_port}) and installing BackPack..."
+        tunnel_status_write "$id" running "$op" "$name" "اتصال به سرور ایران و نصب بک‌پک" "" "" ""
+        run_iran "command -v curl >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq curl tar ca-certificates); \
+          if [ ! -x /usr/local/bin/backpack ]; then \
+            curl -fsSL https://raw.githubusercontent.com/AminMGMT/BackPack/main/install.sh -o /tmp/bp_install.sh && \
+            printf '0\n' | bash /tmp/bp_install.sh || true; \
+            rm -f /tmp/bp_install.sh; \
+          fi; \
+          test -x /usr/local/bin/backpack"
+
+        echo "[2/4] Writing Iran BackPack server config & starting service..."
+        tunnel_status_write "$id" running "$op" "$name" "پیکربندی و اجرای تانل در سرور ایران" "" "" ""
+        run_iran "mkdir -p /etc/backpack && cat > /etc/backpack/${name}.toml << 'EOF'
+[server]
+bind_addr = \"0.0.0.0:${tunnel_port}\"
+transport = \"${transport}\"
+token = \"${token}\"
+ports = [${ports_toml}]
+nodelay = true
+accept_udp = true
+peer_auth = \"required\"
+EOF
+cat > /etc/systemd/system/backpack-${name}.service << 'EOF'
+[Unit]
+Description=BackPack Tunnel (${name})
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/backpack -c /etc/backpack/${name}.toml
+Restart=always
+RestartSec=2
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload && systemctl enable --now backpack-${name}.service"
+
+        echo "[3/4] Installing BackPack on Kharej server and connecting to Iran..."
+        tunnel_status_write "$id" running "$op" "$name" "نصب و اتصال خودکار روی سرور خارج" "فعال ✅" "" ""
+        install_backpack_here
+        mkdir -p /etc/backpack
+        cat > "/etc/backpack/${name}.toml" <<EOF
+[client]
+remote_addr = "${iran_host}:${tunnel_port}"
+transport = "${transport}"
+token = "${token}"
+nodelay = true
+connection_pool = 8
+peer_auth = "required"
+EOF
+        cat > "/etc/systemd/system/backpack-${name}.service" <<EOF
+[Unit]
+Description=BackPack Tunnel (${name})
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/backpack -c /etc/backpack/${name}.toml
+Restart=always
+RestartSec=2
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
+EOF
+        systemctl daemon-reload && systemctl enable --now "backpack-${name}.service"
+
+        echo "[4/4] Verifying Iran & Kharej tunnel services..."
+        tunnel_status_write "$id" running "$op" "$name" "بررسی نهایی وضعیت تانل" "" "" ""
+        run_iran "systemctl is-active --quiet backpack-${name}.service"
+        systemctl is-active --quiet "backpack-${name}.service"
+        echo "Tunnel ${name} active on both Iran and Kharej!"
+        ;;
+      edit_ports)
+        echo "Updating forwarded ports on Iran server..."
+        tunnel_status_write "$id" running "$op" "$name" "ویرایش پورت‌های فوروارد روی سرور ایران" "" "" ""
+        run_iran "sed -i 's|^ports = .*|ports = [${ports_toml}]|' /etc/backpack/${name}.toml && systemctl restart backpack-${name}.service"
+        systemctl restart "backpack-${name}.service" || true
+        ;;
+      restart|start|stop)
+        echo "Running systemctl ${op} on Iran & Kharej..."
+        tunnel_status_write "$id" running "$op" "$name" "اجرای ${op} روی ایران و خارج" "" "" ""
+        run_iran "systemctl ${op} backpack-${name}.service"
+        systemctl "${op}" "backpack-${name}.service"
+        ;;
+      delete)
+        echo "Removing tunnel ${name} from Iran & Kharej..."
+        tunnel_status_write "$id" running "$op" "$name" "حذف سرویس تانل از ایران و خارج" "" "" ""
+        run_iran "systemctl disable --now backpack-${name}.service 2>/dev/null || true; rm -f /etc/systemd/system/backpack-${name}.service /etc/backpack/${name}.toml; systemctl daemon-reload" || true
+        systemctl disable --now "backpack-${name}.service" 2>/dev/null || true
+        rm -f "/etc/systemd/system/backpack-${name}.service" "/etc/backpack/${name}.toml"
+        systemctl daemon-reload
+        ;;
+    esac
+  ) >>"$log" 2>&1 </dev/null
+  local rc=$?
+  chown "$APP_UID:$APP_UID" -- "$log" 2>/dev/null || true
+  [[ $op == stop ]] && { iran_st="متوقف ⏸"; kharej_st="متوقف ⏸"; }
+  if ((rc == 0)); then
+    tunnel_status_write "$id" done "$op" "$name" "عملیات با موفقیت انجام شد" "$iran_st" "$kharej_st" ""
+  else
+    local err_tail
+    err_tail=$(tail -n 6 "$log" | tr '\n' ' ' | sed 's/\x1b\[[0-9;]*m//g')
+    tunnel_status_write "$id" failed "$op" "$name" "خطا در عملیات تانل" "" "" "$err_tail"
+  fi
+}
+
 action_agent() {
   local request="$CONTROL_DIR/request.json" body id action
   # Heartbeat: refresh the marker the bot's panel reads, so a once-installed agent always shows as
@@ -781,6 +1082,12 @@ action_agent() {
       webarg=$(json_string webarg "$body")
       webtoken=$(json_string webtoken "$body")
       agent_web "$id" "$webcmd" "$webarg" "$webtoken"
+      ;;
+    panel_install)
+      agent_panel_install "$id"
+      ;;
+    tunnel)
+      agent_tunnel "$id"
       ;;
   esac
 }

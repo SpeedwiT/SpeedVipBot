@@ -174,6 +174,26 @@ class PasarguardClient(BearerPanelClient):
         resp = await self._call("PUT", self._user_path(username), json_body=payload)
         self._check_user(resp, "enable user" if enabled else "disable user", username)
 
+    async def reset_user_traffic(self, username: str, *, panel_ref: str | None = None) -> VpnUserInfo:
+        resp = await self._call("POST", self._user_path(username, "/reset"))
+        return self._user_info(self._check_user(resp, "reset traffic", username))
+
+    async def list_users(
+        self, *, offset: int = 0, limit: int = 15, search: str = ""
+    ) -> tuple[list[VpnUserInfo], int]:
+        from urllib.parse import urlencode
+
+        params: dict[str, Any] = {"offset": max(0, offset), "limit": max(1, min(limit, 100))}
+        if search.strip():
+            params["username"] = search.strip()
+        data = self._expect(await self._call("GET", f"/api/users?{urlencode(params)}"), "list users")
+        if not isinstance(data, dict):
+            return [], 0
+        raw_users = data.get("users") or []
+        users = [self._user_info(u) for u in raw_users if isinstance(u, dict)]
+        total = to_int(data.get("total")) if data.get("total") is not None else len(users)
+        return users, total
+
     async def system_status(self) -> PanelStatus:
         data = self._expect(await self._call("GET", "/api/system"), "read system stats")
         if not isinstance(data, dict):
