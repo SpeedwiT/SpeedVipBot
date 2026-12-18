@@ -438,14 +438,14 @@ async def cb_live_rates(call: CallbackQuery, callback_data: MenuCB, app: App) ->
     from datetime import datetime, timezone
 
     from app.services import live_rates
-    from app.utils.jalali import jalali_datetime
+    from app.utils.jalali import jdatetime_str
 
     force = callback_data.arg == 1
     if force:
         with contextlib.suppress(TelegramBadRequest):
             await call.answer("🔄 در حال دریافت نرخ لحظه‌ای...")
     items = await live_rates.fetch_live_rates(app, force=force)
-    now_str = jalali_datetime(datetime.now(timezone.utc))
+    now_str = jdatetime_str(datetime.now(timezone.utc))
     if not items:
         text = (
             "💱 <b>نرخ لحظه‌ای ارز، طلا و سکه</b>\n\n"
