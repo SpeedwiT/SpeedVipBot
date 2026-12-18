@@ -471,6 +471,7 @@ FORMS: dict[str, tuple[str, bool]] = {
     "loc_add": ("loc", True),
     "loc_edit": ("loc", False),
     "plan_add": ("plan", True),
+    "host_plan_add": ("plan", True),
     "plan_edit": ("plan", False),
     "deliver": ("srv", True),
     "deliver_host": ("host", True),
@@ -1055,7 +1056,7 @@ async def host_add(call: CallbackQuery, app: App, session: AsyncSession, state: 
         return
     # Same plan form, pre-seeded as a hosting product (its spec fields are injected by HOST_PLAN_KEYS).
     await _start_form(
-        call, app, session, state, "plan_add", list(HOST_PLAN_KEYS), ctx=0,
+        call, app, session, state, "host_plan_add", list(HOST_PLAN_KEYS), ctx=0,
         back=AdminCB(section="host"), values={"ptype": svc.PTYPE_HOST},
     )
 
@@ -1816,6 +1817,7 @@ SUBMITTERS: dict[str, Callable[[Ctx], Awaitable[None]]] = {
     "loc_add": _submit_loc_add,
     "loc_edit": _submit_loc_edit,
     "plan_add": _submit_plan_add,
+    "host_plan_add": _submit_plan_add,
     "plan_edit": _submit_plan_edit,
     "deliver": _submit_deliver,
     "deliver_host": _submit_deliver_host,
