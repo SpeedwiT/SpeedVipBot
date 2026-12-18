@@ -150,6 +150,7 @@ async def _show_categories(event: Message | CallbackQuery, app: App, session: As
     from app.services import festival
 
     categories = await vpn.buy_categories(session)
+    quota_products = await vpn.available_quota_products(session)
     cfg = await vpn.custom_config(app)
     uid = user_id or (event.from_user.id if event.from_user else None)
     first_offer_label: str | None = None
@@ -165,12 +166,14 @@ async def _show_categories(event: Message | CallbackQuery, app: App, session: As
         badge = f"{pct}% تخفیف" if pct > 0 else f"{money(amt)} تخفیف"
         first_offer_label = f"🎁 پیشنهاد ویژه اولین خرید ({badge})"
 
-    if categories:
+    if categories or quota_products:
         if await app.settings.get(K.RICH_UI_ENABLED):
             rows = [
                 [f"{c.icon or '🌐'} {esc(fit(c.title, 26))}", "✅ فعال"]
                 for c in categories[:10]
             ]
+            if quota_products:
+                rows.append([f"🎯 محصولات سهمیه‌بندی ({len(quota_products)})", "✅ فعال"])
             if cfg.enabled:
                 rows.append(["⚙️ ساخت پلن دلخواه", "✅ فعال"])
             parts = [
@@ -187,7 +190,48 @@ async def _show_categories(event: Message | CallbackQuery, app: App, session: As
                 text = f"{first_offer_label}\n(فقط یک‌بار برای اولین خرید VPN شما)\n\n{text}"
     else:
         text = texts.BUY_EMPTY_CUSTOM if cfg.enabled else texts.BUY_EMPTY
-    await render(event, app, text, keyboards.categories(categories, cfg.enabled, first_offer_label=first_offer_label))
+    await render(
+        event,
+        app,
+        text,
+        keyboards.categories(
+            categories,
+            cfg.enabled,
+            first_offer_label=first_offer_label,
+            quota_count=len(quota_products),
+        ),
+    )
+
+
+@router.callback_query(VFlowCB.filter(F.action == "quota"))
+async def cb_quota_plans(call: CallbackQuery, state: FSMContext, app: App, session: AsyncSession, user: User) -> None:
+    from app.services import purchase as _purchase
+
+    await state.clear()
+    products = await vpn.available_quota_products(session)
+    back = MenuCB(action="buy")
+    if not products:
+        await render(call, app, "🎯 در حال حاضر محصول سهمیه‌بندی فعالی موجود نیست.", keyboards.plans([], back))
+        return
+    rows = []
+    for p in products[:15]:
+        vol = f"{p.data_gb} گیگ" if p.data_gb else "نامحدود"
+        dur = f"{p.days} روز" if p.days else "دائمی"
+        total_txt = f"{p.stock} عدد" if p.stock is not None else "نامحدود"
+        max_u = _purchase.product_max_per_user(p)
+        if max_u > 0:
+            used_u = await _purchase.user_product_purchases(session, user.id, p.id)
+            rem_u = max(0, max_u - used_u)
+            user_txt = f"{rem_u}/{max_u}"
+        else:
+            user_txt = "نامحدود"
+        rows.append([esc(fit(p.title, 20)), f"{vol} • {dur}", f"کل:{total_txt} | شما:{user_txt}", money(p.price)])
+    text = "\n\n".join([
+        rich_ui.heading("🎯 محصولات سهمیه‌بندی ویژه"),
+        rich_ui.grid_table(["📦 محصول", "📊 حجم / مدت", "🎟 سهمیه", "💰 قیمت"], rows),
+        rich_ui.quote("این محصولات دارای سهمیه محدود کل یا سهمیه خرید برای هر کاربر هستند 👇"),
+    ])
+    await render(call, app, text, keyboards.plans(products, back))
 
 
 @router.callback_query(VFlowCB.filter(F.action == "first_offer"))

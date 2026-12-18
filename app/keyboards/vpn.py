@@ -80,10 +80,13 @@ def categories(
     custom_enabled: bool,
     *,
     first_offer_label: str | None = None,
+    quota_count: int = 0,
 ) -> InlineKeyboardMarkup:
     kb = Kb()
     if first_offer_label:
         kb.row(green(first_offer_label, VFlowCB(action="first_offer")))
+    if quota_count > 0:
+        kb.row(green(f"🎯 محصولات سهمیه‌بندی ({quota_count})", VFlowCB(action="quota")))
     for category in items:
         kb.row(blue(category_label(category), VCatCB(id=category.id)))
     if custom_enabled:

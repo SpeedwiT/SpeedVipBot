@@ -53,6 +53,8 @@ class K:
     TG_WALLET_ENABLED = "tg_wallet_enabled"
     TG_WALLET_ADDRESS = "tg_wallet_address"
     TG_WALLET_API_KEY = "tg_wallet_api_key"
+    LIVE_RATES_ENABLED = "live_rates_enabled"
+    LIVE_RATES_ITEMS = "live_rates_items"
     FORCE_JOIN_LEAVE_MODE = "force_join_leave_mode"  # bot_only | bot_and_vpn
     CHANNEL_WELCOME_ENABLED = "channel_welcome_enabled"  # ephemeral "Only visible to you" welcome on channel join
     CHANNEL_WELCOME_TEXT = "channel_welcome_text"
@@ -479,6 +481,8 @@ DEFAULTS: dict[str, Any] = {
     K.TG_WALLET_ENABLED: False,
     K.TG_WALLET_ADDRESS: "",
     K.TG_WALLET_API_KEY: "",
+    K.LIVE_RATES_ENABLED: True,
+    K.LIVE_RATES_ITEMS: ["usd", "eur", "gbp", "aed", "try", "usdt", "gold18", "coin_emami", "coin_half", "coin_quarter"],
     K.VPN_FIRST_OFFER: {},
     K.MANAGED_HOSTING_ENABLED: False,
     K.MANAGED_CAPACITY: 0,
@@ -577,9 +581,12 @@ class _Cached:
 
 class SettingsService:
     def __init__(self, session_factory: async_sessionmaker[AsyncSession], cipher: Cipher) -> None:
+        import asyncio
+
         self._session_factory = session_factory
         self._cipher = cipher
         self._cache: dict[str, _Cached] = {}
+        self._write_lock = asyncio.Lock()
 
     async def get(self, key: str) -> Any:
         if key not in DEFAULTS:
@@ -618,14 +625,25 @@ class SettingsService:
         return result
 
     async def set(self, key: str, value: Any) -> None:
+        import asyncio
+        from sqlalchemy.exc import OperationalError
+
         if key not in DEFAULTS:
             raise KeyError(f"unknown setting {key!r}")
         stored = self._encode(key, value)
-        async with self._session_factory() as session:
-            stmt = upsert_insert(session, Setting).values(key=key, value=stored)
-            stmt = stmt.on_conflict_do_update(index_elements=[Setting.key], set_={"value": stmt.excluded.value})
-            await session.execute(stmt)
-            await session.commit()
+        async with self._write_lock:
+            for attempt in range(4):
+                try:
+                    async with self._session_factory() as session:
+                        stmt = upsert_insert(session, Setting).values(key=key, value=stored)
+                        stmt = stmt.on_conflict_do_update(index_elements=[Setting.key], set_={"value": stmt.excluded.value})
+                        await session.execute(stmt)
+                        await session.commit()
+                    break
+                except OperationalError as exc:
+                    if "database is locked" not in str(exc).lower() or attempt >= 3:
+                        raise
+                    await asyncio.sleep(0.08 * (attempt + 1))
         self._cache[key] = _Cached(value, time.monotonic())
 
     async def reset(self, key: str) -> None:

@@ -356,6 +356,7 @@ def settings_home(
         kb.row(kb_btn)
     return (
         kb.row(blue(t.BTN_SET_COLORS, ColorModeCB(back="settings")), blue(t.BTN_SET_REMINDERS, SettingsCB(action="reminders")))
+        .row(blue("💱 نرخ لحظه‌ای ارز و طلا", SettingsCB(action="rates")))
         .row(admin_back())
         .markup()
     )

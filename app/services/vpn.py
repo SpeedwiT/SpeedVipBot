@@ -205,6 +205,11 @@ def _in_stock():
     return or_(Product.stock.is_(None), Product.stock > 0)
 
 
+def is_quota_product(product: Product) -> bool:
+    specs = getattr(product, "specs", None) or {}
+    return bool(specs.get("is_quota"))
+
+
 async def available_products(session: AsyncSession, category_id: int) -> list[Product]:
     rows = await session.execute(
         select(Product)
@@ -216,7 +221,20 @@ async def available_products(session: AsyncSession, category_id: int) -> list[Pr
         )
         .order_by(Product.sort_order, Product.price, Product.id)
     )
-    return list(rows.scalars().all())
+    return [p for p in rows.scalars().all() if not is_quota_product(p)]
+
+
+async def available_quota_products(session: AsyncSession) -> list[Product]:
+    rows = await session.execute(
+        select(Product)
+        .where(
+            Product.kind == ProductKind.VPN.value,
+            Product.is_active.is_(True),
+            _in_stock(),
+        )
+        .order_by(Product.sort_order, Product.price, Product.id)
+    )
+    return [p for p in rows.scalars().all() if is_quota_product(p)]
 
 
 async def buy_categories(session: AsyncSession) -> list[Category]:

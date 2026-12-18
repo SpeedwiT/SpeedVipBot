@@ -200,7 +200,12 @@ async def _categories(session: AsyncSession, *, lock: bool = False) -> list[Cate
     stmt = select(Category).where(Category.kind == VPN).order_by(Category.sort_order, Category.id)
     if lock:
         stmt = stmt.with_for_update()
-    return list((await session.execute(stmt)).scalars().all())
+    return [p for p in (await session.execute(stmt)).scalars().all() if not (p.specs or {}).get("is_quota")]
+
+
+async def _quota_plans(session: AsyncSession) -> list[Product]:
+    stmt = select(Product).where(Product.kind == VPN).order_by(Product.sort_order, Product.id)
+    return [p for p in (await session.execute(stmt)).scalars().all() if (p.specs or {}).get("is_quota")]
 
 
 async def _plans(session: AsyncSession, category_id: int, *, lock: bool = False) -> list[Product]:
@@ -211,7 +216,12 @@ async def _plans(session: AsyncSession, category_id: int, *, lock: bool = False)
     )
     if lock:
         stmt = stmt.with_for_update()
-    return list((await session.execute(stmt)).scalars().all())
+    return [p for p in (await session.execute(stmt)).scalars().all() if not (p.specs or {}).get("is_quota")]
+
+
+async def _quota_plans(session: AsyncSession) -> list[Product]:
+    stmt = select(Product).where(Product.kind == VPN).order_by(Product.sort_order, Product.id)
+    return [p for p in (await session.execute(stmt)).scalars().all() if (p.specs or {}).get("is_quota")]
 
 
 def _move(rows: list[Any], target_id: int, direction: str) -> bool:
@@ -1012,6 +1022,7 @@ async def show_vpn_home(event: Message | CallbackQuery, app: App, session: Async
     kb = (
         Kb()
         .row(blue(t.BTN_CATEGORIES, AvCatCB(action="list")), blue(t.BTN_PLANS, AvPlanCB(action="cats")))
+        .row(blue("🎯 محصولات سهمیه‌بندی", AvPlanCB(action="quota_list")))
         .row(blue(t.BTN_CUSTOM, AvVpnCB(action="custom")), blue(t.BTN_TEST_ACCOUNT, AvVpnCB(action="test")))
         .row(admin_home())
     )
@@ -1359,8 +1370,207 @@ async def show_plan(event: Message | CallbackQuery, app: App, session: AsyncSess
         )
         .row(toggle_button(plan.is_active, AvPlanCB(action="toggle", id=pid)), red(t.BTN_DELETE, AvPlanCB(action="delete", id=pid)))
     )
-    kb.back(AvPlanCB(action="list", id=plan.category_id) if category else AvPlanCB(action="cats"))
+    is_quota = bool((plan.specs or {}).get("is_quota"))
+    kb.back(
+        AvPlanCB(action="quota_list")
+        if is_quota
+        else (AvPlanCB(action="list", id=plan.category_id) if category else AvPlanCB(action="cats"))
+    )
     await render(event, app, text, kb.markup())
+
+
+class QuotaPlanForm(StatesGroup):
+    title = State()
+    data_gb = State()
+    days = State()
+    price = State()
+    stock = State()
+    max_per_user = State()
+    panel_id = State()
+
+
+async def show_quota_plans(event: Message | CallbackQuery, app: App, session: AsyncSession) -> None:
+    from app.services import purchase as _purchase
+
+    plans = await _quota_plans(session)
+    kb = Kb()
+    for plan in plans:
+        st = f"{plan.stock} کل" if plan.stock is not None else "کل:∞"
+        mu = _purchase.product_max_per_user(plan)
+        mu_txt = f"{mu}/کاربر" if mu > 0 else "کاربر:∞"
+        kb.row(
+            blue(
+                label_with(f"{plan.title} · {plan.price:,} ({st}, {mu_txt})", "✅" if plan.is_active else "⛔️"),
+                AvPlanCB(action="view", id=plan.id),
+            )
+        )
+    kb.row(green("➕ افزودن محصول سهمیه‌بندی", AvPlanCB(action="quota_add")))
+    kb.back(AvVpnCB(action="home"))
+    text = (
+        "🎯 <b>محصولات سهمیه‌بندی VPN</b>\n\n"
+        f"تعداد: <b>{len(plans)}</b> محصول\n"
+        "• از این بخش می‌توانید محصولات با سهمیه محدود (تعداد کل خرید یا سقف خرید هر کاربر) بسازید و حجم، زمان، قیمت و سهمیه هر کدام را ویرایش کنید."
+    )
+    await render(event, app, text, kb.markup())
+
+
+@router.callback_query(AvPlanCB.filter(F.action == "quota_list"))
+async def cb_quota_list(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
+    await _leave_form(call, state)
+    await show_quota_plans(call, app, session)
+
+
+@router.callback_query(AvPlanCB.filter(F.action == "quota_add"))
+async def cb_quota_add(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.clear()
+    await state.set_state(QuotaPlanForm.title)
+    await render(
+        call,
+        app,
+        "🎯 <b>ساخت محصول سهمیه‌بندی جدید (۱/۷)</b>\n\nنام محصول را وارد کنید (مثلاً: پلن ویژه سهمیه‌ای ۵۰ گیگ):",
+        Kb().cancel(AvPlanCB(action="quota_list")).markup(),
+    )
+
+
+@router.message(QuotaPlanForm.title, F.text, NOT_COMMAND)
+async def msg_quota_title(message: Message, state: FSMContext, app: App) -> None:
+    val = _single_line(message.text, 64)
+    if not val:
+        await render(message, app, "❗️ یک نام معتبر (حداکثر ۶۴ کاراکتر) ارسال کنید.")
+        return
+    await state.update_data(q_title=val)
+    await state.set_state(QuotaPlanForm.data_gb)
+    await render(
+        message,
+        app,
+        "🎯 <b>مرحله ۲/۷ — حجم (گیگابایت)</b>\n\nحجم را به گیگابایت بفرستید (مثلاً <code>50</code>، یا <code>0</code> برای نامحدود):",
+        Kb().cancel(AvPlanCB(action="quota_list")).markup(),
+    )
+
+
+@router.message(QuotaPlanForm.data_gb, F.text, NOT_COMMAND)
+async def msg_quota_gb(message: Message, state: FSMContext, app: App) -> None:
+    val = parse_int(message.text)
+    if val is None or not 0 <= val <= 100000:
+        await render(message, app, "❗️ یک عدد معتبر بین ۰ تا ۱۰۰۰۰۰ وارد کنید.")
+        return
+    await state.update_data(q_gb=val)
+    await state.set_state(QuotaPlanForm.days)
+    await render(
+        message,
+        app,
+        "🎯 <b>مرحله ۳/۷ — مدت زمان (روز)</b>\n\nمدت زمان را به روز بفرستید (مثلاً <code>30</code>، یا <code>0</code> برای دائمی):",
+        Kb().cancel(AvPlanCB(action="quota_list")).markup(),
+    )
+
+
+@router.message(QuotaPlanForm.days, F.text, NOT_COMMAND)
+async def msg_quota_days(message: Message, state: FSMContext, app: App) -> None:
+    val = parse_int(message.text)
+    if val is None or not 0 <= val <= 3650:
+        await render(message, app, "❗️ یک عدد معتبر بین ۰ تا ۳۶۵۰ روز وارد کنید.")
+        return
+    await state.update_data(q_days=val)
+    await state.set_state(QuotaPlanForm.price)
+    await render(
+        message,
+        app,
+        "🎯 <b>مرحله ۴/۷ — قیمت (تومان)</b>\n\nقیمت محصول را به تومان وارد کنید (مثلاً <code>99000</code>):",
+        Kb().cancel(AvPlanCB(action="quota_list")).markup(),
+    )
+
+
+@router.message(QuotaPlanForm.price, F.text, NOT_COMMAND)
+async def msg_quota_price(message: Message, state: FSMContext, app: App) -> None:
+    val = parse_int(message.text)
+    if val is None or not 0 <= val <= 100_000_000:
+        await render(message, app, "❗️ یک قیمت معتبر به تومان وارد کنید.")
+        return
+    await state.update_data(q_price=val)
+    await state.set_state(QuotaPlanForm.stock)
+    await render(
+        message,
+        app,
+        "🎯 <b>مرحله ۵/۷ — سهمیه کل (تعداد کل خرید مجاز)</b>\n\n"
+        "حداکثر چند بار در کل (بین همه کاربران) قابل خرید باشد؟\n"
+        "• مثلاً <code>2</code> = فقط ۲ کاربر/خرید در کل\n"
+        "• <code>0</code> = نامحدود",
+        Kb().cancel(AvPlanCB(action="quota_list")).markup(),
+    )
+
+
+@router.message(QuotaPlanForm.stock, F.text, NOT_COMMAND)
+async def msg_quota_stock(message: Message, state: FSMContext, app: App) -> None:
+    val = parse_int(message.text)
+    if val is None or not 0 <= val <= 100_000:
+        await render(message, app, "❗️ یک عدد معتبر وارد کنید (۰ برای نامحدود).")
+        return
+    await state.update_data(q_stock=None if val == 0 else val)
+    await state.set_state(QuotaPlanForm.max_per_user)
+    await render(
+        message,
+        app,
+        "🎯 <b>مرحله ۶/۷ — سهمیه هر کاربر</b>\n\n"
+        "هر کاربر حداکثر چند بار بتواند این محصول را بخرد؟\n"
+        "• <code>1</code> = هر کاربر فقط ۱ بار\n"
+        "• <code>2</code> = هر کاربر حداکثر ۲ بار\n"
+        "• <code>0</code> = نامحدود برای هر کاربر",
+        Kb().cancel(AvPlanCB(action="quota_list")).markup(),
+    )
+
+
+@router.message(QuotaPlanForm.max_per_user, F.text, NOT_COMMAND)
+async def msg_quota_max_user(message: Message, state: FSMContext, app: App, session: AsyncSession) -> None:
+    val = parse_int(message.text)
+    if val is None or not 0 <= val <= 1000:
+        await render(message, app, "❗️ یک عدد معتبر (۰ تا ۱۰۰۰) وارد کنید.")
+        return
+    await state.update_data(q_max_per_user=val)
+    panels = await _active_panels(session)
+    if not panels:
+        await _finish_quota_plan(message, state, app, session, panel_id=None)
+        return
+    await state.set_state(QuotaPlanForm.panel_id)
+    kb = Kb()
+    for p in panels:
+        kb.row(blue(_panel_label(p), AvPlanCB(action="quota_panel", id=p.id)))
+    kb.row(blue("🔄 پنل پیش‌فرض", AvPlanCB(action="quota_panel", id=0)))
+    kb.cancel(AvPlanCB(action="quota_list"))
+    await render(message, app, "🎯 <b>مرحله ۷/۷ — انتخاب پنل</b>\n\nپنل ارائه‌دهنده این محصول را انتخاب کنید:", kb.markup())
+
+
+@router.callback_query(QuotaPlanForm.panel_id, AvPlanCB.filter(F.action == "quota_panel"))
+async def cb_quota_panel(call: CallbackQuery, callback_data: AvPlanCB, state: FSMContext, app: App, session: AsyncSession) -> None:
+    pid = int(callback_data.id) or None
+    await _finish_quota_plan(call, state, app, session, panel_id=pid)
+
+
+async def _finish_quota_plan(
+    event: Message | CallbackQuery,
+    state: FSMContext,
+    app: App,
+    session: AsyncSession,
+    *,
+    panel_id: int | None,
+) -> None:
+    data = await state.get_data()
+    await state.clear()
+    plan = Product(
+        kind=VPN,
+        category_id=None,
+        panel_id=panel_id,
+        title=str(data.get("q_title") or "محصول سهمیه‌بندی"),
+        price=int(data.get("q_price") or 0),
+        data_gb=int(data.get("q_gb") or 0),
+        days=int(data.get("q_days") or 0),
+        user_limit=1,
+        stock=data.get("q_stock"),
+        specs={"is_quota": True, "max_per_user": int(data.get("q_max_per_user") or 0)},
+        is_active=True,
+    )
+    session.add(plan)
+    await session.flush()
+    await show_plan(event, app, session, plan)
 
 
 class PlanMaxUserForm(StatesGroup):

@@ -105,12 +105,8 @@ async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> I
     site_on = botlicense.is_vendor(app) or bool(await app.settings.get(K.BOT_SITE_ENABLED))
     site_btn = button(common.BTN_OPEN_SITE, url=site_url) if (site_url and site_on) else None
     kb.row(bot_shop_btn, site_btn)
-    if on("speedtest"):
-        from app.services.speedtest_render import resolve_speedtest_url
-
-        st_url = await resolve_speedtest_url(app)
-        if st_url:
-            kb.row(green("⚡️ اسپید تست", web_app=st_url))
+    if bool(await app.settings.get(K.LIVE_RATES_ENABLED)) and on("rates"):
+        kb.row(blue("💱 نرخ لحظه‌ای ارز و طلا", MenuCB(action="rates")))
     if is_admin:
         kb.row(blue(common.BTN_ADMIN, AdminCB(section="home")))
     return kb.markup()
@@ -370,8 +366,17 @@ async def show_services(event, app: App, session: AsyncSession, user: User, page
         .order_by(Service.id.desc())
     )
     services = (await session.execute(query.offset(page * SERVICES_PAGE).limit(SERVICES_PAGE + 1))).scalars().all()
+    vis = await app.settings.get(K.BOT_BUTTON_VISIBILITY)
+    st_url = None
+    if not isinstance(vis, dict) or bool(vis.get("speedtest", True)):
+        from app.services.speedtest_render import resolve_speedtest_url
+
+        st_url = await resolve_speedtest_url(app)
     if not services and page == 0:
-        kb = Kb().row(green(common.BTN_BUY_VPN, MenuCB(action="buy"))).back(MenuCB(action="home"))
+        kb = Kb().row(green(common.BTN_BUY_VPN, MenuCB(action="buy")))
+        if st_url:
+            kb.row(green("⚡️ اسپید تست", web_app=st_url))
+        kb.back(MenuCB(action="home"))
         if await app.settings.get(K.RICH_UI_ENABLED):
             empty_text = "\n\n".join([
                 rich_ui.heading("🌍 سرویس‌های من"),
@@ -392,6 +397,8 @@ async def show_services(event, app: App, session: AsyncSession, user: User, page
         blue(common.BTN_PREV, MenuCB(action="services", arg=page - 1)) if page > 0 else None,
         blue(common.BTN_NEXT, MenuCB(action="services", arg=page + 1)) if len(services) > SERVICES_PAGE else None,
     )
+    if st_url:
+        kb.row(green("⚡️ اسپید تست", web_app=st_url))
     kb.back(MenuCB(action="home"))
     if await app.settings.get(K.RICH_UI_ENABLED):
         total, active, pending = (
@@ -424,6 +431,40 @@ async def show_services(event, app: App, session: AsyncSession, user: User, page
     else:
         title = common.MY_SERVICES_TITLE
     await render(event, app, title, kb.markup())
+
+
+@router.callback_query(MenuCB.filter(F.action == "rates"))
+async def cb_live_rates(call: CallbackQuery, callback_data: MenuCB, app: App) -> None:
+    from datetime import datetime, timezone
+
+    from app.services import live_rates
+    from app.utils.jalali import jalali_datetime
+
+    force = callback_data.arg == 1
+    if force:
+        with contextlib.suppress(TelegramBadRequest):
+            await call.answer("🔄 در حال دریافت نرخ لحظه‌ای...")
+    items = await live_rates.fetch_live_rates(app, force=force)
+    now_str = jalali_datetime(datetime.now(timezone.utc))
+    if not items:
+        text = (
+            "💱 <b>نرخ لحظه‌ای ارز، طلا و سکه</b>\n\n"
+            "⚠️ در حال حاضر دریافت نرخ زنده با اختلال موقت مواجه شد. لطفاً چند لحظه بعد دوباره تلاش کنید."
+        )
+    else:
+        rows = [[item.title, item.price_text, live_rates.trend_badge(item)] for item in items]
+        text = "\n\n".join([
+            rich_ui.heading("💱 نرخ لحظه‌ای ارز، طلا و سکه"),
+            rich_ui.grid_table(["💎 عنوان", "💰 قیمت", "📊 تغییر"], rows),
+            rich_ui.kv_table([("🕒 آخرین بروزرسانی", now_str)]),
+        ])
+    markup = (
+        Kb()
+        .row(green("🔄 بروزرسانی لحظه‌ای", MenuCB(action="rates", arg=1)))
+        .back(MenuCB(action="home"), common.BTN_BACK)
+        .markup()
+    )
+    await render(call, app, text, markup)
 
 
 @router.callback_query(MenuCB.filter(F.action == "services"))

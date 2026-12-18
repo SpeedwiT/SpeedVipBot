@@ -101,6 +101,78 @@ async def show_settings(event: Message | CallbackQuery, app: App) -> None:
     ))
 
 
+@router.callback_query(SettingsCB.filter(F.action == "rates"))
+async def cb_rates_admin(call: CallbackQuery, app: App) -> None:
+    await show_live_rates_admin(call, app)
+
+
+@router.callback_query(SettingsCB.filter(F.action == "rates_toggle"))
+async def cb_rates_toggle(call: CallbackQuery, app: App) -> None:
+    cur = bool(await app.settings.get(K.LIVE_RATES_ENABLED))
+    await app.settings.set(K.LIVE_RATES_ENABLED, not cur)
+    with contextlib.suppress(TelegramBadRequest):
+        await call.answer("✅ ذخیره شد.")
+    await show_live_rates_admin(call, app)
+
+
+@router.callback_query(SettingsCB.filter(F.action == "rates_item"))
+async def cb_rates_item_toggle(call: CallbackQuery, callback_data: SettingsCB, app: App) -> None:
+    from app.services import live_rates
+
+    idx = int(callback_data.arg)
+    if not 0 <= idx < len(live_rates.RATES_CATALOG):
+        await call.answer("❗️ مورد نامعتبر", show_alert=True)
+        return
+    spec = live_rates.RATES_CATALOG[idx]
+    selected = list(await live_rates.get_selected_keys(app))
+    if spec.key in selected:
+        if len(selected) <= 1:
+            await call.answer("⚠️ حداقل یک ارز یا طلا باید فعال بماند.", show_alert=True)
+            return
+        selected.remove(spec.key)
+    else:
+        selected.append(spec.key)
+    order = [item.key for item in live_rates.RATES_CATALOG if item.key in set(selected)]
+    await app.settings.set(K.LIVE_RATES_ITEMS, order)
+    with contextlib.suppress(TelegramBadRequest):
+        await call.answer("✅ ذخیره شد.")
+    await show_live_rates_admin(call, app)
+
+
+async def show_live_rates_admin(event: Message | CallbackQuery, app: App) -> None:
+    from app.services import live_rates
+
+    enabled = bool(await app.settings.get(K.LIVE_RATES_ENABLED))
+    selected = set(await live_rates.get_selected_keys(app))
+    kb_b = Kb().row(
+        red("⏸ غیرفعال‌سازی نمایش نرخ", SettingsCB(action="rates_toggle"))
+        if enabled
+        else green("▶️ فعال‌سازی نمایش نرخ", SettingsCB(action="rates_toggle"))
+    )
+    pair: list = []
+    for idx, spec in enumerate(live_rates.RATES_CATALOG):
+        on_item = spec.key in selected
+        btn = (
+            green(f"✅ {spec.title}", SettingsCB(action="rates_item", arg=idx))
+            if on_item
+            else blue(f"▫️ {spec.title}", SettingsCB(action="rates_item", arg=idx))
+        )
+        pair.append(btn)
+        if len(pair) == 2:
+            kb_b.row(*pair)
+            pair = []
+    if pair:
+        kb_b.row(*pair)
+    kb_b.row(red(common.BTN_BACK, AdminCB(section="settings")))
+    text = (
+        "💱 <b>مدیریت نرخ لحظه‌ای ارز، طلا و سکه</b>\n\n"
+        f"• وضعیت نمایش در منوی اصلی: <b>{'فعال ✅' if enabled else 'غیرفعال ⏸'}</b>\n"
+        f"• موارد انتخاب‌شده: <b>{len(selected)} از {len(live_rates.RATES_CATALOG)}</b>\n\n"
+        "روی هر مورد بزنید تا در جدول زنده کاربران نمایش داده یا مخفی شود 👇"
+    )
+    await render(event, app, text, kb_b.markup())
+
+
 async def show_phone_verify_admin(event: Message | CallbackQuery, app: App) -> None:
     enabled = bool(await app.settings.get(K.PHONE_VERIFY_ENABLED))
     iran_only = bool(await app.settings.get(K.PHONE_VERIFY_IRAN_ONLY))
