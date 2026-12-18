@@ -366,9 +366,9 @@ async def show_services(event, app: App, session: AsyncSession, user: User, page
         .order_by(Service.id.desc())
     )
     services = (await session.execute(query.offset(page * SERVICES_PAGE).limit(SERVICES_PAGE + 1))).scalars().all()
-    vis = await app.settings.get(K.BOT_BUTTON_VISIBILITY)
+    off = await menu_items.disabled(app)
     st_url = None
-    if not isinstance(vis, dict) or bool(vis.get("speedtest", True)):
+    if "speedtest" not in off:
         from app.services.speedtest_render import resolve_speedtest_url
 
         st_url = await resolve_speedtest_url(app)
