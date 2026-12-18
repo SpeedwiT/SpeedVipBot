@@ -13,10 +13,10 @@ import aiohttp
 from app.core.context import App
 from app.services.settings import K
 
-_TGJU_URL = "https://api.tgju.org/v1/market/indicator/summary-table-data/{slug}?length=1"
+_TGJU_URL = "https://api.tgju.org/v1/market/indicator/summary-table-data/{slug}?length=1&_t={ts}"
 _TAG_RE = re.compile(r"<[^>]+>")
 
-CACHE_TTL = 30.0
+CACHE_TTL = 5.0
 _cache_at: float = 0.0
 _cache_data: dict[str, "RateItem"] = {}
 
@@ -92,7 +92,7 @@ def _format_price(val: float, spec: RateSpec) -> str:
 
 
 async def _fetch_one(session: aiohttp.ClientSession, spec: RateSpec, prev_num: float = 0.0) -> RateItem | None:
-    url = _TGJU_URL.format(slug=spec.slug)
+    url = _TGJU_URL.format(slug=spec.slug, ts=int(time.time()))
     try:
         async with session.get(url, timeout=aiohttp.ClientTimeout(total=4.5)) as resp:
             if resp.status != 200:

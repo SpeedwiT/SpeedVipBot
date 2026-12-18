@@ -437,15 +437,17 @@ async def show_services(event, app: App, session: AsyncSession, user: User, page
 async def cb_live_rates(call: CallbackQuery, callback_data: MenuCB, app: App) -> None:
     from datetime import datetime, timezone
 
+    from aiogram.exceptions import TelegramBadRequest
+
     from app.services import live_rates
-    from app.utils.jalali import jdatetime_str
+    from app.utils.jalali import to_jalali
 
     force = callback_data.arg == 1
     if force:
         with contextlib.suppress(TelegramBadRequest):
             await call.answer("🔄 در حال دریافت نرخ لحظه‌ای...")
     items = await live_rates.fetch_live_rates(app, force=force)
-    now_str = jdatetime_str(datetime.now(timezone.utc))
+    now_str = to_jalali(datetime.now(timezone.utc)).strftime("%Y/%m/%d - %H:%M:%S")
     if not items:
         text = (
             "💱 <b>نرخ لحظه‌ای ارز، طلا و سکه</b>\n\n"
