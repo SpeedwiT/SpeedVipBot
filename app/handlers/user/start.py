@@ -366,17 +366,8 @@ async def show_services(event, app: App, session: AsyncSession, user: User, page
         .order_by(Service.id.desc())
     )
     services = (await session.execute(query.offset(page * SERVICES_PAGE).limit(SERVICES_PAGE + 1))).scalars().all()
-    off = await menu_items.disabled(app)
-    st_url = None
-    if "speedtest" not in off:
-        from app.services.speedtest_render import resolve_speedtest_url
-
-        st_url = await resolve_speedtest_url(app)
     if not services and page == 0:
-        kb = Kb().row(green(common.BTN_BUY_VPN, MenuCB(action="buy")))
-        if st_url:
-            kb.row(green("⚡️ اسپید تست", web_app=st_url))
-        kb.back(MenuCB(action="home"))
+        kb = Kb().row(green(common.BTN_BUY_VPN, MenuCB(action="buy"))).back(MenuCB(action="home"))
         if await app.settings.get(K.RICH_UI_ENABLED):
             empty_text = "\n\n".join([
                 rich_ui.heading("🌍 سرویس‌های من"),
@@ -397,8 +388,6 @@ async def show_services(event, app: App, session: AsyncSession, user: User, page
         blue(common.BTN_PREV, MenuCB(action="services", arg=page - 1)) if page > 0 else None,
         blue(common.BTN_NEXT, MenuCB(action="services", arg=page + 1)) if len(services) > SERVICES_PAGE else None,
     )
-    if st_url:
-        kb.row(green("⚡️ اسپید تست", web_app=st_url))
     kb.back(MenuCB(action="home"))
     if await app.settings.get(K.RICH_UI_ENABLED):
         total, active, pending = (
