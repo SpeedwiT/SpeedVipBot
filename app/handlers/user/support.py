@@ -15,6 +15,7 @@ from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Filter
 from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,9 +32,10 @@ from app.states.support import TicketForm
 from app.texts import common
 from app.texts import support as texts
 from app.ui import rich as rich_ui
+from app.ui.buttons import Kb
 from app.ui.screen import render
 from app.utils.jalali import jdatetime_str
-from app.utils.text import esc
+from app.utils.text import esc, fit
 
 router = Router(name="user.support")
 router.message.filter(IsPrivate())
@@ -487,6 +489,163 @@ async def ticket_close(
     await session.commit()
     await render(call, app, texts.TICKET_CLOSED_BY_USER.format(id=closed.id), kb.after_user_message(closed.id))
     await tickets.notify_admins_user_closed(bot, app, session, closed)
+
+
+class FeedbackForm(StatesGroup):
+    text = State()
+
+
+async def _show_feedback_home(event, app: App) -> None:
+    text = "\n\n".join([
+        rich_ui.heading("💡 پیشنهاد و انتقاد"),
+        rich_ui.kv_table([
+            ("💡 ثبت پیشنهاد", "ارسال ایده برای بهبود خدمات ربات"),
+            ("📝 ثبت انتقاد", "گزارش مشکل یا نارضایتی از بخش‌ها"),
+            ("🔎 پیگیری وضعیت", "مشاهده وضعیت تایید یا انجام‌شده‌ها"),
+        ]),
+        rich_ui.quote("یکی از گزینه‌های زیر را انتخاب کنید 👇"),
+    ])
+    await render(event, app, text, kb.feedback_home())
+
+
+@router.callback_query(kb.FbCB.filter(F.action.in_({"home", "cancel"})))
+async def fb_home(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.clear()
+    await _show_feedback_home(call, app)
+
+
+@router.callback_query(kb.FbCB.filter(F.action == "new"))
+async def fb_new(call: CallbackQuery, callback_data: kb.FbCB, app: App, session: AsyncSession, state: FSMContext) -> None:
+    from app.services import feedback
+
+    kind = callback_data.arg if callback_data.arg in feedback.KIND_LABELS else "suggestion"
+    depts = await tickets.active_departments(app, session)
+    await state.clear()
+    await state.update_data(fb_kind=kind)
+    title = feedback.KIND_LABELS[kind]
+    await render(
+        call,
+        app,
+        f"{title}\n\n📌 <b>مرحله ۱ از ۲:</b> دسته‌بندی محصول یا بخش مرتبط را انتخاب کنید (یا گزینه «سایر»):",
+        kb.feedback_departments(depts),
+    )
+
+
+@router.callback_query(kb.FbCB.filter(F.action == "dept"))
+async def fb_dept(call: CallbackQuery, callback_data: kb.FbCB, app: App, session: AsyncSession, state: FSMContext) -> None:
+    from app.services import feedback
+
+    data = await state.get_data()
+    kind = str(data.get("fb_kind") or "suggestion")
+    depts = await tickets.active_departments(app, session)
+    dept = next((d for d in depts if d.key == callback_data.arg), None)
+    dept_key = dept.key if dept else callback_data.arg
+    dept_label = dept.label if dept else tickets.department_label(dept_key)
+    await state.set_state(FeedbackForm.text)
+    await state.update_data(fb_kind=kind, fb_dept_key=dept_key, fb_dept_label=dept_label)
+    await render(
+        call,
+        app,
+        f"{feedback.KIND_LABELS.get(kind, '💡 پیشنهاد')} — <b>{esc(dept_label)}</b>\n\n"
+        "✍️ <b>مرحله ۲ از ۲:</b> لطفاً متن پیشنهاد یا انتقاد خود را ارسال کنید:",
+        Kb().cancel(kb.FbCB(action="cancel")).markup(),
+    )
+
+
+@router.message(FeedbackForm.text, F.text, NOT_COMMAND)
+async def fb_submit(message: Message, bot: Bot, app: App, state: FSMContext, user: User) -> None:
+    from app.services import feedback
+    from app.services.notify import safe_send
+
+    txt = (message.text or "").strip()
+    if len(txt) < 3:
+        await render(message, app, "❗️ لطفاً متن کامل‌تری (حداقل ۳ کاراکتر) ارسال کنید.", Kb().cancel(kb.FbCB(action="cancel")).markup())
+        return
+    data = await state.get_data()
+    await state.clear()
+    kind = str(data.get("fb_kind") or "suggestion")
+    dept_key = str(data.get("fb_dept_key") or "general")
+    dept_label = str(data.get("fb_dept_label") or "سایر 💬")
+    item = await feedback.create_item(
+        app,
+        user_id=user.id,
+        full_name=user.full_name or "کاربر",
+        username=user.username,
+        kind=kind,
+        dept_key=dept_key,
+        dept_label=dept_label,
+        text=txt,
+    )
+    await render(
+        message,
+        app,
+        f"✅ <b>{feedback.KIND_LABELS[item['kind']]} شما با موفقیت ثبت شد!</b>\n\n"
+        f"• کد پیگیری: <code>#FB-{item['id']}</code>\n"
+        f"• بخش مرتبط: <b>{esc(dept_label)}</b>\n"
+        f"• وضعیت فعلی: <b>{feedback.STATUS_LABELS['pending']}</b>\n\n"
+        "از بخش «🔎 پیگیری پیشنهاد و انتقاد» می‌توانید نتیجه و تغییر وضعیت را دنبال کنید.",
+        kb.feedback_home(),
+    )
+    uname = f"@{user.username}" if user.username else f"<code>{user.id}</code>"
+    admin_msg = (
+        f"📬 <b>ثبت {feedback.KIND_LABELS[item['kind']]} جدید (#FB-{item['id']})</b>\n\n"
+        f"👤 کاربر: <b>{esc(user.full_name or 'کاربر')}</b> ({uname})\n"
+        f"📂 بخش: <b>{esc(dept_label)}</b>\n"
+        f"📝 متن:\n<blockquote>{esc(txt[:1000])}</blockquote>"
+    )
+    admin_kb = kb.admin_feedback_view(int(item["id"]), back_status="pending")
+    for aid in app.config.admin_ids:
+        await safe_send(bot, aid, admin_msg, reply_markup=admin_kb)
+
+
+@router.callback_query(kb.FbCB.filter(F.action == "track"))
+async def fb_track(call: CallbackQuery, app: App, user: User) -> None:
+    from app.services import feedback
+
+    items = await feedback.list_items(app, user_id=user.id)
+    if not items:
+        await render(
+            call,
+            app,
+            "🔎 <b>پیگیری پیشنهاد و انتقاد</b>\n\nشما هنوز هیچ پیشنهاد یا انتقادی ثبت نکرده‌اید.",
+            kb.feedback_home(),
+        )
+        return
+    rows = [
+        [
+            f"#FB-{it['id']} · {esc(fit(it.get('dept_label', ''), 18))}",
+            feedback.STATUS_LABELS.get(str(it.get("status") or "pending"), "⏳ در انتظار بررسی"),
+        ]
+        for it in items[:10]
+    ]
+    text = "\n\n".join([
+        rich_ui.heading("🔎 پیگیری پیشنهاد و انتقادهای شما"),
+        rich_ui.grid_table(["📌 شناسه و بخش", "📊 وضعیت"], rows),
+        rich_ui.quote("برای مشاهده جزئیات هر مورد روی آن بزنید 👇"),
+    ])
+    await render(call, app, text, kb.feedback_track_list(items, status_labels=feedback.STATUS_LABELS))
+
+
+@router.callback_query(kb.FbCB.filter(F.action == "view"))
+async def fb_view(call: CallbackQuery, callback_data: kb.FbCB, app: App, user: User) -> None:
+    from datetime import datetime, timezone
+
+    from app.services import feedback
+
+    item = await feedback.get_item(app, callback_data.id)
+    if item is None or int(item.get("user_id") or 0) != user.id:
+        await call.answer("❗️ مورد یافت نشد.", show_alert=True)
+        return
+    st_txt = feedback.STATUS_LABELS.get(str(item.get("status") or "pending"), "⏳ در انتظار بررسی")
+    dt = jdatetime_str(datetime.fromtimestamp(int(item.get("created_at") or 0), tz=timezone.utc), app.config.tz)
+    text = (
+        f"{feedback.KIND_LABELS.get(item.get('kind', 'suggestion'), '💡 پیشنهاد')} <b>#FB-{item['id']}</b>\n\n"
+        f"• بخش مرتبط: <b>{esc(item.get('dept_label', ''))}</b>\n"
+        f"• وضعیت فعلی: <b>{st_txt}</b>\n"
+        f"• تاریخ ثبت: <code>{dt}</code>\n\n"
+        f"📝 متن ارسالی:\n<blockquote>{esc(item.get('text', ''))}</blockquote>"
+    )
+    await render(call, app, text, Kb().back(kb.FbCB(action="track")).markup())
 
 
 __all__ = ["router", "screen", "ticket_view_text"]

@@ -372,4 +372,78 @@ async def ticket_close_reopen(
     )
 
 
+async def show_admin_feedback_list(event: CallbackQuery | Message, app: App, *, status: str = "pending") -> None:
+    from app.services import feedback
+
+    items = await feedback.list_items(app, status=status)
+    title_st = "همه موارد" if status == "all" else feedback.STATUS_LABELS.get(status, status)
+    text = (
+        "💡 <b>مدیریت پیشنهادات و انتقادات کاربران</b>\n\n"
+        f"• فیلتر فعلی: <b>{title_st}</b>\n"
+        f"• تعداد: <b>{len(items)} مورد</b>\n\n"
+        "برای بررسی و تغییر وضعیت روی هر مورد بزنید 👇"
+    )
+    await render(event, app, text, kb.admin_feedback_list(items, active_status=status))
+
+
+@router.callback_query(AdminCB.filter(F.section == "feedback"))
+async def cb_admin_feedback_home(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    await state.clear()
+    await show_admin_feedback_list(call, app, status="pending")
+
+
+@router.callback_query(kb.AfbCB.filter(F.action == "list"))
+async def cb_admin_feedback_list(call: CallbackQuery, callback_data: kb.AfbCB, app: App) -> None:
+    await show_admin_feedback_list(call, app, status=callback_data.arg or "pending")
+
+
+@router.callback_query(kb.AfbCB.filter(F.action == "view"))
+async def cb_admin_feedback_view(call: CallbackQuery, callback_data: kb.AfbCB, app: App) -> None:
+    from datetime import datetime, timezone
+
+    from app.services import feedback
+
+    item = await feedback.get_item(app, callback_data.id)
+    if item is None:
+        await call.answer("❗️ مورد یافت نشد.", show_alert=True)
+        await show_admin_feedback_list(call, app, status=callback_data.arg or "pending")
+        return
+    uname = f"@{item['username']}" if item.get("username") else f"<code>{item['user_id']}</code>"
+    dt = jdatetime_str(datetime.fromtimestamp(int(item.get("created_at") or 0), tz=timezone.utc), app.config.tz)
+    st_txt = feedback.STATUS_LABELS.get(str(item.get("status") or "pending"), "⏳ در انتظار بررسی")
+    text = (
+        f"{feedback.KIND_LABELS.get(item.get('kind', 'suggestion'), '💡 پیشنهاد')} <b>#FB-{item['id']}</b>\n\n"
+        f"👤 کاربر: <b>{esc(item.get('full_name', 'کاربر'))}</b> ({uname})\n"
+        f"📂 بخش: <b>{esc(item.get('dept_label', ''))}</b>\n"
+        f"📊 وضعیت فعلی: <b>{st_txt}</b>\n"
+        f"🕒 تاریخ: <code>{dt}</code>\n\n"
+        f"📝 متن:\n<blockquote>{esc(item.get('text', ''))}</blockquote>"
+    )
+    await render(call, app, text, kb.admin_feedback_view(int(item["id"]), back_status=callback_data.arg or "pending"))
+
+
+@router.callback_query(kb.AfbCB.filter(F.action == "status"))
+async def cb_admin_feedback_status(call: CallbackQuery, callback_data: kb.AfbCB, bot: Bot, app: App) -> None:
+    from app.services import feedback
+    from app.services.notify import safe_send
+
+    new_status = callback_data.arg
+    updated = await feedback.update_status(app, callback_data.id, new_status)
+    if updated is None:
+        await call.answer("❗️ مورد یافت نشد.", show_alert=True)
+        return
+    st_txt = feedback.STATUS_LABELS.get(new_status, new_status)
+    with contextlib.suppress(TelegramBadRequest):
+        await call.answer(f"✅ وضعیت به «{st_txt}» تغییر یافت.")
+    await safe_send(
+        bot,
+        int(updated["user_id"]),
+        f"🔔 <b>به‌روزرسانی وضعیت {feedback.KIND_LABELS.get(updated.get('kind', 'suggestion'))} #FB-{updated['id']}</b>\n\n"
+        f"• بخش مرتبط: <b>{esc(updated.get('dept_label', ''))}</b>\n"
+        f"• وضعیت جدید: <b>{st_txt}</b>",
+    )
+    callback_data_view = kb.AfbCB(action="view", id=callback_data.id, arg=new_status)
+    await cb_admin_feedback_view(call, callback_data_view, app)
+
+
 __all__ = ["router", "send_admin_reply", "ticket_view_text", "tickets_screen"]

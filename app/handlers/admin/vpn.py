@@ -200,12 +200,7 @@ async def _categories(session: AsyncSession, *, lock: bool = False) -> list[Cate
     stmt = select(Category).where(Category.kind == VPN).order_by(Category.sort_order, Category.id)
     if lock:
         stmt = stmt.with_for_update()
-    return [p for p in (await session.execute(stmt)).scalars().all() if not (p.specs or {}).get("is_quota")]
-
-
-async def _quota_plans(session: AsyncSession) -> list[Product]:
-    stmt = select(Product).where(Product.kind == VPN).order_by(Product.sort_order, Product.id)
-    return [p for p in (await session.execute(stmt)).scalars().all() if (p.specs or {}).get("is_quota")]
+    return list((await session.execute(stmt)).scalars().all())
 
 
 async def _plans(session: AsyncSession, category_id: int, *, lock: bool = False) -> list[Product]:
@@ -1781,9 +1776,13 @@ async def cb_plan_delete_ok(call: CallbackQuery, callback_data: AvPlanCB, app: A
     if plan is None:
         return
     title, category_id = plan.title, plan.category_id
+    is_quota = bool((plan.specs or {}).get("is_quota"))
     await session.delete(plan)
     await session.flush()
     await _toast(call, t.PLAN_DELETED.format(title=title))
+    if is_quota:
+        await show_quota_plans(call, app, session)
+        return
     category = await _vpn_category(session, category_id)
     if category is not None:
         await show_plans(call, app, session, category)

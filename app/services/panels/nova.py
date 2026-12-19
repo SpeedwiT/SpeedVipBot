@@ -838,7 +838,38 @@ class NovaClient(XuiClient):
             if info is not None:
                 return await self._attach_openvpn_file(info)
             raise UserNotFound(username)
-        info = await super().get_user(username, panel_ref)
+        try:
+            info = await super().get_user(username, panel_ref)
+        except UserNotFound:
+            row = await self._openvpn_find(username)
+            if row is not None:
+                return await self._attach_openvpn_file(self._openvpn_info(username, row))
+            ovpn_info = await self._unified_openvpn_get(username)
+            if ovpn_info is not None:
+                return await self._attach_openvpn_file(ovpn_info)
+            from app.services.panels.xui import _settings
+
+            target = username.strip().lower()
+            with contextlib.suppress(PanelError):
+                for inbound in await self._inbounds():
+                    if str(inbound.get("protocol") or "").lower() != "wireguard":
+                        continue
+                    peers = _settings(inbound).get("peers") or []
+                    for idx, peer in enumerate(peers):
+                        if not isinstance(peer, dict):
+                            continue
+                        name = str(peer.get("email") or peer.get("remark") or peer.get("name") or f"wg_{inbound.get('id')}_{idx + 1}").strip()
+                        if name.lower() == target:
+                            return VpnUserInfo(
+                                username=name,
+                                status="active",
+                                used_bytes=0,
+                                data_limit_bytes=None,
+                                expire_at=None,
+                                sub_url=None,
+                                panel_ref=f"{WG_PANEL_REF_PREFIX}{inbound.get('id')}:{idx}",
+                            )
+            raise
         if (panel_ref or "").startswith(WG_PANEL_REF_PREFIX):
             # Keep the `wg:` marker on the ref so the mode stays detected after sync overwrites it,
             # and re-attach the .conf so a refresh keeps (or recovers) the WireGuard file.

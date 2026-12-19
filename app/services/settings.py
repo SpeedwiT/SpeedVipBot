@@ -55,6 +55,7 @@ class K:
     TG_WALLET_API_KEY = "tg_wallet_api_key"
     LIVE_RATES_ENABLED = "live_rates_enabled"
     LIVE_RATES_ITEMS = "live_rates_items"
+    FEEDBACK_ITEMS = "feedback_items"
     FORCE_JOIN_LEAVE_MODE = "force_join_leave_mode"  # bot_only | bot_and_vpn
     CHANNEL_WELCOME_ENABLED = "channel_welcome_enabled"  # ephemeral "Only visible to you" welcome on channel join
     CHANNEL_WELCOME_TEXT = "channel_welcome_text"
@@ -483,6 +484,7 @@ DEFAULTS: dict[str, Any] = {
     K.TG_WALLET_API_KEY: "",
     K.LIVE_RATES_ENABLED: True,
     K.LIVE_RATES_ITEMS: ["usd", "eur", "gbp", "aed", "try", "usdt", "gold18", "coin_emami", "coin_half", "coin_quarter"],
+    K.FEEDBACK_ITEMS: [],
     K.VPN_FIRST_OFFER: {},
     K.MANAGED_HOSTING_ENABLED: False,
     K.MANAGED_CAPACITY: 0,

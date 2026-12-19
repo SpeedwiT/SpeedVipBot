@@ -535,20 +535,30 @@ async def msg_product_prompt(message: Message, app: App, state: FSMContext) -> N
 
 
 async def _ask_prod_photo(event: Event, app: App, state: FSMContext, description: str) -> None:
-    await state.update_data(prod_desc=description)
+    data = await state.update_data(prod_desc=description, prod_photos=[])
     await state.set_state(VirtualAdmin.prod_photo)
-    await render(event, app, t.ASK_PROD_PHOTO, kb.form_step(await _prod_back(state), skip=True))
+    photos: list[str] = list(data.get("prod_photos") or [])
+    await render(
+        event,
+        app,
+        t.ASK_PROD_PHOTO + "\n\n🖼 می‌توانید <b>حداقل ۱۰ تا ۲۰ عکس</b> به‌صورت پشت‌سرهم ارسال کنید و سپس «✅ ثبت و ادامه» را بزنید.",
+        kb.photo_gallery_step(await _prod_back(state), len(photos)),
+    )
 
 
-async def _prod_summary(event: Event, app: App, state: FSMContext, photo_file_id: str | None) -> None:
-    data = await state.update_data(prod_photo=photo_file_id)
+async def _prod_summary(event: Event, app: App, state: FSMContext, photos: list[str] | str | None) -> None:
+    plist = [photos] if isinstance(photos, str) else list(photos or [])
+    first_photo = plist[0] if plist else None
+    data = await state.update_data(prod_photo=first_photo, prod_photos=plist)
     await state.set_state(VirtualAdmin.prod_confirm)
     description = str(data.get("prod_desc") or "")
     text = t.PROD_SUMMARY.format(
         title=esc(data["prod_title"]), price=_price_text(data["prod_price"], data.get("prod_usd")), days=_days(data["prod_days"]),
         prompt=esc(data.get("prod_prompt") or "") or t.NONE, description=esc(fit(description, 600)) or t.NONE,
     )
-    await render(event, app, text, kb.form_confirm(await _prod_back(state)), photo=photo_file_id)
+    if len(plist) > 1:
+        text += f"\n🖼 تعداد تصاویر: <b>{len(plist)} عکس</b>"
+    await render(event, app, text, kb.form_confirm(await _prod_back(state)), photo=first_photo)
 
 
 @router.message(VirtualAdmin.prod_desc, F.text, NOT_COMMAND)
@@ -563,12 +573,77 @@ async def msg_product_desc(message: Message, app: App, state: FSMContext) -> Non
 
 @router.message(VirtualAdmin.prod_photo, F.photo)
 async def msg_product_photo(message: Message, app: App, state: FSMContext) -> None:
-    await _prod_summary(message, app, state, message.photo[-1].file_id)
+    data = await state.get_data()
+    photos: list[str] = list(data.get("prod_photos") or [])
+    fid = message.photo[-1].file_id
+    if len(photos) >= 20:
+        await render(
+            message,
+            app,
+            f"⚠️ حداکثر ۲۰ عکس مجاز است ({len(photos)} عکس ثبت شده). «✅ ثبت و ادامه» را بزنید.",
+            kb.photo_gallery_step(await _prod_back(state), len(photos)),
+            photo=photos[-1],
+        )
+        return
+    photos.append(fid)
+    await state.update_data(prod_photos=photos)
+    await render(
+        message,
+        app,
+        f"✅ عکس شماره <b>{len(photos)}</b> اضافه شد (تا ۲۰ عکس می‌توانید بفرستید).\n\nعکس بعدی را بفرستید یا «✅ ثبت و ادامه» را بزنید:",
+        kb.photo_gallery_step(await _prod_back(state), len(photos)),
+        photo=fid,
+    )
 
 
 @router.message(VirtualAdmin.prod_photo, NOT_COMMAND)
 async def msg_product_photo_invalid(message: Message, app: App, state: FSMContext) -> None:
-    await render(message, app, _with_note(t.ERR_PHOTO, t.ASK_PROD_PHOTO), kb.form_step(await _prod_back(state), skip=True))
+    data = await state.get_data()
+    photos: list[str] = list(data.get("prod_photos") or [])
+    await render(message, app, _with_note(t.ERR_PHOTO, t.ASK_PROD_PHOTO), kb.photo_gallery_step(await _prod_back(state), len(photos)))
+
+
+@router.callback_query(kb.AgsCB.filter(F.action == "photo_pop"))
+async def cb_photo_pop(call: CallbackQuery, callback_data: kb.AgsCB, app: App, state: FSMContext) -> None:
+    current = await state.get_state()
+    data = await state.get_data()
+    if current == VirtualAdmin.prod_photo.state:
+        photos = list(data.get("prod_photos") or [])
+        if photos:
+            photos.pop()
+            await state.update_data(prod_photos=photos)
+        await render(
+            call,
+            app,
+            f"🗑 آخرین عکس حذف شد. تعداد فعلی: <b>{len(photos)} عکس</b>\n\nعکس بعدی را بفرستید یا ثبت کنید:",
+            kb.photo_gallery_step(await _prod_back(state), len(photos)),
+        )
+        return
+    if current == VirtualAdmin.edit.state and data.get("edit_field") == "photo":
+        photos = list(data.get("edit_photos") or [])
+        if photos:
+            photos.pop()
+            await state.update_data(edit_photos=photos)
+        pid = int(data.get("edit_id") or callback_data.id or 0)
+        await render(
+            call,
+            app,
+            f"🗑 آخرین عکس حذف شد. تعداد فعلی: <b>{len(photos)} عکس</b>\n\nعکس جدید بفرستید یا «✅ ثبت و ادامه» را بزنید:",
+            kb.photo_gallery_step(_edit_back("photo", pid), len(photos), is_edit=True, item_id=pid),
+        )
+
+
+@router.callback_query(kb.AgsCB.filter(F.action == "photos_done"))
+async def cb_photos_done(call: CallbackQuery, callback_data: kb.AgsCB, app: App, session: AsyncSession, state: FSMContext) -> None:
+    current = await state.get_state()
+    data = await state.get_data()
+    if current == VirtualAdmin.prod_photo.state:
+        photos = list(data.get("prod_photos") or [])
+        await _prod_summary(call, app, state, photos)
+        return
+    if current == VirtualAdmin.edit.state and data.get("edit_field") == "photo":
+        photos = list(data.get("edit_photos") or [])
+        await _apply_edit(call, app, session, state, photos)
 
 
 @router.callback_query(kb.AgsCB.filter(F.action == "skip"))
@@ -615,8 +690,12 @@ async def cb_ok(call: CallbackQuery, app: App, session: AsyncSession, state: FSM
             select(func.coalesce(func.max(Product.sort_order), 0)).where(Product.category_id == cat.id)
         )
         specs: dict[str, Any] = {"input_prompt": data["prod_prompt"]} if data.get("prod_prompt") else {}
-        if data.get("prod_photo"):
-            specs["photo_file_id"] = data["prod_photo"]
+        plist = [str(x) for x in (data.get("prod_photos") or []) if x]
+        if not plist and data.get("prod_photo"):
+            plist = [str(data["prod_photo"])]
+        if plist:
+            specs["photo_file_ids"] = plist[:20]
+            specs["photo_file_id"] = plist[0]
         product = Product(
             kind=vs.KIND.value, category_id=cat.id, title=data["prod_title"], price=data["prod_price"],
             days=data["prod_days"], description=data.get("prod_desc") or "", specs=specs,
@@ -641,15 +720,27 @@ def _edit_back(field: str, item_id: int) -> kb.AgsCB:
 
 
 @router.callback_query(kb.AgsCB.filter(F.action == "edit"))
-async def cb_edit(call: CallbackQuery, callback_data: kb.AgsCB, app: App, state: FSMContext) -> None:
+async def cb_edit(call: CallbackQuery, callback_data: kb.AgsCB, app: App, session: AsyncSession, state: FSMContext) -> None:
     field = callback_data.arg
     if field not in CAT_FIELDS | PROD_FIELDS:
         await call.answer()
         return
     await state.clear()
     await state.set_state(VirtualAdmin.edit)
-    await state.update_data(edit_field=field, edit_id=callback_data.id)
     back = _edit_back(field, callback_data.id)
+    if field == "photo":
+        prod = await _product(session, callback_data.id)
+        existing = vs.product_photos(prod) if prod is not None else []
+        await state.update_data(edit_field=field, edit_id=callback_data.id, edit_photos=existing)
+        await render(
+            call,
+            app,
+            f"🖼 <b>مدیریت گالری تصاویر محصول</b>\n\nتعداد عکس فعلی: <b>{len(existing)} عکس</b> (حداکثر ۲۰ عکس)\n"
+            "• عکس‌های جدید را پشت‌سرهم ارسال کنید تا به گالری اضافه شوند، سپس «✅ ثبت و ادامه» را بزنید.",
+            kb.photo_gallery_step(back, len(existing), is_edit=True, item_id=callback_data.id),
+        )
+        return
+    await state.update_data(edit_field=field, edit_id=callback_data.id)
     await render(call, app, t.ASK_EDIT[field], kb.form_step(back, clear=field in CLEARABLE))
 
 
@@ -726,9 +817,17 @@ async def _apply_edit(event: Event, app: App, session: AsyncSession, state: FSMC
         product.specs = specs  # new dict: JSON column change is detected
     elif field == "photo":
         specs = dict(product.specs or {})
-        if value:
-            specs["photo_file_id"] = value
+        if isinstance(value, list):
+            plist = [str(x) for x in value if x][:20]
+        elif value:
+            plist = [str(value)]
         else:
+            plist = []
+        if plist:
+            specs["photo_file_ids"] = plist
+            specs["photo_file_id"] = plist[0]
+        else:
+            specs.pop("photo_file_ids", None)
             specs.pop("photo_file_id", None)
         product.specs = specs
     elif field == "durl":
@@ -757,7 +856,18 @@ async def msg_edit_photo(message: Message, app: App, session: AsyncSession, stat
         back = _edit_back(field, item_id)
         await render(message, app, _with_note(common.SEND_TEXT, t.ASK_EDIT.get(field, "")), kb.form_step(back, clear=field in CLEARABLE))
         return
-    await _apply_edit(message, app, session, state, message.photo[-1].file_id)
+    photos: list[str] = list(data.get("edit_photos") or [])
+    fid = message.photo[-1].file_id
+    if len(photos) < 20:
+        photos.append(fid)
+        await state.update_data(edit_photos=photos)
+    await render(
+        message,
+        app,
+        f"✅ عکس شماره <b>{len(photos)}</b> به گالری اضافه شد (تا ۲۰ عکس مجاز است).\n\nعکس بعدی را بفرستید یا «✅ ثبت و ادامه» را بزنید:",
+        kb.photo_gallery_step(_edit_back("photo", item_id), len(photos), is_edit=True, item_id=item_id),
+        photo=fid,
+    )
 
 
 @router.message(VirtualAdmin.edit, F.text, NOT_COMMAND)
@@ -770,7 +880,8 @@ async def msg_edit(message: Message, app: App, session: AsyncSession, state: FSM
         return
     if field == "photo":
         back = _edit_back(field, item_id)
-        await render(message, app, _with_note(t.ERR_PHOTO, t.ASK_EDIT[field]), kb.form_step(back, clear=True))
+        photos = list(data.get("edit_photos") or [])
+        await render(message, app, _with_note(t.ERR_PHOTO, t.ASK_EDIT[field]), kb.photo_gallery_step(back, len(photos), is_edit=True, item_id=item_id))
         return
     value, error = _parse_field(field, message.text or "")
     if error:

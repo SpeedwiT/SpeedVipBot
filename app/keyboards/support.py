@@ -81,6 +81,22 @@ class AtuCB(CallbackData, prefix="atu"):
     arg: str = ""
 
 
+class FbCB(CallbackData, prefix="fb"):
+    """User suggestions & criticisms. action: home | new | dept | track | view | cancel."""
+
+    action: str
+    id: int = 0
+    arg: str = ""
+
+
+class AfbCB(CallbackData, prefix="afb"):
+    """Admin suggestions & criticisms. action: list | view | status."""
+
+    action: str
+    id: int = 0
+    arg: str = "pending"
+
+
 PRIORITY_BUTTONS = {
     TicketPriority.URGENT.value: texts.BTN_PRIO_URGENT,
     TicketPriority.HIGH.value: texts.BTN_PRIO_HIGH,
@@ -103,9 +119,66 @@ def status_icon(status: str) -> str:
 def support_menu() -> InlineKeyboardMarkup:
     return (
         Kb()
-        .row(green(texts.BTN_TICKETS, TkCB(action="home")))
+        .row(green(texts.BTN_TICKETS, TkCB(action="home")), blue("💡 پیشنهاد و انتقاد", FbCB(action="home")))
         .row(green(texts.BTN_AI, QCB(action="home")))
         .back(MenuCB(action="home"))
+        .markup()
+    )
+
+
+def feedback_home() -> InlineKeyboardMarkup:
+    return (
+        Kb()
+        .row(green("💡 ثبت پیشنهاد", FbCB(action="new", arg="suggestion")), blue("📝 ثبت انتقاد", FbCB(action="new", arg="criticism")))
+        .row(blue("🔎 پیگیری پیشنهاد و انتقاد", FbCB(action="track")))
+        .back(MenuCB(action="support"))
+        .markup()
+    )
+
+
+def feedback_departments(departments: Sequence[Any]) -> InlineKeyboardMarkup:
+    buttons = [blue(dept.label, FbCB(action="dept", arg=dept.key)) for dept in departments]
+    return Kb().rows(buttons, width=2).cancel(FbCB(action="cancel")).markup()
+
+
+def feedback_track_list(items: list[dict], *, status_labels: dict[str, str]) -> InlineKeyboardMarkup:
+    kb = Kb()
+    for it in items[:15]:
+        icon = "💡" if it.get("kind") == "suggestion" else "📝"
+        st = status_labels.get(str(it.get("status") or "pending"), "⏳")
+        st_short = st.split()[0] if st else "•"
+        kb.row(blue(fit(f"{icon} #{it['id']} · {it.get('dept_label', '')} ({st_short})", 36), FbCB(action="view", id=int(it["id"]))))
+    return kb.back(FbCB(action="home")).markup()
+
+
+def admin_feedback_list(items: list[dict], *, active_status: str) -> InlineKeyboardMarkup:
+    kb = Kb().row(
+        (green if active_status == "pending" else blue)("⏳ در انتظار", AfbCB(action="list", arg="pending")),
+        (green if active_status == "reviewing" else blue)("🔍 بررسی", AfbCB(action="list", arg="reviewing")),
+        (green if active_status == "in_progress" else blue)("🛠 در حال انجام", AfbCB(action="list", arg="in_progress")),
+    ).row(
+        (green if active_status == "approved" else blue)("✅ انجام شده", AfbCB(action="list", arg="approved")),
+        (green if active_status == "rejected" else blue)("❌ رد شده", AfbCB(action="list", arg="rejected")),
+        (green if active_status == "all" else blue)("📋 همه", AfbCB(action="list", arg="all")),
+    )
+    for it in items[:12]:
+        icon = "💡" if it.get("kind") == "suggestion" else "📝"
+        kb.row(blue(fit(f"{icon} #{it['id']} · {it.get('full_name', '')} ({it.get('dept_label', '')})", 38), AfbCB(action="view", id=int(it["id"]), arg=active_status)))
+    return kb.back(AdminCB(section="home")).markup()
+
+
+def admin_feedback_view(item_id: int, *, back_status: str = "pending") -> InlineKeyboardMarkup:
+    return (
+        Kb()
+        .row(
+            blue("🔍 در حال بررسی", AfbCB(action="status", id=item_id, arg="reviewing")),
+            blue("🛠 در حال انجام", AfbCB(action="status", id=item_id, arg="in_progress")),
+        )
+        .row(
+            green("✅ تایید و انجام شد", AfbCB(action="status", id=item_id, arg="approved")),
+            red("❌ رد شد", AfbCB(action="status", id=item_id, arg="rejected")),
+        )
+        .back(AfbCB(action="list", arg=back_status))
         .markup()
     )
 

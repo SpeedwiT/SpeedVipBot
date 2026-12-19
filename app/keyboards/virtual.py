@@ -97,8 +97,16 @@ def category(products: list[Product], category_id: int = 0, *, sort: str = "c", 
     return kb.back(GsCB(action="home")).markup()
 
 
-def product(product: Product, available: bool) -> InlineKeyboardMarkup:
+def product(product: Product, available: bool, *, photo_index: int = 0, photo_count: int = 0) -> InlineKeyboardMarkup:
     kb = Kb()
+    if photo_count > 1:
+        prev_idx = (photo_index - 1) % photo_count
+        next_idx = (photo_index + 1) % photo_count
+        kb.row(
+            blue("⏮", GsCB(action="prod", id=product.id, page=prev_idx)),
+            blue(f"🖼 {photo_index + 1} / {photo_count}", GsCB(action="prod", id=product.id, page=photo_index)),
+            blue("⏭", GsCB(action="prod", id=product.id, page=next_idx)),
+        )
     if available:
         kb.row(green(t.BTN_VS_BUY, GsCB(action="buy", id=product.id)), blue(t.BTN_VS_DISCOUNT, GsCB(action="disc", id=product.id)))
     back = GsCB(action="cat", id=product.category_id) if product.category_id else GsCB(action="home")
@@ -240,6 +248,18 @@ def form_step(back: AgsCB, *, skip: bool = False, clear: bool = False) -> Inline
 
 def form_confirm(back: AgsCB) -> InlineKeyboardMarkup:
     return Kb().row(green(t.BTN_AVS_CONFIRM, AgsCB(action="ok"))).cancel(back).markup()
+
+
+def photo_gallery_step(back: AgsCB, count: int, *, is_edit: bool = False, item_id: int = 0) -> InlineKeyboardMarkup:
+    kb = Kb()
+    if count > 0:
+        kb.row(green(f"✅ ثبت و ادامه ({count} عکس)", AgsCB(action="photos_done", id=item_id if is_edit else 0)))
+        kb.row(red("🗑 حذف آخرین عکس", AgsCB(action="photo_pop", id=item_id if is_edit else 0)))
+    if is_edit:
+        kb.row(blue(t.BTN_AVS_CLEAR, AgsCB(action="clear")))
+    else:
+        kb.row(blue(t.BTN_AVS_SKIP, AgsCB(action="skip")))
+    return kb.cancel(back).markup()
 
 
 def pending(items: list[tuple[str, int]], page: int, pages: int) -> InlineKeyboardMarkup:

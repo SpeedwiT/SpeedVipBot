@@ -214,13 +214,16 @@ def _stock(product: Product) -> str:
 
 
 async def _show_product(
-    event: Event, app: App, session: AsyncSession, state: FSMContext, user: User, product: Product, note: str = ""
+    event: Event, app: App, session: AsyncSession, state: FSMContext, user: User, product: Product, note: str = "", *, photo_index: int = 0
 ) -> None:
     quote = await _quote(session, state, user, product, app)
     discount = ""
     if quote.discount_amount:
         applied = common.DISCOUNT_APPLIED.format(code=esc(quote.code), amount=money(quote.discount_amount))
         discount = t.PRICE_AFTER_DISCOUNT.format(applied=applied, final=money(quote.final_price))
+    photos = vs.product_photos(product)
+    idx = (photo_index % len(photos)) if photos else 0
+    photo_id = photos[idx] if photos else None
     text = t.PRODUCT.format(
         title=esc(product.title), price=money(product.price), days=_days(product.days), stock=_stock(product),
         usd_line=t.USD_LINE.format(usd=rates.format_usd(product.price_usd)) if product.price_usd is not None else "",
@@ -230,9 +233,21 @@ async def _show_product(
         else (t.NUMBER_DELIVERY.format(app=vs.NUMBER_APPS[app_key]) if (app_key := vs.number_app(product))
               else t.DELIVERY_DEFAULT),
     )
+    if len(photos) > 1:
+        text = text.replace(
+            f"<b>{esc(product.title)}</b>",
+            f"<b>{esc(product.title)}</b>\n🖼 تصویر <b>{idx + 1}</b> از <b>{len(photos)}</b> (از دکمه‌های ⏮ ⏭ زیر استفاده کنید)",
+            1,
+        )
     if note:
         text = f"{note}\n\n{text}"
-    await render(event, app, text, kb.product(product, vs.in_stock(product)), photo=vs.product_photo(product))
+    await render(
+        event,
+        app,
+        text,
+        kb.product(product, vs.in_stock(product), photo_index=idx, photo_count=len(photos)),
+        photo=photo_id,
+    )
 
 
 async def _product_or_home(call: CallbackQuery, app: App, session: AsyncSession, product_id: int) -> Product | None:
@@ -250,7 +265,7 @@ async def cb_product(
     await state.set_state(None)
     product = await _product_or_home(call, app, session, callback_data.id)
     if product is not None:
-        await _show_product(call, app, session, state, user, product)
+        await _show_product(call, app, session, state, user, product, photo_index=int(callback_data.page or 0))
 
 
 # ---------------------------------------------------------------------------- discount code

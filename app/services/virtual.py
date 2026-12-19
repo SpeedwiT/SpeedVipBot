@@ -78,8 +78,27 @@ def input_prompt(product: Product) -> str:
     return str((product.specs or {}).get("input_prompt") or "").strip()
 
 
-def product_photo(product: Product) -> str | None:
-    return str((product.specs or {}).get("photo_file_id") or "").strip() or None
+def product_photos(product: Product) -> list[str]:
+    """Return ordered list of Telegram photo file_ids (supports multi-photo gallery + legacy single photo)."""
+    specs = product.specs or {}
+    raw = specs.get("photo_file_ids")
+    out: list[str] = []
+    if isinstance(raw, list):
+        for item in raw:
+            s = str(item or "").strip()
+            if s and s not in out:
+                out.append(s)
+    legacy = str(specs.get("photo_file_id") or "").strip()
+    if legacy and legacy not in out:
+        out.insert(0, legacy)
+    return out[:20]
+
+
+def product_photo(product: Product, index: int = 0) -> str | None:
+    photos = product_photos(product)
+    if not photos:
+        return None
+    return photos[index % len(photos)]
 
 
 def delivery_mode(product: Product | None) -> str:
