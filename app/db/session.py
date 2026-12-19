@@ -22,7 +22,7 @@ def _configure_sqlite_engine(engine: AsyncEngine) -> None:
     def _set_sqlite_pragmas(dbapi_connection: Any, _connection_record: Any) -> None:
         nonlocal wal_done
         cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA busy_timeout=30000")
+        cursor.execute("PRAGMA busy_timeout=60000")
         if not wal_done:
             try:
                 cursor.execute("PRAGMA journal_mode=WAL")
@@ -42,7 +42,7 @@ def create_engine(settings: Settings, *, url: URL | str | None = None) -> AsyncE
     if "sqlite" in driver:
         if isinstance(target, URL) and target.database and target.database != ":memory:":
             Path(target.database).parent.mkdir(parents=True, exist_ok=True)
-        engine = create_async_engine(target, poolclass=NullPool, connect_args={"timeout": 30})
+        engine = create_async_engine(target, poolclass=NullPool, connect_args={"timeout": 60})
         _configure_sqlite_engine(engine)
         return engine
     return create_async_engine(

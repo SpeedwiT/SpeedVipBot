@@ -87,7 +87,18 @@ class DbSessionMiddleware(BaseMiddleware):
             except Exception:
                 await session.rollback()
                 raise
-            await session.commit()
+            import asyncio
+            from sqlalchemy.exc import OperationalError
+
+            for attempt in range(5):
+                try:
+                    await session.commit()
+                    break
+                except OperationalError as exc:
+                    if "database is locked" not in str(exc).lower() or attempt >= 4:
+                        await session.rollback()
+                        raise
+                    await asyncio.sleep(0.1 * (attempt + 1))
             return result
 
 

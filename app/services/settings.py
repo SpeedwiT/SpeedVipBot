@@ -634,7 +634,7 @@ class SettingsService:
             raise KeyError(f"unknown setting {key!r}")
         stored = self._encode(key, value)
         async with self._write_lock:
-            for attempt in range(4):
+            for attempt in range(6):
                 try:
                     async with self._session_factory() as session:
                         stmt = upsert_insert(session, Setting).values(key=key, value=stored)
@@ -643,9 +643,9 @@ class SettingsService:
                         await session.commit()
                     break
                 except OperationalError as exc:
-                    if "database is locked" not in str(exc).lower() or attempt >= 3:
+                    if "database is locked" not in str(exc).lower() or attempt >= 5:
                         raise
-                    await asyncio.sleep(0.08 * (attempt + 1))
+                    await asyncio.sleep(0.12 * (attempt + 1))
         self._cache[key] = _Cached(value, time.monotonic())
 
     async def reset(self, key: str) -> None:
