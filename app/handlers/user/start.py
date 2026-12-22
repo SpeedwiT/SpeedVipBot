@@ -20,6 +20,7 @@ from app.filters import IsPrivate
 from app.keyboards.common import AdminCB, ForceJoinCB, MenuCB, ServiceCB
 from app.middlewares.base import force_join_keyboard, missing_channels
 from app.services import botlicense
+from app.services import custom_buttons as cb_svc
 from app.services import force_join as force_join_svc
 from app.services import menu_items
 from app.services import virtual as virtual_shop
@@ -80,7 +81,23 @@ async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> I
         )
         if btn is not None
     ]
+    custom_top = await cb_svc.list_nodes(app, parent_id=None, active_only=True)
+    from app.handlers.user.custom_buttons import UcmbCB
+
+    custom_half = [
+        cb_svc.build_node_button(n, UcmbCB(action="open", id=int(n["id"])))
+        for n in custom_top
+        if str(n.get("layout") or "half") != "full"
+    ]
+    custom_full = [
+        cb_svc.build_node_button(n, UcmbCB(action="open", id=int(n["id"])))
+        for n in custom_top
+        if str(n.get("layout") or "half") == "full"
+    ]
+    shop_buttons.extend(custom_half)
     kb.rows(shop_buttons, width=2)
+    for btn in custom_full:
+        kb.row(btn)
     kb.row(red(common.BTN_MY_SERVICES, MenuCB(action="services")) if on("services") else None)
     kb.row(
         blue(common.BTN_RENEW, MenuCB(action="renew")) if on("renew") else None,

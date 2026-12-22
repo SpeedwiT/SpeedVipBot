@@ -116,6 +116,7 @@ class K:
     GITHUB_BRANCH = "github_branch"  # branch name for direct GitHub updates
     GITHUB_TOKEN = "github_token"  # optional GitHub PAT for private repository access (encrypted)
     MENU_DISABLED = "menu_disabled"  # main-menu button keys the owner turned off (app.services.menu_items)
+    CUSTOM_MENU_BUTTONS = "custom_menu_buttons"  # admin-created main-menu buttons, categories, content & glass keys
     RESELLER_INFO = "reseller_info"  # "توضیحات" text on the reseller-panel screen
     NOVA_TEST_PANEL_ENABLED = "nova_test_panel_enabled"
     NOVA_TEST_PANEL_ID = "nova_test_panel_id"

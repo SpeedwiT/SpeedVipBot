@@ -19,6 +19,7 @@ def get_routers() -> list[Router]:
     from app.handlers.admin import force_join as admin_force_join
     from app.handlers.admin import home as admin_home
     from app.handlers.admin import host_panel as admin_host_panel
+    from app.handlers.admin import custom_buttons as admin_custom_buttons
     from app.handlers.admin import menu_toggle as admin_menu_toggle
     from app.handlers.admin import restart as admin_restart
     from app.handlers.admin import panel_install as admin_panel_install
@@ -46,7 +47,7 @@ def get_routers() -> list[Router]:
     from app.handlers.admin import virtual as admin_virtual
     from app.handlers.admin import vpn as admin_vpn
     from app.handlers.admin import vps as admin_vps
-    from app.handlers.user import ai, botshop, checkhost, domain, keyboard_mode, kyc, referral, reseller, start, support, tutorials, virtual, vpn, vps, wallet
+    from app.handlers.user import ai, botshop, checkhost, custom_buttons, domain, keyboard_mode, kyc, referral, reseller, start, support, tutorials, virtual, vpn, vps, wallet
 
     return [
         botlicense.router,
@@ -91,6 +92,7 @@ def get_routers() -> list[Router]:
         admin_updater.router,
         admin_diagnostics.router,
         admin_menu_toggle.router,
+        admin_custom_buttons.router,
         admin_host_panel.router,
         admin_restart.router,
         keyboard_mode.router,  # must run before the other user text handlers to catch menu taps
@@ -106,6 +108,7 @@ def get_routers() -> list[Router]:
         support.router,
         ai.router,
         tutorials.router,
+        custom_buttons.router,
         start.router,
         checkhost.router,
         fallback.router,

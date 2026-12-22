@@ -8,9 +8,10 @@ from aiogram.types import CallbackQuery
 from app.core.context import App
 from app.filters import IsAdmin
 from app.keyboards.common import AdminCB, MenuToggleCB
+from app.services import custom_buttons as cb_svc
 from app.services import menu_items
 from app.texts import admin as t
-from app.ui.buttons import Kb, green, red
+from app.ui.buttons import Kb, blue, green, red
 from app.ui.screen import render
 
 router = Router(name="admin.menu_toggle")
@@ -18,8 +19,15 @@ router.callback_query.filter(IsAdmin())
 
 
 async def _markup(app: App):
+    from app.handlers.admin.custom_buttons import CmbCB
+
     off = await menu_items.disabled(app)
+    custom_top = await cb_svc.list_nodes(app, parent_id=None)
     kb = Kb()
+    kb.row(
+        green("➕ ایجاد دکمه جدید", CmbCB(action="add", id=0)),
+        blue(f"🧩 دکمه‌های سفارشی ({len(custom_top)})", CmbCB(action="list", id=0)),
+    )
     for key, label, _ in menu_items.ITEMS:
         on = menu_items.is_on(off, key)
         mark = "✅" if on else "⛔️"

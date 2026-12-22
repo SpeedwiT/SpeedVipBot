@@ -1,0 +1,288 @@
+"""Custom main-menu buttons, nested categories/subcategories, multimedia content (any file type),
+and inline glass buttons (URL / copy / alert / WebApp) managed from Admin -> Menu Management."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from aiogram.filters.callback_data import CallbackData
+from aiogram.types import InlineKeyboardButton, Message
+
+from app.core.context import App
+from app.services.settings import K
+from app.ui.buttons import Style, button
+
+COLORS: dict[str, tuple[str, Style]] = {
+    "blue": ("🔵 آبی", Style.BLUE),
+    "green": ("🟢 سبز", Style.GREEN),
+    "red": ("🔴 قرمز", Style.RED),
+}
+COLOR_ORDER: tuple[str, ...] = ("blue", "green", "red")
+
+LAYOUTS: dict[str, str] = {
+    "half": "کنار هم (۲ ستونه)",
+    "full": "تکی (تمام عرض)",
+}
+
+GLASS_KINDS: dict[str, str] = {
+    "url": "🔗 لینک (URL)",
+    "copy": "📋 کپی متن",
+    "alert": "💬 پیام پاپ‌آپ",
+    "webapp": "🌐 مینی‌اپ (WebApp)",
+}
+
+MEDIA_LABELS: dict[str, str] = {
+    "": "متن ساده",
+    "photo": "🖼 تصویر",
+    "video": "🎬 ویدیو",
+    "document": "📎 فایل / سند",
+    "audio": "🎵 صوت / موزیک",
+    "voice": "🎤 ویس",
+    "animation": "🎞 گیف / انیمیشن",
+}
+
+
+async def load_all(app: App) -> list[dict[str, Any]]:
+    raw = await app.settings.get(K.CUSTOM_MENU_BUTTONS)
+    return [dict(x) for x in raw] if isinstance(raw, list) else []
+
+
+async def save_all(app: App, items: list[dict[str, Any]]) -> None:
+    await app.settings.set(K.CUSTOM_MENU_BUTTONS, items)
+
+
+async def list_nodes(
+    app: App, *, parent_id: int | None = None, active_only: bool = False
+) -> list[dict[str, Any]]:
+    items = await load_all(app)
+    out = [
+        x for x in items
+        if (x.get("parent_id") or None) == (parent_id or None)
+        and (not active_only or bool(x.get("is_active", True)))
+    ]
+    out.sort(key=lambda x: (int(x.get("sort_order") or 0), int(x.get("id") or 0)))
+    return out
+
+
+async def get_node(app: App, node_id: int) -> dict[str, Any] | None:
+    for item in await load_all(app):
+        if int(item.get("id") or 0) == int(node_id):
+            return item
+    return None
+
+
+async def children_count(app: App, node_id: int) -> int:
+    return sum(1 for x in await load_all(app) if int(x.get("parent_id") or 0) == int(node_id))
+
+
+async def create_node(
+    app: App,
+    *,
+    title: str,
+    parent_id: int | None = None,
+    emoji: str = "",
+    custom_emoji_id: str = "",
+    color: str = "blue",
+    layout: str = "half",
+) -> dict[str, Any]:
+    items = await load_all(app)
+    next_id = max((int(x.get("id") or 0) for x in items), default=0) + 1
+    next_order = max(
+        (int(x.get("sort_order") or 0) for x in items if (x.get("parent_id") or None) == (parent_id or None)),
+        default=0,
+    ) + 1
+    node: dict[str, Any] = {
+        "id": next_id,
+        "parent_id": int(parent_id) if parent_id else None,
+        "title": str(title).strip()[:40],
+        "emoji": str(emoji or "").strip()[:16],
+        "custom_emoji_id": str(custom_emoji_id or "").strip()[:64],
+        "color": color if color in COLORS else "blue",
+        "layout": layout if layout in LAYOUTS else "half",
+        "is_active": True,
+        "sort_order": next_order,
+        "content": {},
+        "glass_buttons": [],
+        "created_at": int(time.time()),
+    }
+    items.append(node)
+    await save_all(app, items)
+    return node
+
+
+async def update_node(app: App, node_id: int, **fields: Any) -> dict[str, Any] | None:
+    items = await load_all(app)
+    updated: dict[str, Any] | None = None
+    for item in items:
+        if int(item.get("id") or 0) == int(node_id):
+            item.update(fields)
+            updated = dict(item)
+            break
+    if updated is not None:
+        await save_all(app, items)
+    return updated
+
+
+async def delete_node(app: App, node_id: int) -> str:
+    """Returns 'ok', 'has_children', or 'not_found'."""
+    items = await load_all(app)
+    if any(int(x.get("parent_id") or 0) == int(node_id) for x in items):
+        return "has_children"
+    new_items = [x for x in items if int(x.get("id") or 0) != int(node_id)]
+    if len(new_items) == len(items):
+        return "not_found"
+    await save_all(app, new_items)
+    return "ok"
+
+
+async def add_glass_button(
+    app: App,
+    node_id: int,
+    *,
+    label: str,
+    kind: str,
+    value: str,
+    color: str = "blue",
+    layout: str = "half",
+    custom_emoji_id: str = "",
+) -> dict[str, Any] | None:
+    items = await load_all(app)
+    for item in items:
+        if int(item.get("id") or 0) == int(node_id):
+            btns = list(item.get("glass_buttons") or [])
+            next_id = max((int(b.get("id") or 0) for b in btns), default=0) + 1
+            btn: dict[str, Any] = {
+                "id": next_id,
+                "label": str(label).strip()[:32],
+                "kind": kind if kind in GLASS_KINDS else "url",
+                "value": str(value).strip()[:1000],
+                "color": color if color in COLORS else "blue",
+                "layout": layout if layout in LAYOUTS else "half",
+                "custom_emoji_id": str(custom_emoji_id or "").strip()[:64],
+            }
+            btns.append(btn)
+            item["glass_buttons"] = btns
+            await save_all(app, items)
+            return btn
+    return None
+
+
+async def update_glass_button(app: App, node_id: int, btn_id: int, **fields: Any) -> dict[str, Any] | None:
+    items = await load_all(app)
+    for item in items:
+        if int(item.get("id") or 0) == int(node_id):
+            btns = list(item.get("glass_buttons") or [])
+            for b in btns:
+                if int(b.get("id") or 0) == int(btn_id):
+                    b.update(fields)
+                    item["glass_buttons"] = btns
+                    await save_all(app, items)
+                    return dict(b)
+    return None
+
+
+async def delete_glass_button(app: App, node_id: int, btn_id: int) -> bool:
+    items = await load_all(app)
+    for item in items:
+        if int(item.get("id") or 0) == int(node_id):
+            btns = [b for b in (item.get("glass_buttons") or []) if int(b.get("id") or 0) != int(btn_id)]
+            if len(btns) == len(item.get("glass_buttons") or []):
+                return False
+            item["glass_buttons"] = btns
+            await save_all(app, items)
+            return True
+    return False
+
+
+def extract_emoji_from_message(message: Message) -> tuple[str, str]:
+    """Return `(plain_emoji, custom_emoji_id)` from an admin's message."""
+    for ent in message.entities or ():
+        if ent.type == "custom_emoji" and getattr(ent, "custom_emoji_id", None):
+            return "", str(ent.custom_emoji_id)
+    text = (message.text or "").strip()
+    return text[:8], ""
+
+
+def extract_media_from_message(message: Message) -> dict[str, str]:
+    """Extract text/caption + any Telegram media/file (any extension via document) from a message."""
+    caption = (message.caption or message.text or "").strip()[:3500]
+    if message.document:
+        return {
+            "media_type": "document",
+            "file_id": message.document.file_id,
+            "file_name": str(message.document.file_name or "file")[:120],
+            "text": caption,
+        }
+    if message.photo:
+        return {
+            "media_type": "photo",
+            "file_id": message.photo[-1].file_id,
+            "file_name": "photo.jpg",
+            "text": caption,
+        }
+    if message.video:
+        return {
+            "media_type": "video",
+            "file_id": message.video.file_id,
+            "file_name": str(message.video.file_name or "video.mp4")[:120],
+            "text": caption,
+        }
+    if message.audio:
+        return {
+            "media_type": "audio",
+            "file_id": message.audio.file_id,
+            "file_name": str(message.audio.file_name or "audio.mp3")[:120],
+            "text": caption,
+        }
+    if message.voice:
+        return {
+            "media_type": "voice",
+            "file_id": message.voice.file_id,
+            "file_name": "voice.ogg",
+            "text": caption,
+        }
+    if message.animation:
+        return {
+            "media_type": "animation",
+            "file_id": message.animation.file_id,
+            "file_name": str(message.animation.file_name or "animation.mp4")[:120],
+            "text": caption,
+        }
+    return {
+        "media_type": "",
+        "file_id": "",
+        "file_name": "",
+        "text": caption,
+    }
+
+
+def node_label(node: dict[str, Any]) -> str:
+    title = str(node.get("title") or "").strip()
+    emoji = str(node.get("emoji") or "").strip()
+    return f"{title} {emoji}".strip() if emoji else title
+
+
+def build_node_button(node: dict[str, Any], callback: CallbackData | str) -> InlineKeyboardButton:
+    color_key = str(node.get("color") or "blue")
+    _, style = COLORS.get(color_key, ("", Style.BLUE))
+    ceid = str(node.get("custom_emoji_id") or "").strip() or None
+    return button(node_label(node), callback, style=style, icon_custom_emoji_id=ceid)
+
+
+def build_glass_button(
+    btn: dict[str, Any], *, node_id: int, alert_cb_factory: Any
+) -> InlineKeyboardButton:
+    color_key = str(btn.get("color") or "blue")
+    _, style = COLORS.get(color_key, ("", Style.BLUE))
+    ceid = str(btn.get("custom_emoji_id") or "").strip() or None
+    label = str(btn.get("label") or "دکمه")
+    kind = str(btn.get("kind") or "url")
+    val = str(btn.get("value") or "")
+    if kind == "url":
+        return button(label, url=val, style=style, icon_custom_emoji_id=ceid)
+    if kind == "copy":
+        return button(label, copy_text=val, style=style, icon_custom_emoji_id=ceid)
+    if kind == "webapp":
+        return button(label, web_app=val, style=style, icon_custom_emoji_id=ceid)
+    return button(label, alert_cb_factory(node_id, int(btn.get("id") or 0)), style=style, icon_custom_emoji_id=ceid)
