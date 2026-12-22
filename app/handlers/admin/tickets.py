@@ -412,7 +412,7 @@ async def cb_admin_feedback_view(call: CallbackQuery, callback_data: kb.AfbCB, a
     dt = jdatetime_str(datetime.fromtimestamp(int(item.get("created_at") or 0), tz=timezone.utc), app.config.tz)
     st_txt = feedback.STATUS_LABELS.get(str(item.get("status") or "pending"), "⏳ در انتظار بررسی")
     text = (
-        f"{feedback.KIND_LABELS.get(item.get('kind', 'suggestion'), '💡 پیشنهاد')} <b>#FB-{item['id']}</b>\n\n"
+        f"{feedback.KIND_LABELS.get(item.get('kind', 'suggestion'), '💡 پیشنهاد')} <b>{feedback.code(item)}</b>\n\n"
         f"👤 کاربر: <b>{esc(item.get('full_name', 'کاربر'))}</b> ({uname})\n"
         f"📂 بخش: <b>{esc(item.get('dept_label', ''))}</b>\n"
         f"📊 وضعیت فعلی: <b>{st_txt}</b>\n"
@@ -438,7 +438,7 @@ async def cb_admin_feedback_status(call: CallbackQuery, callback_data: kb.AfbCB,
     await safe_send(
         bot,
         int(updated["user_id"]),
-        f"🔔 <b>به‌روزرسانی وضعیت {feedback.KIND_LABELS.get(updated.get('kind', 'suggestion'))} #FB-{updated['id']}</b>\n\n"
+        f"🔔 <b>به‌روزرسانی وضعیت {feedback.KIND_LABELS.get(updated.get('kind', 'suggestion'))} {feedback.code(updated)}</b>\n\n"
         f"• بخش مرتبط: <b>{esc(updated.get('dept_label', ''))}</b>\n"
         f"• وضعیت جدید: <b>{st_txt}</b>",
     )

@@ -89,6 +89,7 @@ async def _show_category(
     event: Event, app: App, session: AsyncSession, state: FSMContext, category: Category, *,
     sort: str = "c", page: int = 0, query: str = "",
 ) -> None:
+    subcats = [] if query else await vs.shop_subcategories(session, category.id)
     products = await vs.shop_products(session, category.id)
     if query:
         needle = query.casefold()
@@ -99,9 +100,9 @@ async def _show_category(
     pages = max(1, (total + kb.PAGE - 1) // kb.PAGE)
     page = max(0, min(page, pages - 1))
     window = products[page * kb.PAGE:(page + 1) * kb.PAGE]
-    if not window:
+    if not window and not subcats:
         text = t.VS_SEARCH_EMPTY if query else t.CATEGORY_EMPTY.format(icon=icon, title=esc(category.title))
-        await render(event, app, text, kb.category([], category.id, searching=bool(query)))
+        await render(event, app, text, kb.category([], category.id, searching=bool(query), parent_id=category.parent_id))
         return
     description = f"{esc(category.description)}\n\n" if category.description else ""
     # A "number shop" (country/price/stock table) only when the products are virtual numbers;
@@ -112,6 +113,9 @@ async def _show_category(
         parts = [rich_ui.heading(f"{icon} {esc(category.title)}".strip())]
         if category.description:
             parts.append(esc(category.description))
+        if subcats:
+            sub_rows = [[f"{s.icon or '📁'} {esc(fit(s.title, 26))}", "✅ فعال"] for s in subcats[:12]]
+            parts.append(rich_ui.grid_table(["📁 زیردسته", "📊 وضعیت"], sub_rows))
         if number_shop:
             parts.append(rich_ui.kv_table([
                 ("🌍 تعداد سرویس‌ها", f"{total} مورد"),
@@ -120,13 +124,12 @@ async def _show_category(
         elif window:
             rows = [
                 [
-                    esc(fit(p.title, 22)),
-                    "نامحدود" if p.stock is None else (f"{p.stock} عدد" if p.stock > 0 else "ناموجود"),
-                    money(p.price),
+                    esc(fit(p.title, 28)),
+                    money(p.price) if (p.stock is None or p.stock > 0) else "ناموجود",
                 ]
                 for p in window[:10]
             ]
-            parts.append(rich_ui.grid_table(["✨ اشتراک / سرویس", "📦 موجودی", "💰 قیمت"], rows))
+            parts.append(rich_ui.grid_table(["✨ اشتراک / سرویس", "💰 قیمت"], rows))
         parts.append(rich_ui.quote("یکی از گزینه‌های زیر را انتخاب کنید 👇"))
         header = "\n\n".join(parts)
     else:
@@ -135,7 +138,8 @@ async def _show_category(
             icon=icon, title=esc(category.title), summary=summary, description=description)
     await render(event, app, header,
                 kb.category(window, category.id, sort=sort, page=page, pages=pages,
-                            searching=bool(query), number_shop=number_shop))
+                            searching=bool(query), number_shop=number_shop,
+                            subcategories=subcats, parent_id=category.parent_id))
 
 
 async def _category_or_home(call: CallbackQuery, app: App, session: AsyncSession, category_id: int) -> Category | None:

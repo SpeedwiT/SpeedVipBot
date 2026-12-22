@@ -115,9 +115,10 @@ def panel_cb(service_id: int) -> ServiceCB:
 
 
 def shop_home(infos: list[svc.LocationInfo]) -> InlineKeyboardMarkup:
-    kb = Kb().grid(
+    kb = Kb().rows(
         [blue(f"{info.category.title} {info.category.icon or '📍'}", VpsCB(action="loc", id=info.category.id))
-         for info in infos]
+         for info in infos],
+        width=2,
     )
     kb.row(blue(T.BTN_MY_SERVERS, VpsCB(action="mine")))
     return kb.back(MenuCB(action="home")).markup()

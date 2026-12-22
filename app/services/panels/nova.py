@@ -143,11 +143,8 @@ def format_openvpn_sub_url(
     sub_id: str | None = None,
     sub_domain: str | None = None,
 ) -> str | None:
-    """Normalize a Nova OpenVPN subscription URL to the working ``.../openvpn.ovpn`` endpoint.
-
-    Nova-X Panel v3.0+ restricts ``GET /sub/<sub_id>`` to unified inbound-scope accounts (returning
-    404 for module-scope clients created via ``/panel/api/openvpn/client/add``), while
-    ``GET /sub/<sub_id>/openvpn.ovpn`` works across all scopes and serves the client profile.
+    """Normalize a Nova OpenVPN subscription URL to the clean ``.../sub/<sub_id>`` endpoint
+    (without appending ``/openvpn.ovpn`` so opening the link doesn't trigger a direct file download).
     """
     from urllib.parse import urlsplit, urlunsplit
 
@@ -157,19 +154,22 @@ def format_openvpn_sub_url(
         parts = urlsplit(raw)
         path = parts.path.rstrip("/")
         lower = path.lower()
-        if lower.endswith(("/openvpn.ovpn", "/openvpn-all.ovpn", "/openvpn", "/ovpn")) or "/ovpn/" in lower:
-            return raw
+        for suffix in ("/openvpn.ovpn", "/openvpn-all.ovpn", "/openvpn", "/ovpn"):
+            if lower.endswith(suffix):
+                path = path[: -len(suffix)]
+                lower = path.lower()
+                break
         if not path or lower == "/sub":
             if not sid:
                 return None
-            new_path = f"{path}/{sid}/openvpn.ovpn" if path else f"/sub/{sid}/openvpn.ovpn"
+            new_path = f"{path}/{sid}" if path else f"/sub/{sid}"
         else:
-            new_path = f"{path}/openvpn.ovpn"
+            new_path = path
         return urlunsplit(parts._replace(path=new_path))
 
     dom = (sub_domain or "").strip()
     if sid and dom:
-        return f"https://{dom}:2096/sub/{sid}/openvpn.ovpn"
+        return f"https://{dom}:2096/sub/{sid}"
     return None
 
 

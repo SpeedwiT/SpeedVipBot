@@ -21,7 +21,7 @@ except ImportError:  # Python 3.10 compatibility (shared hosting)
             return str(self.value)
 
 from aiogram.filters.callback_data import CallbackData
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
 from app.utils.text import fit
 
@@ -41,10 +41,10 @@ def button(
     style: Style | None = Style.BLUE,
     url: str | None = None,
     copy_text: str | None = None,
-    web_app: str | None = None,
+    web_app: str | WebAppInfo | None = None,
     icon_custom_emoji_id: str | None = None,
 ) -> InlineKeyboardButton:
-    """One inline button. Exactly one of `callback`, `url`, `copy_text` or `web_app` must be given."""
+    """One inline button. Exactly one of `callback`, `url`, `copy_text`, or `web_app` must be given."""
     if sum(x is not None for x in (callback, url, copy_text, web_app)) != 1:
         raise ValueError("button() needs exactly one of callback, url, copy_text, web_app")
     kwargs: dict = {"text": fit(text, MAX_LABEL)}
@@ -57,9 +57,7 @@ def button(
     elif url is not None:
         kwargs["url"] = url
     elif web_app is not None:
-        from aiogram.types import WebAppInfo
-
-        kwargs["web_app"] = WebAppInfo(url=web_app)
+        kwargs["web_app"] = WebAppInfo(url=web_app) if isinstance(web_app, str) else web_app
     else:
         from aiogram.types import CopyTextButton
 
@@ -82,9 +80,9 @@ def red(text: str, callback: CallbackData | str | None = None, **kw) -> InlineKe
 def grid_width(labels: list[str], max_width: int = 3) -> int:
     """Buttons per row for these labels: short labels three in a row, medium two, long ones alone."""
     longest = max((len(label) for label in labels), default=0)
-    if longest <= 12:
+    if longest <= 10:
         width = 3
-    elif longest <= 20:
+    elif longest <= 16:
         width = 2
     else:
         width = 1

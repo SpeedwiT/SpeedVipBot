@@ -580,7 +580,7 @@ async def fb_submit(message: Message, bot: Bot, app: App, state: FSMContext, use
         message,
         app,
         f"✅ <b>{feedback.KIND_LABELS[item['kind']]} شما با موفقیت ثبت شد!</b>\n\n"
-        f"• کد پیگیری: <code>#FB-{item['id']}</code>\n"
+        f"• کد پیگیری: <code>{feedback.code(item)}</code>\n"
         f"• بخش مرتبط: <b>{esc(dept_label)}</b>\n"
         f"• وضعیت فعلی: <b>{feedback.STATUS_LABELS['pending']}</b>\n\n"
         "از بخش «🔎 پیگیری پیشنهاد و انتقاد» می‌توانید نتیجه و تغییر وضعیت را دنبال کنید.",
@@ -588,7 +588,7 @@ async def fb_submit(message: Message, bot: Bot, app: App, state: FSMContext, use
     )
     uname = f"@{user.username}" if user.username else f"<code>{user.id}</code>"
     admin_msg = (
-        f"📬 <b>ثبت {feedback.KIND_LABELS[item['kind']]} جدید (#FB-{item['id']})</b>\n\n"
+        f"📬 <b>ثبت {feedback.KIND_LABELS[item['kind']]} جدید ({feedback.code(item)})</b>\n\n"
         f"👤 کاربر: <b>{esc(user.full_name or 'کاربر')}</b> ({uname})\n"
         f"📂 بخش: <b>{esc(dept_label)}</b>\n"
         f"📝 متن:\n<blockquote>{esc(txt[:1000])}</blockquote>"
@@ -613,7 +613,7 @@ async def fb_track(call: CallbackQuery, app: App, user: User) -> None:
         return
     rows = [
         [
-            f"#FB-{it['id']} · {esc(fit(it.get('dept_label', ''), 18))}",
+            f"{feedback.code(it)} · {esc(fit(it.get('dept_label', ''), 18))}",
             feedback.STATUS_LABELS.get(str(it.get("status") or "pending"), "⏳ در انتظار بررسی"),
         ]
         for it in items[:10]
@@ -639,7 +639,7 @@ async def fb_view(call: CallbackQuery, callback_data: kb.FbCB, app: App, user: U
     st_txt = feedback.STATUS_LABELS.get(str(item.get("status") or "pending"), "⏳ در انتظار بررسی")
     dt = jdatetime_str(datetime.fromtimestamp(int(item.get("created_at") or 0), tz=timezone.utc), app.config.tz)
     text = (
-        f"{feedback.KIND_LABELS.get(item.get('kind', 'suggestion'), '💡 پیشنهاد')} <b>#FB-{item['id']}</b>\n\n"
+        f"{feedback.KIND_LABELS.get(item.get('kind', 'suggestion'), '💡 پیشنهاد')} <b>{feedback.code(item)}</b>\n\n"
         f"• بخش مرتبط: <b>{esc(item.get('dept_label', ''))}</b>\n"
         f"• وضعیت فعلی: <b>{st_txt}</b>\n"
         f"• تاریخ ثبت: <code>{dt}</code>\n\n"

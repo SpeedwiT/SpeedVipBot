@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import time
 from typing import Any
 
@@ -22,6 +23,18 @@ STATUS_LABELS: dict[str, str] = {
 }
 
 STATUS_ORDER: tuple[str, ...] = ("pending", "reviewing", "in_progress", "approved", "rejected")
+
+
+
+
+def code(item: dict[str, Any]) -> str:
+    existing = str(item.get("tracking_code") or "").strip()
+    if existing:
+        return existing
+    iid = int(item.get("id") or 0)
+    ts = int(item.get("created_at") or 0)
+    num = 1000000 + ((iid * 79191 + (ts % 899999)) % 8999999)
+    return f"FB-{num}"
 
 
 async def _load(app: App) -> list[dict[str, Any]]:

@@ -37,8 +37,10 @@ class AgsCB(CallbackData, prefix="ags"):
 
 
 def home(categories: list[Category]) -> InlineKeyboardMarkup:
-    kb = Kb()
-    kb.rows([blue(fit(f"{c.icon or '✨'} {c.title}", 32), GsCB(action="cat", id=c.id)) for c in categories], width=2)
+    kb = Kb().grid(
+        [blue(f"{c.icon or '✨'} {c.title}", GsCB(action="cat", id=c.id)) for c in categories],
+        max_width=2,
+    )
     return kb.back(MenuCB(action="home")).markup()
 
 
@@ -46,8 +48,9 @@ PAGE = 10
 
 
 def category(products: list[Product], category_id: int = 0, *, sort: str = "c", page: int = 0,
-             pages: int = 1, searching: bool = False, number_shop: bool = False) -> InlineKeyboardMarkup:
-    """Product list of a virtual category.
+             pages: int = 1, searching: bool = False, number_shop: bool = False,
+             subcategories: list[Category] | None = None, parent_id: int | None = None) -> InlineKeyboardMarkup:
+    """Product & subcategory list of a virtual category.
 
     For a virtual-number shop (`number_shop`) it is a 3-column table [country+flag · price · stock];
     for every other virtual category (Telegram Premium, AI subscriptions, …) it is a normal one
@@ -56,6 +59,11 @@ def category(products: list[Product], category_id: int = 0, *, sort: str = "c", 
     from app.utils.flags import flag_emoji
 
     kb = Kb()
+    if subcategories and not searching:
+        kb.grid(
+            [blue(f"{sub.icon or '📁'} {sub.title}", GsCB(action="cat", id=sub.id)) for sub in subcategories],
+            max_width=2,
+        )
     if number_shop:
         if products or searching:
             next_sort = "e" if sort == "c" else "c"
@@ -82,8 +90,8 @@ def category(products: list[Product], category_id: int = 0, *, sort: str = "c", 
             kb.row(green(cheapest, GsCB(action="cat", id=category_id, arg="c")),
                    blue(priciest, GsCB(action="cat", id=category_id, arg="e")))
         for product in products:
-            label = t.PRODUCT_BUTTON.format(title=product.title, price=money(product.price))
-            kb.row(blue(fit(label, 40), GsCB(action="prod", id=product.id)))
+            label = f"{product.title} · {product.price:,} ت"
+            kb.row(blue(fit(label, 34), GsCB(action="prod", id=product.id)))
     if pages > 1:
         kb.row(
             blue(common.BTN_PREV, GsCB(action="cat", id=category_id, arg=sort, page=page - 1)) if page > 0 else None,
@@ -94,17 +102,24 @@ def category(products: list[Product], category_id: int = 0, *, sort: str = "c", 
         kb.row(blue(t.BTN_VS_SEARCH, GsCB(action="search", id=category_id)))
     if searching:
         kb.row(green(t.BTN_VS_SEARCH_CLEAR, GsCB(action="cat", id=category_id, arg=sort)))
-    return kb.back(GsCB(action="home")).markup()
+    back = GsCB(action="cat", id=parent_id) if parent_id else GsCB(action="home")
+    return kb.back(back).markup()
 
 
-def product(product: Product, available: bool, *, photo_index: int = 0, photo_count: int = 0) -> InlineKeyboardMarkup:
+def product(
+    product: Product,
+    available: bool,
+    *,
+    photo_index: int = 0,
+    photo_count: int = 0,
+) -> InlineKeyboardMarkup:
     kb = Kb()
     if photo_count > 1:
         prev_idx = (photo_index - 1) % photo_count
         next_idx = (photo_index + 1) % photo_count
         kb.row(
             blue("⏮", GsCB(action="prod", id=product.id, page=prev_idx)),
-            blue(f"🖼 {photo_index + 1} / {photo_count}", GsCB(action="prod", id=product.id, page=photo_index)),
+            blue(f"{photo_index + 1}/{photo_count}", GsCB(action="prod", id=product.id, page=photo_index)),
             blue("⏭", GsCB(action="prod", id=product.id, page=next_idx)),
         )
     if available:
@@ -122,11 +137,9 @@ def confirm(product_id: int) -> InlineKeyboardMarkup:
 
 
 def order_registered(service_id: int, *, download_url: str = "") -> InlineKeyboardMarkup:
-    from app.ui.buttons import button
-
     kb = Kb()
-    if download_url and download_url.startswith(("http://", "https://")):
-        kb.row(button(t.BTN_VS_DOWNLOAD_LINK, url=download_url))
+    if download_url:
+        kb.row(green("🔗 دانلود مستقیم", url=download_url))
     return (
         kb
         .row(blue(t.BTN_VS_VIEW_ORDER, ServiceCB(kind="virtual", id=service_id)))
@@ -135,12 +148,12 @@ def order_registered(service_id: int, *, download_url: str = "") -> InlineKeyboa
     )
 
 
-def order_view(service_id: int = 0, *, get_code: bool = False, has_file: bool = False, download_url: str = "") -> InlineKeyboardMarkup:
-    from app.ui.buttons import button
-
+def order_view(
+    service_id: int = 0, *, get_code: bool = False, has_file: bool = False, download_url: str = ""
+) -> InlineKeyboardMarkup:
     return (
         Kb()
-        .row(button(t.BTN_VS_DOWNLOAD_LINK, url=download_url) if download_url and download_url.startswith(("http://", "https://")) else None)
+        .row(green("🔗 دانلود مستقیم", url=download_url) if download_url else None)
         .row(green(t.BTN_VS_GET_CODE, GsCB(action="code", id=service_id)) if get_code else None)
         .row(blue(t.BTN_VS_GET_FILE, GsCB(action="file", id=service_id)) if has_file else None)
         .row(blue(t.BTN_VS_SUPPORT, MenuCB(action="support")))
@@ -167,25 +180,31 @@ def back_to_section() -> InlineKeyboardMarkup:
     return Kb().back(AgsCB(action="home"), t.BTN_AVS_BACK_SECTION).markup()
 
 
-def categories(items: list[tuple[Category, int]]) -> InlineKeyboardMarkup:
+def categories(items: list[tuple[Category, int]], *, parent_id: int = 0) -> InlineKeyboardMarkup:
     kb = Kb()
     for cat, count in items:
         label = t.CATEGORY_BUTTON.format(mark="" if cat.is_active else "⏸ ", icon=cat.icon or "✨", title=cat.title, count=count)
         kb.row(blue(fit(label, 40), AgsCB(action="cat", id=cat.id)))
-    kb.row(green(t.BTN_AVS_ADD_CATEGORY, AgsCB(action="cat_add")))
-    return kb.back(AgsCB(action="home"), t.BTN_AVS_BACK_SECTION).markup()
+    add_label = "➕ افزودن زیردسته" if parent_id else t.BTN_AVS_ADD_CATEGORY
+    kb.row(green(add_label, AgsCB(action="cat_add", id=parent_id)))
+    back = AgsCB(action="cat", id=parent_id) if parent_id else AgsCB(action="home")
+    back_label = None if parent_id else t.BTN_AVS_BACK_SECTION
+    return kb.back(back, back_label).markup()
 
 
-def category_card(cat: Category) -> InlineKeyboardMarkup:
+def category_card(cat: Category, *, sub_count: int = 0) -> InlineKeyboardMarkup:
+    back = AgsCB(action="subcats", id=cat.parent_id) if cat.parent_id else AgsCB(action="cats")
     return (
         Kb()
         .row(green(t.BTN_AVS_PRODUCTS, AgsCB(action="prods", id=cat.id)))
+        .row(blue(f"📁 زیردسته‌ها ({sub_count})", AgsCB(action="subcats", id=cat.id)),
+             green("➕ افزودن زیردسته", AgsCB(action="cat_add", id=cat.id)))
         .row(blue(t.BTN_AVS_EDIT_TITLE, AgsCB(action="edit", id=cat.id, arg="ctitle")),
              blue(t.BTN_AVS_EDIT_ICON, AgsCB(action="edit", id=cat.id, arg="cicon")))
         .row(blue(t.BTN_AVS_EDIT_DESC, AgsCB(action="edit", id=cat.id, arg="cdesc")))
         .row(blue(t.BTN_AVS_DEACTIVATE if cat.is_active else t.BTN_AVS_ACTIVATE, AgsCB(action="cat_toggle", id=cat.id)),
              red(t.BTN_AVS_DELETE, AgsCB(action="cat_del", id=cat.id)))
-        .back(AgsCB(action="cats"))
+        .back(back)
         .markup()
     )
 
@@ -203,34 +222,29 @@ def product_card(item: Product) -> InlineKeyboardMarkup:
     def edit(label: str, field: str) -> object:
         return blue(label, AgsCB(action="edit", id=item.id, arg=field))
 
-    back = AgsCB(action="prods", id=item.category_id) if item.category_id else AgsCB(action="cats")
     specs = item.specs or {}
-    is_instant = specs.get("delivery_mode") == "instant"
+    is_instant = str(specs.get("delivery_mode") or "").lower() == "instant" or bool(
+        specs.get("delivery_file_id") or specs.get("delivery_url") or specs.get("delivery_note")
+    )
     has_file = bool(specs.get("delivery_file_id"))
+    back = AgsCB(action="prods", id=item.category_id) if item.category_id else AgsCB(action="cats")
     kb = (
         Kb()
         .row(edit(t.BTN_AVS_EDIT_TITLE, "title"), edit(t.BTN_AVS_EDIT_PRICE, "price"))
         .row(edit(t.BTN_AVS_EDIT_DAYS, "days"), edit(t.BTN_AVS_EDIT_STOCK, "stock"))
         .row(edit(t.BTN_AVS_EDIT_PROMPT, "prompt"), edit(t.BTN_AVS_EDIT_PHOTO, "photo"))
         .row(edit(t.BTN_AVS_EDIT_DESC, "desc"))
-        .row((green if is_instant else blue)(t.BTN_AVS_MODE_INSTANT if is_instant else t.BTN_AVS_MODE_MANUAL,
-                                             AgsCB(action="prod_mode", id=item.id)))
-    )
-    if is_instant:
-        kb.row(blue(t.BTN_AVS_DFILE, AgsCB(action="dfile", id=item.id)), edit(t.BTN_AVS_DURL, "durl"))
-        if has_file:
-            kb.row(green(t.BTN_AVS_TO_LINK, AgsCB(action="prod_to_link", id=item.id)), edit(t.BTN_AVS_DNOTE, "dnote"))
-        else:
-            kb.row(edit(t.BTN_AVS_DNOTE, "dnote"))
-    return (
-        kb
+        .row(blue(t.BTN_AVS_MODE_INSTANT if is_instant else t.BTN_AVS_MODE_MANUAL, AgsCB(action="prod_mode", id=item.id)))
+        .row(blue(t.BTN_AVS_DFILE, AgsCB(action="dfile", id=item.id)), edit(t.BTN_AVS_DURL, "durl"))
+        .row(edit(t.BTN_AVS_DNOTE, "dnote"),
+             green(t.BTN_AVS_TO_LINK, AgsCB(action="prod_to_link", id=item.id)) if has_file else None)
         .row(blue(t.BTN_AVS_NUMBER_ON if specs.get("number_app") else t.BTN_AVS_NUMBER_OFF,
                   AgsCB(action="prod_number", id=item.id)))
         .row(blue(t.BTN_AVS_DEACTIVATE if item.is_active else t.BTN_AVS_ACTIVATE, AgsCB(action="prod_toggle", id=item.id)),
              red(t.BTN_AVS_DELETE, AgsCB(action="prod_del", id=item.id)))
         .back(back)
-        .markup()
     )
+    return kb.markup()
 
 
 def confirm_delete(action: str, item_id: int, back: AgsCB) -> InlineKeyboardMarkup:
@@ -248,18 +262,6 @@ def form_step(back: AgsCB, *, skip: bool = False, clear: bool = False) -> Inline
 
 def form_confirm(back: AgsCB) -> InlineKeyboardMarkup:
     return Kb().row(green(t.BTN_AVS_CONFIRM, AgsCB(action="ok"))).cancel(back).markup()
-
-
-def photo_gallery_step(back: AgsCB, count: int, *, is_edit: bool = False, item_id: int = 0) -> InlineKeyboardMarkup:
-    kb = Kb()
-    if count > 0:
-        kb.row(green(f"✅ ثبت و ادامه ({count} عکس)", AgsCB(action="photos_done", id=item_id if is_edit else 0)))
-        kb.row(red("🗑 حذف آخرین عکس", AgsCB(action="photo_pop", id=item_id if is_edit else 0)))
-    if is_edit:
-        kb.row(blue(t.BTN_AVS_CLEAR, AgsCB(action="clear")))
-    else:
-        kb.row(blue(t.BTN_AVS_SKIP, AgsCB(action="skip")))
-    return kb.cancel(back).markup()
 
 
 def pending(items: list[tuple[str, int]], page: int, pages: int) -> InlineKeyboardMarkup:
@@ -303,3 +305,22 @@ def notify_order(service_id: int) -> InlineKeyboardMarkup:
         .row(blue(t.BTN_VS_VIEW_ORDER, AgsCB(action="order", id=service_id)))
         .markup()
     )
+
+
+def photo_gallery_step(
+    back: AgsCB,
+    count: int = 0,
+    *,
+    is_edit: bool = False,
+    item_id: int = 0,
+) -> InlineKeyboardMarkup:
+    kb = Kb()
+    if count > 0 or is_edit:
+        kb.row(green("✅ ثبت و ادامه", AgsCB(action="photos_done", id=item_id)))
+    if count > 0:
+        kb.row(red("🗑 حذف آخرین عکس", AgsCB(action="photo_pop", id=item_id)))
+    if is_edit:
+        kb.row(red(t.BTN_AVS_CLEAR, AgsCB(action="clear")))
+    elif count == 0:
+        kb.row(blue(t.BTN_AVS_SKIP, AgsCB(action="skip")))
+    return kb.back(back).markup()

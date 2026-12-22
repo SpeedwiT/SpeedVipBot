@@ -156,15 +156,40 @@ def _sellable_clause():  # noqa: ANN202 - SQLAlchemy expression
     )
 
 
-async def shop_categories(session: AsyncSession) -> list[Category]:
-    """Active virtual categories that have at least one active product."""
+async def shop_categories(session: AsyncSession, parent_id: int | None = None) -> list[Category]:
+    """Active virtual categories (or subcategories of `parent_id`) that have active products or active subcategories."""
+    from sqlalchemy import or_
+    from sqlalchemy.orm import aliased
+
+    Child = aliased(Category)
+    GrandChild = aliased(Category)
     has_products = exists().where(*_sellable_clause())
+    has_child_products = exists().where(
+        Child.parent_id == Category.id,
+        Child.kind == KIND.value,
+        Child.is_active.is_(True),
+        or_(
+            exists().where(Product.kind == KIND.value, Product.is_active.is_(True), Product.category_id == Child.id),
+            exists().where(
+                GrandChild.parent_id == Child.id,
+                GrandChild.kind == KIND.value,
+                GrandChild.is_active.is_(True),
+                exists().where(Product.kind == KIND.value, Product.is_active.is_(True), Product.category_id == GrandChild.id),
+            ),
+        ),
+    )
+    parent_filter = Category.parent_id.is_(None) if parent_id is None else (Category.parent_id == parent_id)
     rows = await session.execute(
         select(Category)
-        .where(Category.kind == KIND.value, Category.is_active.is_(True), has_products)
+        .where(Category.kind == KIND.value, Category.is_active.is_(True), parent_filter, or_(has_products, has_child_products))
         .order_by(Category.sort_order, Category.id)
     )
     return list(rows.scalars().all())
+
+
+async def shop_subcategories(session: AsyncSession, parent_id: int) -> list[Category]:
+    """Active subcategories under `parent_id` that have active products or nested subcategories."""
+    return await shop_categories(session, parent_id=parent_id)
 
 
 async def shop_products(session: AsyncSession, category_id: int) -> list[Product]:

@@ -181,7 +181,7 @@ async def _show_categories(event: Message | CallbackQuery, app: App, session: As
                 rich_ui.grid_table(["🌍 دسته‌بندی", "📊 وضعیت"], rows),
             ]
             if first_offer_label:
-                parts.append(rich_ui.blockquote(f"{first_offer_label}\nاین تخفیف فقط یک‌بار روی اولین خرید VPN شما به‌صورت خودکار اعمال می‌شود."))
+                parts.append(rich_ui.quote(f"{first_offer_label}\nاین تخفیف فقط یک‌بار روی اولین خرید VPN شما به‌صورت خودکار اعمال می‌شود."))
             parts.append(rich_ui.quote("یک دسته‌بندی انتخاب کنید:"))
             text = "\n\n".join(parts)
         else:

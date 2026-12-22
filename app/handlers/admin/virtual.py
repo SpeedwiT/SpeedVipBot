@@ -87,18 +87,28 @@ async def cb_home(call: CallbackQuery, app: App, session: AsyncSession, state: F
 # ---------------------------------------------------------------------------- categories
 
 
-async def show_categories(event: Event, app: App, session: AsyncSession, note: str = "") -> None:
+async def show_categories(
+    event: Event, app: App, session: AsyncSession, note: str = "", *, parent_id: int = 0
+) -> None:
+    parent_filter = Category.parent_id == parent_id if parent_id else Category.parent_id.is_(None)
     rows = (
         await session.execute(
             select(Category, func.count(Product.id))
             .outerjoin(Product, Product.category_id == Category.id)
-            .where(Category.kind == vs.KIND.value)
+            .where(Category.kind == vs.KIND.value, parent_filter)
             .group_by(Category.id)
             .order_by(Category.sort_order, Category.id)
         )
     ).all()
     items = [(cat, count) for cat, count in rows]
-    await render(event, app, _with_note(note, t.CATEGORIES if items else t.CATEGORIES_EMPTY), kb.categories(items))
+    if parent_id:
+        parent = await _category(session, parent_id)
+        p_title = esc(parent.title) if parent else ""
+        body = (f"📁 <b>زیردسته‌های {p_title}</b>\n\nزیردسته مورد نظر را انتخاب کنید یا زیردسته جدید بسازید:"
+                if items else f"📁 <b>زیردسته‌های {p_title}</b>\n\nهنوز زیردسته‌ای ثبت نشده است.")
+    else:
+        body = t.CATEGORIES if items else t.CATEGORIES_EMPTY
+    await render(event, app, _with_note(note, body), kb.categories(items, parent_id=parent_id))
 
 
 async def _category(session: AsyncSession, category_id: int) -> Category | None:
@@ -108,17 +118,28 @@ async def _category(session: AsyncSession, category_id: int) -> Category | None:
 
 async def show_category(event: Event, app: App, session: AsyncSession, cat: Category, note: str = "") -> None:
     count = await session.scalar(select(func.count()).select_from(Product).where(Product.category_id == cat.id))
+    sub_count = await session.scalar(
+        select(func.count()).select_from(Category).where(Category.kind == vs.KIND.value, Category.parent_id == cat.id)
+    )
     text = t.CATEGORY_CARD.format(
         icon=esc(cat.icon or "✨"), title=esc(cat.title), state=t.STATE_ACTIVE if cat.is_active else t.STATE_INACTIVE,
         count=count or 0, description=esc(cat.description) if cat.description else t.NONE,
     )
-    await render(event, app, _with_note(note, text), kb.category_card(cat))
+    await render(event, app, _with_note(note, text), kb.category_card(cat, sub_count=sub_count or 0))
 
 
 @router.callback_query(kb.AgsCB.filter(F.action == "cats"))
 async def cb_categories(call: CallbackQuery, app: App, session: AsyncSession, state: FSMContext) -> None:
     await state.clear()
     await show_categories(call, app, session)
+
+
+@router.callback_query(kb.AgsCB.filter(F.action == "subcats"))
+async def cb_subcategories(
+    call: CallbackQuery, callback_data: kb.AgsCB, app: App, session: AsyncSession, state: FSMContext
+) -> None:
+    await state.clear()
+    await show_categories(call, app, session, parent_id=int(callback_data.id or 0))
 
 
 @router.callback_query(kb.AgsCB.filter(F.action == "cat"))
@@ -153,6 +174,9 @@ async def cb_category_delete(call: CallbackQuery, callback_data: kb.AgsCB, app: 
     if await session.scalar(select(func.count()).select_from(Product).where(Product.category_id == cat.id)):
         await call.answer(t.CAT_HAS_PRODUCTS, show_alert=True)
         return
+    if await session.scalar(select(func.count()).select_from(Category).where(Category.parent_id == cat.id)):
+        await call.answer("⚠️ این دسته دارای زیردسته است؛ ابتدا زیردسته‌ها را حذف کنید.", show_alert=True)
+        return
     text = t.CAT_DELETE_ASK.format(title=esc(cat.title))
     await render(call, app, text, kb.confirm_delete("cat_del_ok", cat.id, kb.AgsCB(action="cat", id=cat.id)))
 
@@ -160,24 +184,38 @@ async def cb_category_delete(call: CallbackQuery, callback_data: kb.AgsCB, app: 
 @router.callback_query(kb.AgsCB.filter(F.action == "cat_del_ok"))
 async def cb_category_delete_ok(call: CallbackQuery, callback_data: kb.AgsCB, app: App, session: AsyncSession) -> None:
     cat = await _category(session, callback_data.id)
+    parent_id = 0
     if cat is not None:
         if await session.scalar(select(func.count()).select_from(Product).where(Product.category_id == cat.id)):
             await call.answer(t.CAT_HAS_PRODUCTS, show_alert=True)
             await show_category(call, app, session, cat)
             return
+        if await session.scalar(select(func.count()).select_from(Category).where(Category.parent_id == cat.id)):
+            await call.answer("⚠️ این دسته دارای زیردسته است؛ ابتدا زیردسته‌ها را حذف کنید.", show_alert=True)
+            await show_category(call, app, session, cat)
+            return
+        parent_id = int(cat.parent_id or 0)
         await session.delete(cat)
         await session.flush()
-    await show_categories(call, app, session, t.CAT_DELETED)
+    await show_categories(call, app, session, t.CAT_DELETED, parent_id=parent_id)
 
 
 CATS_BACK = kb.AgsCB(action="cats")
 
 
+def _cat_back(data: dict[str, Any]) -> kb.AgsCB:
+    pid = int(data.get("cat_parent_id") or 0)
+    return kb.AgsCB(action="subcats", id=pid) if pid else CATS_BACK
+
+
 @router.callback_query(kb.AgsCB.filter(F.action == "cat_add"))
-async def cb_category_add(call: CallbackQuery, app: App, state: FSMContext) -> None:
+async def cb_category_add(call: CallbackQuery, callback_data: kb.AgsCB, app: App, state: FSMContext) -> None:
+    parent_id = int(callback_data.id or 0)
     await state.clear()
+    await state.update_data(cat_parent_id=parent_id)
     await state.set_state(VirtualAdmin.cat_title)
-    await render(call, app, t.ASK_CAT_TITLE, kb.form_step(CATS_BACK))
+    prompt = "📁 نام زیردسته جدید را وارد کنید:" if parent_id else t.ASK_CAT_TITLE
+    await render(call, app, prompt, kb.form_step(kb.AgsCB(action="subcats", id=parent_id) if parent_id else CATS_BACK))
 
 
 def _single_line(text: str, limit: int) -> str | None:
@@ -187,27 +225,30 @@ def _single_line(text: str, limit: int) -> str | None:
 
 @router.message(VirtualAdmin.cat_title, F.text, NOT_COMMAND)
 async def msg_category_title(message: Message, app: App, state: FSMContext) -> None:
+    back = _cat_back(await state.get_data())
     title = _single_line(message.text or "", CAT_TITLE_MAX)
     if title is None:
         error = t.ERR_TITLE.format(max=CAT_TITLE_MAX)
-        await render(message, app, _with_note(error, t.ASK_CAT_TITLE), kb.form_step(CATS_BACK))
+        await render(message, app, _with_note(error, t.ASK_CAT_TITLE), kb.form_step(back))
         return
     await state.update_data(cat_title=title)
     await state.set_state(VirtualAdmin.cat_icon)
-    await render(message, app, t.ASK_CAT_ICON, kb.form_step(CATS_BACK, skip=True))
+    await render(message, app, t.ASK_CAT_ICON, kb.form_step(back, skip=True))
 
 
 async def _ask_cat_desc(event: Event, app: App, state: FSMContext, icon: str | None) -> None:
+    back = _cat_back(await state.get_data())
     await state.update_data(cat_icon=icon)
     await state.set_state(VirtualAdmin.cat_desc)
-    await render(event, app, t.ASK_CAT_DESC, kb.form_step(CATS_BACK, skip=True))
+    await render(event, app, t.ASK_CAT_DESC, kb.form_step(back, skip=True))
 
 
 @router.message(VirtualAdmin.cat_icon, F.text, NOT_COMMAND)
 async def msg_category_icon(message: Message, app: App, state: FSMContext) -> None:
     icon = (message.text or "").strip()
     if not icon or len(icon) > 8:
-        await render(message, app, _with_note(t.ERR_ICON, t.ASK_CAT_ICON), kb.form_step(CATS_BACK, skip=True))
+        back = _cat_back(await state.get_data())
+        await render(message, app, _with_note(t.ERR_ICON, t.ASK_CAT_ICON), kb.form_step(back, skip=True))
         return
     await _ask_cat_desc(message, app, state, icon)
 
@@ -218,15 +259,16 @@ async def _cat_summary(event: Event, app: App, state: FSMContext, description: s
     text = t.CAT_SUMMARY.format(
         icon=esc(data.get("cat_icon") or "✨"), title=esc(data["cat_title"]), description=esc(description) or t.NONE
     )
-    await render(event, app, text, kb.form_confirm(CATS_BACK))
+    await render(event, app, text, kb.form_confirm(_cat_back(data)))
 
 
 @router.message(VirtualAdmin.cat_desc, F.text, NOT_COMMAND)
 async def msg_category_desc(message: Message, app: App, state: FSMContext) -> None:
     description = (message.text or "").strip()
     if len(description) > CAT_DESC_MAX:
+        back = _cat_back(await state.get_data())
         error = t.ERR_LONG.format(max=CAT_DESC_MAX)
-        await render(message, app, _with_note(error, t.ASK_CAT_DESC), kb.form_step(CATS_BACK, skip=True))
+        await render(message, app, _with_note(error, t.ASK_CAT_DESC), kb.form_step(back, skip=True))
         return
     await _cat_summary(message, app, state, description)
 
@@ -670,11 +712,12 @@ async def cb_ok(call: CallbackQuery, app: App, session: AsyncSession, state: FSM
     data = await state.get_data()
     await state.clear()
     if current == VirtualAdmin.cat_confirm.state and data.get("cat_title"):
+        pid = int(data.get("cat_parent_id") or 0) or None
         last = await session.scalar(
             select(func.coalesce(func.max(Category.sort_order), 0)).where(Category.kind == vs.KIND.value)
         )
         cat = Category(
-            kind=vs.KIND.value, title=data["cat_title"], icon=data.get("cat_icon"),
+            kind=vs.KIND.value, parent_id=pid, title=data["cat_title"], icon=data.get("cat_icon"),
             description=data.get("cat_desc") or "", sort_order=(last or 0) + 1,
         )
         session.add(cat)
