@@ -398,6 +398,8 @@ DEFAULTS: dict[str, Any] = {
     ],
     K.DOMAIN_ENABLED: True,
     K.MENU_DISABLED: [],
+    K.CUSTOM_MENU_BUTTONS: [],
+    K.ADMIN_PERMISSIONS: {},
     K.DIAG_AUTO_HEAL: True,
     K.UPDATE_AUTO_INSTALL: False,
     K.UPDATE_NOTES: "",
