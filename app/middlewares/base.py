@@ -246,6 +246,15 @@ class MenuGuardMiddleware(BaseMiddleware):
         from app.keyboards.common import MenuCB
         from app.services import menu_items
 
+        if isinstance(event, CallbackQuery) and data.get("is_admin") and event.data:
+            from app.services import admin_perms
+
+            section = admin_perms.callback_section(event.data)
+            if section and not await admin_perms.is_allowed(data["app"], event.from_user.id, section):
+                with contextlib.suppress(Exception):
+                    await event.answer("⛔️ شما به این بخش دسترسی ندارید.", show_alert=True)
+                return None
+
         if isinstance(event, CallbackQuery) and not data.get("is_admin") and event.data:
             try:
                 parsed = MenuCB.unpack(event.data)

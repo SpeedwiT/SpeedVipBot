@@ -20,7 +20,7 @@ from app.handlers.admin.home import claim_once, display_name, find_user, new_tok
 from app.keyboards import admin as kb
 from app.keyboards.admin import AdminsCB
 from app.keyboards.common import AdminCB
-from app.services import transfer
+from app.services import admin_perms, transfer
 from app.services.notify import safe_send
 from app.services.settings import K
 from app.states.admin import AdminShell
@@ -63,8 +63,13 @@ async def show_admins(event: Message | CallbackQuery, app: App, session: AsyncSe
         for item in extra:
             user = await session.get(User, item.user_id)
             name = (user.full_name or (f"@{user.username}" if user.username else "")) if user else ""
-            label = t.ADMIN_REMOVE.format(name=fit(name or str(item.user_id), 20))
-            markup.row(red(label, AdminsCB(action="del", id=item.user_id)))
+            short = fit(name or str(item.user_id), 14)
+            allowed = await admin_perms.allowed_sections(app, item.user_id)
+            badge = "🔓" if allowed is None else f"🔒({len(allowed)})"
+            markup.row(
+                blue(f"🔐 دسترسی {short} {badge}", AdminsCB(action="perms", id=item.user_id)),
+                red(f"🗑 حذف", AdminsCB(action="del", id=item.user_id)),
+            )
         markup.row(green(t.BTN_ADMIN_ADD, AdminsCB(action="add")))
     if await transfer.is_owner(app, viewer_id):
         from app.handlers.transfer import TransferCB
@@ -93,6 +98,70 @@ async def _require_super(call: CallbackQuery, app: App) -> bool:
         await call.answer(t.ONLY_SUPER, show_alert=True)
         return False
     return True
+
+
+# ================================================================ permissions
+
+
+async def show_perms(call: CallbackQuery, app: App, session: AsyncSession, target_id: int, note: str = "") -> None:
+    name = await _name(session, target_id)
+    allowed = await admin_perms.allowed_sections(app, target_id)
+    status_txt = "🔓 <b>دسترسی کامل (بدون محدودیت)</b>" if allowed is None else f"🔒 <b>محدود به {len(allowed)} بخش</b>"
+    text = f"🔐 <b>مدیریت دسترسی ادمین:</b> {name} (<code>{target_id}</code>)\n\nوضعیت فعلی: {status_txt}"
+    if note:
+        text = f"{note}\n\n{text}"
+
+    kb_b = Kb()
+    kb_b.row(
+        green("✅ دسترسی کامل", AdminsCB(action="perms_all", id=target_id)),
+        red("🔒 بستن همه", AdminsCB(action="perms_none", id=target_id)),
+    )
+    sec_btns = []
+    for key, label in admin_perms.SECTIONS:
+        is_on = allowed is None or key in allowed
+        mark = "✅" if is_on else "⛔️"
+        sec_btns.append((green if is_on else red)(fit(f"{mark} {label}", 20), AdminsCB(action="perm_toggle", id=target_id, arg=key)))
+    kb_b.rows(sec_btns, width=2)
+    kb_b.back(AdminsCB(action="list"))
+    await render(call, app, text, kb_b.markup())
+
+
+@router.callback_query(AdminsCB.filter(F.action == "perms"))
+async def cb_perms(call: CallbackQuery, callback_data: AdminsCB, app: App, session: AsyncSession) -> None:
+    if not await _require_super(call, app):
+        return
+    await show_perms(call, app, session, callback_data.id)
+
+
+@router.callback_query(AdminsCB.filter(F.action == "perm_toggle"))
+async def cb_perm_toggle(call: CallbackQuery, callback_data: AdminsCB, app: App, session: AsyncSession) -> None:
+    if not await _require_super(call, app):
+        return
+    if callback_data.arg not in admin_perms.SECTION_KEYS:
+        await call.answer()
+        return
+    enabled, _ = await admin_perms.toggle_section(app, callback_data.id, callback_data.arg)
+    label = admin_perms.SECTION_LABELS.get(callback_data.arg, callback_data.arg)
+    await call.answer(f"{'✅ دسترسی داده شد' if enabled else '⛔️ دسترسی بسته شد'}: {label}")
+    await show_perms(call, app, session, callback_data.id)
+
+
+@router.callback_query(AdminsCB.filter(F.action == "perms_all"))
+async def cb_perms_all(call: CallbackQuery, callback_data: AdminsCB, app: App, session: AsyncSession) -> None:
+    if not await _require_super(call, app):
+        return
+    await admin_perms.set_full_access(app, callback_data.id)
+    await call.answer("✅ دسترسی کامل فعال شد")
+    await show_perms(call, app, session, callback_data.id)
+
+
+@router.callback_query(AdminsCB.filter(F.action == "perms_none"))
+async def cb_perms_none(call: CallbackQuery, callback_data: AdminsCB, app: App, session: AsyncSession) -> None:
+    if not await _require_super(call, app):
+        return
+    await admin_perms.set_empty_access(app, callback_data.id)
+    await call.answer("🔒 تمام بخش‌ها برای این ادمین بسته شد")
+    await show_perms(call, app, session, callback_data.id)
 
 
 # ================================================================ add (FSM)

@@ -117,6 +117,7 @@ class K:
     GITHUB_TOKEN = "github_token"  # optional GitHub PAT for private repository access (encrypted)
     MENU_DISABLED = "menu_disabled"  # main-menu button keys the owner turned off (app.services.menu_items)
     CUSTOM_MENU_BUTTONS = "custom_menu_buttons"  # admin-created main-menu buttons, categories, content & glass keys
+    ADMIN_PERMISSIONS = "admin_permissions"  # per-admin allowed section keys (app.services.admin_perms)
     RESELLER_INFO = "reseller_info"  # "توضیحات" text on the reseller-panel screen
     NOVA_TEST_PANEL_ENABLED = "nova_test_panel_enabled"
     NOVA_TEST_PANEL_ID = "nova_test_panel_id"

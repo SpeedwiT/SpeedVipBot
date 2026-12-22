@@ -326,7 +326,10 @@ async def show_home(event: Message | CallbackQuery, app: App, session: AsyncSess
     vendor = botlicense.is_vendor(app) and app.config.is_super_admin(user_id)
     creator = not vendor and await botlicense.is_creator(app, user_id)
     host_mode = github_updater.is_host_environment(app)
-    await render(event, app, text, kb.admin_home(vendor=vendor, creator=creator, host_mode=host_mode))
+    from app.services import admin_perms
+
+    allowed = await admin_perms.allowed_sections(app, user_id) if user_id is not None else None
+    await render(event, app, text, kb.admin_home(vendor=vendor, creator=creator, host_mode=host_mode, allowed=allowed))
 
 
 @router.message(Command("admin"))

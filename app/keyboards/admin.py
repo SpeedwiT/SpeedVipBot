@@ -125,10 +125,11 @@ class ForceJoinAdminCB(CallbackData, prefix="hf"):
 
 
 class AdminsCB(CallbackData, prefix="hm"):
-    """action: list | add | ok | del | del_ok | cancel."""
+    """action: list | add | ok | del | del_ok | cancel | perms | perm_toggle | perms_all | perms_none."""
 
     action: str
     id: int = 0
+    arg: str = ""
 
 
 # ---------------------------------------------------------------- generic helpers
@@ -168,11 +169,15 @@ def selected(label: str, is_selected: bool) -> str:
 # ---------------------------------------------------------------- admin home
 
 
-def admin_home(*, vendor: bool = False, creator: bool = False, host_mode: bool = False) -> InlineKeyboardMarkup:
+def admin_home(
+    *, vendor: bool = False, creator: bool = False, host_mode: bool = False, allowed: set[str] | None = None
+) -> InlineKeyboardMarkup:
     """`vendor`: the seller's bot (creator panel for selling bot licenses); `creator`: a logged-in creator."""
 
     # The admin panel menu is all red (danger style), by request.
-    def b(label: str, section: str) -> InlineKeyboardButton:
+    def b(label: str, section: str) -> InlineKeyboardButton | None:
+        if allowed is not None and section not in allowed:
+            return None
         return red(label, AdminCB(section=section))
 
     from app.keyboards.botlicense import BlCB
@@ -184,33 +189,50 @@ def admin_home(*, vendor: bool = False, creator: bool = False, host_mode: bool =
         kb.row(red(bl.BTN_CR_PANEL, AdminCB(section="vendor")), red(managed_texts.BTN_MANAGED, AdminCB(section="managed")))
     elif creator:
         kb.row(red(bl.BTN_CR_PANEL, BlCB(action="creator")))
-    if not vendor:
+    if not vendor and (allowed is None or "resell_license" in allowed):
         kb.row(red("فروش لایسنس ربات 🤖", AdminCB(section="resell_license")))
-    kb = (
-        kb
-        .row(b(t.BTN_STATS, "stats"), b(t.BTN_USERS, "users"))
-        .row(b(t.BTN_DATA, "data"), b(t.BTN_BACKUP, "backup"))
-        .row(b(t.BTN_PAYMENTS, "payments"), b(t.BTN_RATES, "rates"))
-        .row(b(t.BTN_DISCOUNTS, "discounts"), b(t.BTN_UPDATER, "updater"))
-        .row(b(diag_texts.BTN_DIAG, "diag"), b(mon_texts.BTN_MONITOR, "monitor"))
-        .row(b(t.BTN_PANELS, "panels"), b(t.BTN_VPN, "vpn"))
-        .row(b(t.BTN_VPS, "vps"), b(t.BTN_HOST_ADMIN, "host"))
-        .row(b(t.BTN_DOMAINS, "domains"), b(t.BTN_RESELLER, "reseller"))
-        .row(b(common.BTN_VIRTUAL, "virtual"), b(t.BTN_REFERRAL, "referral"))
-        .row(b(t.BTN_TICKETS, "tickets"), b(t.BTN_AI, "ai"))
-        .row(b("💡 پیشنهاد و انتقاد", "feedback"), b(t.BTN_TUTORIALS, "tutorials"))
-        .row(b(t.BTN_BROADCAST, "broadcast"))
-        .row(b(channel_post_texts.BTN_CHANNEL_POST, "channelpost"), b("📱 احراز هویت شماره", "phone_verify"))
-        .row(b(t.BTN_FORCE_JOIN, "force_join"), b(t.BTN_EMOJI, "emoji"))
-        .row(b(t.BTN_THEME, "theme"), b(t.BTN_SETTINGS, "settings"))
-        .row(b(t.BTN_ADMINS, "admins"), b(bl.BTN_BL_STATUS, "botlicense"))
-    )
-    if host_mode:
-        kb.row(b(t.BTN_WEBSITE, "website"), b(t.BTN_HOST_PANEL, "host_panel"))
-    else:
-        kb.row(b(t.BTN_WEBSITE, "website"))
-        kb.row(b(t.BTN_RESTART, "restart"))
-    kb.row(b(t.BTN_MENU_TOGGLE, "menu"))
+
+    section_buttons = [
+        btn
+        for btn in (
+            b(t.BTN_STATS, "stats"),
+            b(t.BTN_USERS, "users"),
+            b(t.BTN_DATA, "data"),
+            b(t.BTN_BACKUP, "backup"),
+            b(t.BTN_PAYMENTS, "payments"),
+            b(t.BTN_RATES, "rates"),
+            b(t.BTN_DISCOUNTS, "discounts"),
+            b(t.BTN_UPDATER, "updater"),
+            b(diag_texts.BTN_DIAG, "diag"),
+            b(mon_texts.BTN_MONITOR, "monitor"),
+            b(t.BTN_PANELS, "panels"),
+            b(t.BTN_VPN, "vpn"),
+            b(t.BTN_VPS, "vps"),
+            b(t.BTN_HOST_ADMIN, "host"),
+            b(t.BTN_DOMAINS, "domains"),
+            b(t.BTN_RESELLER, "reseller"),
+            b(common.BTN_VIRTUAL, "virtual"),
+            b(t.BTN_REFERRAL, "referral"),
+            b(t.BTN_TICKETS, "tickets"),
+            b(t.BTN_AI, "ai"),
+            b("💡 پیشنهاد و انتقاد", "feedback"),
+            b(t.BTN_TUTORIALS, "tutorials"),
+            b(t.BTN_BROADCAST, "broadcast"),
+            b(channel_post_texts.BTN_CHANNEL_POST, "channelpost"),
+            b("📱 احراز هویت شماره", "phone_verify"),
+            b(t.BTN_FORCE_JOIN, "force_join"),
+            b(t.BTN_EMOJI, "emoji"),
+            b(t.BTN_THEME, "theme"),
+            b(t.BTN_SETTINGS, "settings"),
+            b(t.BTN_ADMINS, "admins"),
+            b(bl.BTN_BL_STATUS, "botlicense"),
+            b(t.BTN_WEBSITE, "website"),
+            b(t.BTN_HOST_PANEL, "host_panel") if host_mode else b(t.BTN_RESTART, "restart"),
+            b(t.BTN_MENU_TOGGLE, "menu"),
+        )
+        if btn is not None
+    ]
+    kb.rows(section_buttons, width=2)
     return kb.row(red(t.BTN_BOT_MENU, MenuCB(action="home"))).markup()
 
 
