@@ -118,6 +118,14 @@ class K:
     MENU_DISABLED = "menu_disabled"  # main-menu button keys the owner turned off (app.services.menu_items)
     CUSTOM_MENU_BUTTONS = "custom_menu_buttons"  # admin-created main-menu buttons, categories, content & glass keys
     CUSTOM_BUTTON_UNLOCKS = "custom_button_unlocks"  # {user_id: [node_id, ...]} paid custom button subscriptions
+    RULES_ENABLED = "rules_enabled"  # show bot rules acceptance screen
+    RULES_FORCE = "rules_force"  # mandatory mode: block bot menus until accepted
+    RULES_TEXT = "rules_text"
+    RULES_BTN_TEXT = "rules_btn_text"
+    RULES_BTN_COLOR = "rules_btn_color"  # green | blue | red
+    RULES_BTN_EMOJI = "rules_btn_emoji"
+    RULES_BTN_CUSTOM_EMOJI = "rules_btn_custom_emoji"
+    RULES_ACCEPTED_USERS = "rules_accepted_users"  # list of user_ids who accepted rules
     ADMIN_PERMISSIONS = "admin_permissions"  # per-admin allowed section keys (app.services.admin_perms)
     RESELLER_INFO = "reseller_info"  # "توضیحات" text on the reseller-panel screen
     NOVA_TEST_PANEL_ENABLED = "nova_test_panel_enabled"
@@ -401,6 +409,19 @@ DEFAULTS: dict[str, Any] = {
     K.MENU_DISABLED: [],
     K.CUSTOM_MENU_BUTTONS: [],
     K.CUSTOM_BUTTON_UNLOCKS: {},
+    K.RULES_ENABLED: False,
+    K.RULES_FORCE: True,
+    K.RULES_TEXT: (
+        "📜 <b>قوانین و مقررات استفاده از ربات</b>\n\n"
+        "لطفاً پیش از استفاده از خدمات ربات، قوانین زیر را مطالعه و تایید کنید:\n\n"
+        "1️⃣ استفاده غیرقانونی و خلاف مقررات از سرویس‌ها ممنوع است.\n"
+        "2️⃣ مسئولیت نگهداری اطلاعات حساب و سرویس‌ها بر عهده کاربر است."
+    ),
+    K.RULES_BTN_TEXT: "قوانین را مطالعه و تایید می‌کنم",
+    K.RULES_BTN_COLOR: "green",
+    K.RULES_BTN_EMOJI: "✅",
+    K.RULES_BTN_CUSTOM_EMOJI: "",
+    K.RULES_ACCEPTED_USERS: [],
     K.ADMIN_PERMISSIONS: {},
     K.DIAG_AUTO_HEAL: True,
     K.UPDATE_AUTO_INSTALL: False,

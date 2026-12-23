@@ -351,6 +351,45 @@ async def cb_product(
     await show_product(call, app, session, product)
 
 
+@router.callback_query(kb.AgsCB.filter(F.action == "prod_cat"))
+async def cb_prod_cat(call: CallbackQuery, callback_data: kb.AgsCB, app: App, session: AsyncSession) -> None:
+    product = await _product(session, callback_data.id)
+    if product is None:
+        await show_categories(call, app, session)
+        return
+    cats = (
+        await session.execute(
+            select(Category).where(Category.kind == vs.KIND.value).order_by(Category.sort_order, Category.id)
+        )
+    ).scalars().all()
+    builder = Kb()
+    for c in cats:
+        mark = "✅ " if c.id == product.category_id else ""
+        builder.row(blue(fit(f"{mark}{c.icon or '✨'} {c.title}", 36), kb.AgsCB(action="prod_cat_set", id=product.id, arg=str(c.id))))
+    builder.back(kb.AgsCB(action="prod", id=product.id))
+    await render(call, app, f"📁 <b>تغییر دسته‌بندی «{esc(product.title)}»</b>\n\nدسته‌بندی مقصد را انتخاب کنید:", builder.markup())
+
+
+@router.callback_query(kb.AgsCB.filter(F.action == "prod_cat_set"))
+async def cb_prod_cat_set(call: CallbackQuery, callback_data: kb.AgsCB, app: App, session: AsyncSession) -> None:
+    product = await _product(session, callback_data.id)
+    if product is None:
+        await show_categories(call, app, session)
+        return
+    try:
+        target_cid = int(callback_data.arg or 0)
+    except ValueError:
+        await call.answer()
+        return
+    cat = await _category(session, target_cid)
+    if cat is None:
+        await call.answer("❗️ دسته‌بندی پیدا نشد.", show_alert=True)
+        return
+    product.category_id = cat.id
+    await session.flush()
+    await show_product(call, app, session, product, f"✅ محصول به دسته‌بندی «{esc(cat.title)}» منتقل شد.")
+
+
 @router.callback_query(kb.AgsCB.filter(F.action == "prod_toggle"))
 async def cb_product_toggle(call: CallbackQuery, callback_data: kb.AgsCB, app: App, session: AsyncSession) -> None:
     product = await _product(session, callback_data.id)

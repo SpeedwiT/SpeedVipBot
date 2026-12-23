@@ -132,7 +132,10 @@ async def show_card(event: CallbackQuery | Message, app: App, node_id: int, note
             blue(f"🔘 کلید شیشه‌ای ({gc})", CmbCB(action="glass", id=node_id)),
             blue(f"📁 زیردسته‌ها ({cc})", CmbCB(action="list", id=node_id)),
         )
-        .row(green("➕ افزودن زیردسته", CmbCB(action="add", id=node_id)))
+        .row(
+            green("➕ افزودن زیردسته", CmbCB(action="add", id=node_id)),
+            blue("🔀 تغییر دسته", CmbCB(action="move", id=node_id)),
+        )
         .row(
             blue("⏸ غیرفعال" if node.get("is_active", True) else "✅ فعال کردن", CmbCB(action="toggle", id=node_id)),
             red("🗑 حذف", CmbCB(action="del", id=node_id)),
@@ -152,6 +155,39 @@ async def cb_list(call: CallbackQuery, callback_data: CmbCB, app: App, state: FS
 async def cb_view(call: CallbackQuery, callback_data: CmbCB, app: App, state: FSMContext) -> None:
     await state.clear()
     await show_card(call, app, int(callback_data.id or 0))
+
+
+@router.callback_query(CmbCB.filter(F.action == "move"))
+async def cb_move(call: CallbackQuery, callback_data: CmbCB, app: App) -> None:
+    node_id = int(callback_data.id or 0)
+    node = await cb_svc.get_node(app, node_id)
+    if node is None:
+        await show_list(call, app, 0)
+        return
+    blocked = await cb_svc.descendant_ids(app, node_id)
+    cur_pid = int(node.get("parent_id") or 0)
+    kb = Kb()
+    kb.row(green("✅ منوی اصلی (ریشه)" if cur_pid == 0 else "🏠 منوی اصلی (ریشه)", CmbCB(action="move_set", id=node_id, sub=0)))
+    for other in await cb_svc.load_all(app):
+        oid = int(other.get("id") or 0)
+        if oid in blocked:
+            continue
+        mark = "✅ " if oid == cur_pid else ""
+        kb.row(blue(fit(f"{mark}📁 {other['title']}", 36), CmbCB(action="move_set", id=node_id, sub=oid)))
+    kb.back(CmbCB(action="view", id=node_id))
+    await render(call, app, f"🔀 <b>انتقال / تغییر دسته «{esc(node['title'])}»</b>\n\nمقصد جدید را انتخاب کنید:", kb.markup())
+
+
+@router.callback_query(CmbCB.filter(F.action == "move_set"))
+async def cb_move_set(call: CallbackQuery, callback_data: CmbCB, app: App) -> None:
+    node_id = int(callback_data.id or 0)
+    target_pid = int(callback_data.sub or 0)
+    blocked = await cb_svc.descendant_ids(app, node_id)
+    if target_pid and target_pid in blocked:
+        await call.answer("❗️ نمی‌توانید یک دسته را به خودش یا زیرمجموعه‌اش منتقل کنید.", show_alert=True)
+        return
+    await cb_svc.update_node(app, node_id, parent_id=(target_pid or None))
+    await show_card(call, app, node_id, "✅ دسته‌بندی با موفقیت تغییر یافت.")
 
 
 @router.callback_query(CmbCB.filter(F.action == "toggle"))

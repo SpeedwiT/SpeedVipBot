@@ -233,7 +233,7 @@ def product_card(item: Product) -> InlineKeyboardMarkup:
         .row(edit(t.BTN_AVS_EDIT_TITLE, "title"), edit(t.BTN_AVS_EDIT_PRICE, "price"))
         .row(edit(t.BTN_AVS_EDIT_DAYS, "days"), edit(t.BTN_AVS_EDIT_STOCK, "stock"))
         .row(edit(t.BTN_AVS_EDIT_PROMPT, "prompt"), edit(t.BTN_AVS_EDIT_PHOTO, "photo"))
-        .row(edit(t.BTN_AVS_EDIT_DESC, "desc"))
+        .row(edit(t.BTN_AVS_EDIT_DESC, "desc"), blue("📁 تغییر دسته", AgsCB(action="prod_cat", id=item.id)))
         .row(blue(t.BTN_AVS_MODE_INSTANT if is_instant else t.BTN_AVS_MODE_MANUAL, AgsCB(action="prod_mode", id=item.id)))
         .row(blue(t.BTN_AVS_DFILE, AgsCB(action="dfile", id=item.id)), edit(t.BTN_AVS_DURL, "durl"))
         .row(edit(t.BTN_AVS_DNOTE, "dnote"),

@@ -20,6 +20,7 @@ from app.middlewares.base import DbSessionMiddleware, ForceJoinMiddleware, MenuG
 from app.middlewares.botlicense import BotLicenseMiddleware
 from app.middlewares.loading import ButtonLoadingMiddleware
 from app.middlewares.phone_verify import PhoneVerifyMiddleware
+from app.middlewares.rules import RulesMiddleware
 from app.middlewares.trace import TraceMiddleware
 
 
@@ -63,6 +64,7 @@ def create_dispatcher(
         observer.middleware(MenuGuardMiddleware())
         observer.middleware(ForceJoinMiddleware())
         observer.middleware(PhoneVerifyMiddleware())
+        observer.middleware(RulesMiddleware())
         if button_loading:
             observer.middleware(ButtonLoadingMiddleware())
     dp.chat_member.outer_middleware(DbSessionMiddleware())

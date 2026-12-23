@@ -33,6 +33,7 @@ def get_routers() -> list[Router]:
     from app.handlers.admin import referral as admin_referral
     from app.handlers.admin import resell_license as admin_resell_license
     from app.handlers.admin import reseller as admin_reseller
+    from app.handlers.admin import rules as admin_rules
     from app.handlers.admin import settings as admin_settings
     from app.handlers.admin import theme as admin_theme
     from app.handlers.admin import tickets as admin_tickets
@@ -47,7 +48,7 @@ def get_routers() -> list[Router]:
     from app.handlers.admin import virtual as admin_virtual
     from app.handlers.admin import vpn as admin_vpn
     from app.handlers.admin import vps as admin_vps
-    from app.handlers.user import ai, botshop, checkhost, custom_buttons, domain, keyboard_mode, kyc, referral, reseller, start, support, tutorials, virtual, vpn, vps, wallet
+    from app.handlers.user import ai, botshop, checkhost, custom_buttons, domain, keyboard_mode, kyc, referral, reseller, rules, start, support, tutorials, virtual, vpn, vps, wallet
 
     return [
         botlicense.router,
@@ -92,6 +93,7 @@ def get_routers() -> list[Router]:
         admin_updater.router,
         admin_diagnostics.router,
         admin_menu_toggle.router,
+        admin_rules.router,
         admin_custom_buttons.router,
         admin_host_panel.router,
         admin_restart.router,
@@ -109,6 +111,7 @@ def get_routers() -> list[Router]:
         ai.router,
         tutorials.router,
         custom_buttons.router,
+        rules.router,
         start.router,
         checkhost.router,
         fallback.router,

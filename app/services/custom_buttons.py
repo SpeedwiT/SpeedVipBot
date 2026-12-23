@@ -76,6 +76,21 @@ async def children_count(app: App, node_id: int) -> int:
     return sum(1 for x in await load_all(app) if int(x.get("parent_id") or 0) == int(node_id))
 
 
+async def descendant_ids(app: App, node_id: int) -> set[int]:
+    """Return `node_id` and all its recursive descendant IDs (to prevent move cycles)."""
+    items = await load_all(app)
+    seen: set[int] = {int(node_id)}
+    queue = [int(node_id)]
+    while queue:
+        cur = queue.pop(0)
+        for x in items:
+            xid = int(x.get("id") or 0)
+            if int(x.get("parent_id") or 0) == cur and xid not in seen:
+                seen.add(xid)
+                queue.append(xid)
+    return seen
+
+
 async def create_node(
     app: App,
     *,

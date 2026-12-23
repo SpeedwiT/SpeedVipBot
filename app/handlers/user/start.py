@@ -292,10 +292,34 @@ async def cmd_start(
 
     target = deeplink.target_of(payload)
     if target is not None and target != "menu":
-        await show_main_menu(message, app, session, is_admin)
+        from app.services import rules as rules_svc
+    from app.handlers.user.rules import RulesCB
+
+    if not is_admin and await rules_svc.is_enabled(app) and not await rules_svc.has_accepted(app, user.id):
+        extra_home = None if await rules_svc.is_forced(app) else MenuCB(action="home")
+        await render(
+            message,
+            app,
+            await rules_svc.rules_text(app),
+            await rules_svc.accept_markup(app, RulesCB(action="accept"), extra_home=extra_home),
+        )
+        return
+    await show_main_menu(message, app, session, is_admin)
         with __import__("contextlib").suppress(Exception):
             if await deeplink.open(target, message, app, session, user, state, message.bot):
                 return
+        return
+    from app.services import rules as rules_svc
+    from app.handlers.user.rules import RulesCB
+
+    if not is_admin and await rules_svc.is_enabled(app) and not await rules_svc.has_accepted(app, user.id):
+        extra_home = None if await rules_svc.is_forced(app) else MenuCB(action="home")
+        await render(
+            message,
+            app,
+            await rules_svc.rules_text(app),
+            await rules_svc.accept_markup(app, RulesCB(action="accept"), extra_home=extra_home),
+        )
         return
     await show_main_menu(message, app, session, is_admin)
 
@@ -303,6 +327,18 @@ async def cmd_start(
 @router.message(Command("menu"))
 async def cmd_menu(message: Message, state: FSMContext, app: App, session: AsyncSession, is_admin: bool) -> None:
     await leave_form(message, state)
+    from app.services import rules as rules_svc
+    from app.handlers.user.rules import RulesCB
+
+    if not is_admin and await rules_svc.is_enabled(app) and not await rules_svc.has_accepted(app, user.id):
+        extra_home = None if await rules_svc.is_forced(app) else MenuCB(action="home")
+        await render(
+            message,
+            app,
+            await rules_svc.rules_text(app),
+            await rules_svc.accept_markup(app, RulesCB(action="accept"), extra_home=extra_home),
+        )
+        return
     await show_main_menu(message, app, session, is_admin)
 
 

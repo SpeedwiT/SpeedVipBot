@@ -221,6 +221,7 @@ def admin_home(
             b(channel_post_texts.BTN_CHANNEL_POST, "channelpost"),
             b("📱 احراز هویت شماره", "phone_verify"),
             b(t.BTN_FORCE_JOIN, "force_join"),
+            b("📜 قوانین ربات", "rules"),
             b(t.BTN_EMOJI, "emoji"),
             b(t.BTN_THEME, "theme"),
             b(t.BTN_SETTINGS, "settings"),
