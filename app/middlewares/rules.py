@@ -23,7 +23,7 @@ class RulesMiddleware(BaseMiddleware):
         if data.get("is_admin"):
             return await handler(event, data)
         if isinstance(event, Message):
-            if event.chat.type != ChatType.PRIVATE:
+            if event.chat.type != ChatType.PRIVATE or event.contact is not None:
                 return await handler(event, data)
         elif isinstance(event, CallbackQuery):
             if event.message is not None and event.message.chat.type != ChatType.PRIVATE:

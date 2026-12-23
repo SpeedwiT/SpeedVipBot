@@ -417,7 +417,7 @@ DEFAULTS: dict[str, Any] = {
         "1️⃣ استفاده غیرقانونی و خلاف مقررات از سرویس‌ها ممنوع است.\n"
         "2️⃣ مسئولیت نگهداری اطلاعات حساب و سرویس‌ها بر عهده کاربر است."
     ),
-    K.RULES_BTN_TEXT: "قوانین را مطالعه و تایید می‌کنم",
+    K.RULES_BTN_TEXT: "مطالعه و تایید قوانین",
     K.RULES_BTN_COLOR: "green",
     K.RULES_BTN_EMOJI: "✅",
     K.RULES_BTN_CUSTOM_EMOJI: "",
