@@ -13,8 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.context import App
 from app.db.models import User
-from app.keyboards.common import MenuCB
-from app.keyboards.wallet import insufficient_balance
+from app.keyboards.common import MenuCB, insufficient_balance
 from app.services import custom_buttons as cb_svc
 from app.services.wallet import InsufficientBalance, change_balance
 from app.texts import common
