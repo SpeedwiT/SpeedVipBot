@@ -20,7 +20,7 @@ NOT_COMMAND = ~F.text.startswith("/")
 from app.services import custom_buttons as cb_svc
 from app.ui.buttons import Kb, blue, green, red
 from app.ui.screen import render
-from app.utils.text import fit
+from app.utils.text import fit, money, parse_int
 
 router = Router(name="admin.custom_buttons")
 router.callback_query.filter(IsAdmin())
@@ -42,6 +42,7 @@ class CmbStates(StatesGroup):
     add_emoji = State()
     edit_title = State()
     edit_emoji = State()
+    edit_price = State()
     edit_content = State()
     g_label = State()
     g_value = State()
@@ -84,14 +85,16 @@ async def show_card(event: CallbackQuery | Message, app: App, node_id: int, note
     parent_id = int(node.get("parent_id") or 0)
     cc = await cb_svc.children_count(app, node_id)
     gc = len(node.get("glass_buttons") or [])
-    content = node.get("content") or {}
-    mtype = str(content.get("media_type") or "")
-    m_label = cb_svc.MEDIA_LABELS.get(mtype, mtype)
-    if content.get("file_name"):
-        m_label += f" ({esc(fit(content['file_name'], 24))})"
-    elif not mtype and not content.get("text"):
+    contents = cb_svc.node_contents(node)
+    if contents:
+        last = contents[-1]
+        mtype = str(last.get("media_type") or "")
+        m_label = f"<b>{len(contents)} مورد</b> (آخرین: {cb_svc.MEDIA_LABELS.get(mtype, mtype)})"
+    else:
         m_label = "خالی (ثبت نشده)"
 
+    price = int(node.get("price") or 0)
+    price_txt = f"<b>{money(price)}</b>" if price > 0 else "رایگان (بدون اشتراک)"
     color_name = cb_svc.COLORS.get(str(node.get("color") or "blue"), ("🔵 آبی",))[0]
     layout_name = cb_svc.LAYOUTS.get(str(node.get("layout") or "half"), "کنار هم (۲ ستونه)")
     emoji_info = "✨ پریمیوم (فعال)" if node.get("custom_emoji_id") else (esc(node.get("emoji") or "ندارد"))
@@ -100,6 +103,7 @@ async def show_card(event: CallbackQuery | Message, app: App, node_id: int, note
     text = (
         f"🧩 <b>{esc(node['title'])}</b>\n\n"
         f"• وضعیت: {state_txt}\n"
+        f"• مبلغ اشتراک: {price_txt}\n"
         f"• ایموجی: {emoji_info}\n"
         f"• رنگ دکمه: {color_name}\n"
         f"• نوع چیدمان: {layout_name}\n"
@@ -117,17 +121,18 @@ async def show_card(event: CallbackQuery | Message, app: App, node_id: int, note
             blue("✨ ایموجی / پریمیوم", CmbCB(action="edit", id=node_id, arg="emoji")),
         )
         .row(
+            blue("💰 مبلغ اشتراک", CmbCB(action="edit", id=node_id, arg="price")),
             blue(f"🎨 رنگ: {color_name}", CmbCB(action="color", id=node_id)),
+        )
+        .row(
             blue(f"📐 {layout_name.split()[0]}", CmbCB(action="layout", id=node_id)),
+            blue(f"📄 محتوا ({len(contents)})", CmbCB(action="content", id=node_id)),
         )
         .row(
-            blue("📄 محتوا / فایل / متن", CmbCB(action="content", id=node_id)),
             blue(f"🔘 کلید شیشه‌ای ({gc})", CmbCB(action="glass", id=node_id)),
-        )
-        .row(
             blue(f"📁 زیردسته‌ها ({cc})", CmbCB(action="list", id=node_id)),
-            green("➕ افزودن زیردسته", CmbCB(action="add", id=node_id)),
         )
+        .row(green("➕ افزودن زیردسته", CmbCB(action="add", id=node_id)))
         .row(
             blue("⏸ غیرفعال" if node.get("is_active", True) else "✅ فعال کردن", CmbCB(action="toggle", id=node_id)),
             red("🗑 حذف", CmbCB(action="del", id=node_id)),
@@ -283,6 +288,37 @@ async def cb_edit(call: CallbackQuery, callback_data: CmbCB, app: App, state: FS
         await state.set_state(CmbStates.edit_emoji)
         kb = Kb().row(blue("🧹 حذف ایموجی", CmbCB(action="skip_emoji", id=node_id))).cancel(CmbCB(action="view", id=node_id))
         await render(call, app, "✨ ایموجی معمولی یا <b>ایموجی پریمیوم تلگرام</b> جدید را ارسال کنید:", kb.markup())
+        return
+    if callback_data.arg == "price":
+        await state.set_state(CmbStates.edit_price)
+        kb = Kb().row(green("🆓 رایگان کردن (۰ تومان)", CmbCB(action="free_price", id=node_id))).cancel(CmbCB(action="view", id=node_id))
+        await render(
+            call,
+            app,
+            "💰 <b>مبلغ اشتراک ورود به این بخش/فایل</b>\n\nمبلغ را به تومان ارسال کنید (مثلاً <code>50000</code>) یا برای رایگان بودن «🆓 رایگان کردن» را بزنید:",
+            kb.markup(),
+        )
+
+
+@router.callback_query(CmbCB.filter(F.action == "free_price"))
+async def cb_free_price(call: CallbackQuery, callback_data: CmbCB, app: App, state: FSMContext) -> None:
+    await state.clear()
+    node_id = int(callback_data.id or 0)
+    await cb_svc.update_node(app, node_id, price=0)
+    await show_card(call, app, node_id, "✅ این بخش رایگان شد.")
+
+
+@router.message(CmbStates.edit_price, F.text, NOT_COMMAND)
+async def msg_edit_price(message: Message, app: App, state: FSMContext) -> None:
+    node_id = int((await state.get_data()).get("cmb_edit_id") or 0)
+    val = parse_int((message.text or "").strip())
+    if val is None or val < 0 or val > 500_000_000:
+        await render(message, app, "❗️ لطفاً یک مبلغ معتبر به تومان وارد کنید (۰ تا ۵۰۰,۰۰۰,۰۰۰).", Kb().cancel(CmbCB(action="view", id=node_id)).markup())
+        return
+    await state.clear()
+    await cb_svc.update_node(app, node_id, price=val)
+    msg = "✅ این بخش رایگان شد." if val == 0 else f"✅ مبلغ اشتراک روی <b>{money(val)}</b> تنظیم شد."
+    await show_card(message, app, node_id, msg)
 
 
 @router.callback_query(CmbStates.edit_emoji, CmbCB.filter(F.action == "skip_emoji"))
@@ -314,38 +350,85 @@ async def msg_edit_emoji(message: Message, app: App, state: FSMContext) -> None:
     await show_card(message, app, node_id, "✅ ایموجی بروزرسانی شد.")
 
 
+async def _render_content_menu(event: CallbackQuery | Message, app: App, node_id: int, note: str = "") -> None:
+    node = await cb_svc.get_node(app, node_id)
+    if node is None:
+        await show_list(event, app, 0)
+        return
+    contents = cb_svc.node_contents(node)
+    lines = [f"📄 <b>محتواهای «{esc(node['title'])}»</b> — <b>{len(contents)} مورد</b>\n"]
+    for idx, c in enumerate(contents[-10:], start=max(1, len(contents) - 9)):
+        mt = cb_svc.MEDIA_LABELS.get(str(c.get("media_type") or ""), "فایل")
+        fn = f" ({esc(fit(c['file_name'], 22))})" if c.get("file_name") else ""
+        lines.append(f"• {idx}. {mt}{fn}")
+    if not contents:
+        lines.append("هنوز محتوایی ثبت نشده است.")
+    if note:
+        lines.insert(0, note + "\n")
+    kb = Kb().row(green("➕ افزودن محتوا (به ادامه لیست)", CmbCB(action="content_add", id=node_id)))
+    if contents:
+        kb.row(
+            red("🗑 حذف آخرین مورد", CmbCB(action="content_pop", id=node_id)),
+            red("🧹 پاک کردن همه", CmbCB(action="content_clear", id=node_id)),
+        )
+    kb.back(CmbCB(action="view", id=node_id))
+    await render(event, app, "\n".join(lines), kb.markup())
+
+
 @router.callback_query(CmbCB.filter(F.action == "content"))
 async def cb_content(call: CallbackQuery, callback_data: CmbCB, app: App, state: FSMContext) -> None:
+    await state.clear()
+    await _render_content_menu(call, app, int(callback_data.id or 0))
+
+
+@router.callback_query(CmbCB.filter(F.action == "content_add"))
+async def cb_content_add(call: CallbackQuery, callback_data: CmbCB, app: App, state: FSMContext) -> None:
     node_id = int(callback_data.id or 0)
     await state.clear()
     await state.update_data(cmb_edit_id=node_id)
     await state.set_state(CmbStates.edit_content)
-    kb = Kb().row(red("🧹 پاک کردن محتوا", CmbCB(action="content_clear", id=node_id))).cancel(CmbCB(action="view", id=node_id))
+    kb = Kb().row(green("✅ اتمام و بازگشت", CmbCB(action="content", id=node_id)))
     await render(
         call,
         app,
-        "📄 <b>محتوای صفحه دکمه</b>\n\nهر نوع متن، عکس، ویدیو، فایل (با هر پسوندی مثل .apk, .zip, .pdf, .exe)، صوت، ویس یا گیف را (به همراه کپشن دلخواه) ارسال کنید:",
+        "➕ <b>افزودن محتوا به ادامه لیست</b>\n\n"
+        "فایل‌ها (با هر پسوندی مثل .apk, .zip, .pdf, .mp4)، ویدیو، عکس، صوت، ویس، گیف یا متن را پشت‌سرهم ارسال کنید.\n"
+        "هر مورد به ادامه محتواهای قبلی اضافه می‌شود. پس از پایان «✅ اتمام و بازگشت» را بزنید:",
         kb.markup(),
     )
+
+
+@router.callback_query(CmbCB.filter(F.action == "content_pop"))
+async def cb_content_pop(call: CallbackQuery, callback_data: CmbCB, app: App, state: FSMContext) -> None:
+    await state.clear()
+    node_id = int(callback_data.id or 0)
+    await cb_svc.pop_content(app, node_id)
+    await _render_content_menu(call, app, node_id, "🗑 آخرین محتوا حذف شد.")
 
 
 @router.callback_query(CmbCB.filter(F.action == "content_clear"))
 async def cb_content_clear(call: CallbackQuery, callback_data: CmbCB, app: App, state: FSMContext) -> None:
     await state.clear()
-    await cb_svc.update_node(app, int(callback_data.id or 0), content={})
-    await show_card(call, app, int(callback_data.id or 0), "✅ محتوای صفحه پاک شد.")
+    node_id = int(callback_data.id or 0)
+    await cb_svc.clear_contents(app, node_id)
+    await _render_content_menu(call, app, node_id, "🧹 تمام محتواهای این بخش پاک شدند.")
 
 
 @router.message(CmbStates.edit_content, NOT_COMMAND)
 async def msg_edit_content(message: Message, app: App, state: FSMContext) -> None:
     node_id = int((await state.get_data()).get("cmb_edit_id") or 0)
     content = cb_svc.extract_media_from_message(message)
+    kb = Kb().row(green("✅ اتمام و بازگشت", CmbCB(action="content", id=node_id)))
     if not content.get("file_id") and not content.get("text"):
-        await render(message, app, "❗️ لطفاً متن یا یک فایل/رسانه معتبر ارسال کنید.", Kb().cancel(CmbCB(action="view", id=node_id)).markup())
+        await render(message, app, "❗️ لطفاً متن یا یک فایل/رسانه معتبر ارسال کنید.", kb.markup())
         return
-    await state.clear()
-    await cb_svc.update_node(app, node_id, content=content)
-    await show_card(message, app, node_id, "✅ محتوای صفحه ذخیره شد.")
+    total = await cb_svc.append_content(app, node_id, content)
+    await render(
+        message,
+        app,
+        f"✅ محتوای شماره <b>{total}</b> به ادامه لیست اضافه شد.\n\nمحتوای بعدی را ارسال کنید یا «✅ اتمام و بازگشت» را بزنید:",
+        kb.markup(),
+    )
 
 
 # ---- Glass Buttons (Inline Keys) ----

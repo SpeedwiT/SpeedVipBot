@@ -102,7 +102,9 @@ async def create_node(
         "layout": layout if layout in LAYOUTS else "half",
         "is_active": True,
         "sort_order": next_order,
+        "price": 0,
         "content": {},
+        "contents": [],
         "glass_buttons": [],
         "created_at": int(time.time()),
     }
@@ -134,6 +136,67 @@ async def delete_node(app: App, node_id: int) -> str:
         return "not_found"
     await save_all(app, new_items)
     return "ok"
+
+
+def node_contents(node: dict[str, Any]) -> list[dict[str, str]]:
+    """Normalized list of content items (supports legacy single `content` and multi `contents`)."""
+    raw = node.get("contents")
+    if isinstance(raw, list) and raw:
+        return [dict(x) for x in raw if isinstance(x, dict) and (x.get("file_id") or x.get("text"))]
+    legacy = node.get("content")
+    if isinstance(legacy, dict) and (legacy.get("file_id") or legacy.get("text")):
+        return [dict(legacy)]
+    return []
+
+
+async def append_content(app: App, node_id: int, entry: dict[str, str]) -> int:
+    items = await load_all(app)
+    for item in items:
+        if int(item.get("id") or 0) == int(node_id):
+            lst = node_contents(item)
+            lst.append(dict(entry))
+            item["contents"] = lst
+            item["content"] = lst[0] if lst else {}
+            await save_all(app, items)
+            return len(lst)
+    return 0
+
+
+async def pop_content(app: App, node_id: int) -> int:
+    items = await load_all(app)
+    for item in items:
+        if int(item.get("id") or 0) == int(node_id):
+            lst = node_contents(item)
+            if lst:
+                lst.pop()
+            item["contents"] = lst
+            item["content"] = lst[0] if lst else {}
+            await save_all(app, items)
+            return len(lst)
+    return 0
+
+
+async def clear_contents(app: App, node_id: int) -> None:
+    await update_node(app, node_id, contents=[], content={})
+
+
+async def is_unlocked(app: App, user_id: int, node_id: int) -> bool:
+    raw = await app.settings.get(K.CUSTOM_BUTTON_UNLOCKS)
+    if not isinstance(raw, dict):
+        return False
+    ids = raw.get(str(user_id))
+    return isinstance(ids, list) and int(node_id) in [int(x) for x in ids]
+
+
+async def unlock_node(app: App, user_id: int, node_id: int) -> None:
+    raw = await app.settings.get(K.CUSTOM_BUTTON_UNLOCKS)
+    data: dict[str, list[int]] = dict(raw) if isinstance(raw, dict) else {}
+    key = str(user_id)
+    cur = [int(x) for x in (data.get(key) or [])]
+    if int(node_id) not in cur:
+        cur.append(int(node_id))
+    data[key] = cur
+    await app.settings.set(K.CUSTOM_BUTTON_UNLOCKS, data)
 
 
 async def add_glass_button(

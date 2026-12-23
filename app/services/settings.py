@@ -117,6 +117,7 @@ class K:
     GITHUB_TOKEN = "github_token"  # optional GitHub PAT for private repository access (encrypted)
     MENU_DISABLED = "menu_disabled"  # main-menu button keys the owner turned off (app.services.menu_items)
     CUSTOM_MENU_BUTTONS = "custom_menu_buttons"  # admin-created main-menu buttons, categories, content & glass keys
+    CUSTOM_BUTTON_UNLOCKS = "custom_button_unlocks"  # {user_id: [node_id, ...]} paid custom button subscriptions
     ADMIN_PERMISSIONS = "admin_permissions"  # per-admin allowed section keys (app.services.admin_perms)
     RESELLER_INFO = "reseller_info"  # "توضیحات" text on the reseller-panel screen
     NOVA_TEST_PANEL_ENABLED = "nova_test_panel_enabled"
@@ -399,6 +400,7 @@ DEFAULTS: dict[str, Any] = {
     K.DOMAIN_ENABLED: True,
     K.MENU_DISABLED: [],
     K.CUSTOM_MENU_BUTTONS: [],
+    K.CUSTOM_BUTTON_UNLOCKS: {},
     K.ADMIN_PERMISSIONS: {},
     K.DIAG_AUTO_HEAL: True,
     K.UPDATE_AUTO_INSTALL: False,
