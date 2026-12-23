@@ -362,6 +362,8 @@ async def cb_prod_cat(call: CallbackQuery, callback_data: kb.AgsCB, app: App, se
             select(Category).where(Category.kind == vs.KIND.value).order_by(Category.sort_order, Category.id)
         )
     ).scalars().all()
+    from app.ui.buttons import Kb, blue
+
     builder = Kb()
     for c in cats:
         mark = "✅ " if c.id == product.category_id else ""
