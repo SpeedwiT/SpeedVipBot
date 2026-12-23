@@ -4,12 +4,14 @@ and inline glass buttons (URL / copy / alert / WebApp) managed from Admin -> Men
 from __future__ import annotations
 
 import time
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from aiogram.filters.callback_data import CallbackData
 from aiogram.types import InlineKeyboardButton, Message
 
 from app.core.context import App
+from app.services.rates import toman_from_usd
 from app.services.settings import K
 from app.ui.buttons import Style, button
 
@@ -118,6 +120,8 @@ async def create_node(
         "is_active": True,
         "sort_order": next_order,
         "price": 0,
+        "price_usd": None,
+        "sub_type": "once",
         "content": {},
         "contents": [],
         "glass_buttons": [],
@@ -195,21 +199,55 @@ async def clear_contents(app: App, node_id: int) -> None:
     await update_node(app, node_id, contents=[], content={})
 
 
-async def is_unlocked(app: App, user_id: int, node_id: int) -> bool:
+async def resolve_node_price(app: App, node: dict[str, Any]) -> int:
+    """Return live Toman price for a custom button node, converting `price_usd` if set."""
+    raw_usd = node.get("price_usd")
+    if raw_usd not in (None, "", 0, "0"):
+        try:
+            usd = Decimal(str(raw_usd))
+            if usd > 0:
+                rate = int(await app.settings.get(K.USD_RATE) or 0)
+                step = int(await app.settings.get(K.USD_PRICE_STEP) or 1000)
+                if rate > 0:
+                    return toman_from_usd(usd, rate, step)
+        except (InvalidOperation, ValueError, TypeError):
+            pass
+    return int(node.get("price") or 0)
+
+
+async def is_unlocked(app: App, user_id: int, node_id: int, *, monthly: bool = False) -> bool:
     raw = await app.settings.get(K.CUSTOM_BUTTON_UNLOCKS)
     if not isinstance(raw, dict):
         return False
-    ids = raw.get(str(user_id))
-    return isinstance(ids, list) and int(node_id) in [int(x) for x in ids]
+    entries = raw.get(str(user_id))
+    if not isinstance(entries, list):
+        return False
+    now = int(time.time())
+    target = int(node_id)
+    for item in entries:
+        if isinstance(item, dict):
+            if int(item.get("id") or 0) != target:
+                continue
+            exp = item.get("expires_at")
+            if monthly:
+                return exp is not None and int(exp) > now
+            return exp is None or int(exp) > now
+        elif int(item) == target:
+            return not monthly
+    return False
 
 
-async def unlock_node(app: App, user_id: int, node_id: int) -> None:
+async def unlock_node(app: App, user_id: int, node_id: int, *, monthly: bool = False) -> None:
     raw = await app.settings.get(K.CUSTOM_BUTTON_UNLOCKS)
-    data: dict[str, list[int]] = dict(raw) if isinstance(raw, dict) else {}
+    data: dict[str, list[Any]] = dict(raw) if isinstance(raw, dict) else {}
     key = str(user_id)
-    cur = [int(x) for x in (data.get(key) or [])]
-    if int(node_id) not in cur:
-        cur.append(int(node_id))
+    target = int(node_id)
+    cur = [
+        item for item in (data.get(key) or [])
+        if (int(item.get("id") or 0) if isinstance(item, dict) else int(item)) != target
+    ]
+    expires_at = int(time.time()) + 30 * 86400 if monthly else None
+    cur.append({"id": target, "expires_at": expires_at})
     data[key] = cur
     await app.settings.set(K.CUSTOM_BUTTON_UNLOCKS, data)
 

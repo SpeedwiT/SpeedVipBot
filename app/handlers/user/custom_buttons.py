@@ -138,14 +138,19 @@ async def cb_open(call: CallbackQuery, callback_data: UcmbCB, app: App, bot: Bot
         await call.answer("❗️ این بخش در حال حاضر غیرفعال است.", show_alert=True)
         return
 
-    price = int(node.get("price") or 0)
-    if price > 0 and not await cb_svc.is_unlocked(app, user.id, node_id):
+    price = await cb_svc.resolve_node_price(app, node)
+    monthly = str(node.get("sub_type") or "once") == "monthly"
+    if price > 0 and not await cb_svc.is_unlocked(app, user.id, node_id, monthly=monthly):
         parent_id = int(node.get("parent_id") or 0)
         back = UcmbCB(action="open", id=parent_id) if parent_id else MenuCB(action="home")
+        price_usd = node.get("price_usd")
+        price_line = f"<b>${esc(str(price_usd))}</b> (معادل <b>{money(price)}</b>)" if price_usd not in (None, "", 0, "0") else f"<b>{money(price)}</b>"
+        sub_label = "📅 ماهانه (۳۰ روزه)" if monthly else "🔓 دائمی (یکبار پرداخت)"
         text = (
             f"🔐 <b>{esc(node['title'])}</b>\n\n"
             f"برای مشاهده محتوا و دسترسی به این بخش، تهیه اشتراک الزامی است:\n"
-            f"• 💰 هزینه اشتراک: <b>{money(price)}</b>\n"
+            f"• ⏱ نوع اشتراک: <b>{sub_label}</b>\n"
+            f"• 💰 هزینه اشتراک: {price_line}\n"
             f"• 👛 موجودی کیف پول شما: <b>{money(user.balance)}</b>"
         )
         kb = Kb().row(green(f"💳 پرداخت از کیف پول ({money(price)})", UcmbCB(action="buy", id=node_id))).back(back)
@@ -165,15 +170,16 @@ async def cb_buy(
         await call.answer("❗️ این بخش در حال حاضر غیرفعال است.", show_alert=True)
         return
 
-    price = int(node.get("price") or 0)
-    if price > 0 and not await cb_svc.is_unlocked(app, user.id, node_id):
+    price = await cb_svc.resolve_node_price(app, node)
+    monthly = str(node.get("sub_type") or "once") == "monthly"
+    if price > 0 and not await cb_svc.is_unlocked(app, user.id, node_id, monthly=monthly):
         try:
             await change_balance(
                 session,
                 user.id,
                 -price,
                 reason="custom_button",
-                description=f"اشتراک بخش {node['title']}",
+                description=f"اشتراک {'ماهانه ' if monthly else ''}بخش {node['title']}",
             )
             await session.commit()
         except InsufficientBalance as exc:
@@ -182,8 +188,8 @@ async def cb_buy(
             )
             await render(call, app, text, insufficient_balance(exc.missing, UcmbCB(action="open", id=node_id)))
             return
-        await cb_svc.unlock_node(app, user.id, node_id)
-        await call.answer("✅ اشتراک با موفقیت فعال شد!", show_alert=True)
+        await cb_svc.unlock_node(app, user.id, node_id, monthly=monthly)
+        await call.answer("✅ اشتراک ماهانه با موفقیت فعال شد!" if monthly else "✅ اشتراک با موفقیت فعال شد!", show_alert=True)
 
     await _render_node(call, app, bot, node, 0)
 

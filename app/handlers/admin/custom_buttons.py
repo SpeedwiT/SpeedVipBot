@@ -3,6 +3,7 @@ multimedia content (any file type/extension), and inline glass buttons (URL / co
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 from html import escape as esc
 from typing import Any
 
@@ -18,6 +19,8 @@ from app.keyboards.common import AdminCB
 
 NOT_COMMAND = ~F.text.startswith("/")
 from app.services import custom_buttons as cb_svc
+from app.services.rates import toman_from_usd
+from app.services.settings import K
 from app.ui.buttons import Kb, blue, green, red
 from app.ui.screen import render
 from app.utils.text import fit, money, parse_int
@@ -43,6 +46,7 @@ class CmbStates(StatesGroup):
     edit_title = State()
     edit_emoji = State()
     edit_price = State()
+    edit_price_usd = State()
     edit_content = State()
     g_label = State()
     g_value = State()
@@ -93,8 +97,16 @@ async def show_card(event: CallbackQuery | Message, app: App, node_id: int, note
     else:
         m_label = "خالی (ثبت نشده)"
 
-    price = int(node.get("price") or 0)
-    price_txt = f"<b>{money(price)}</b>" if price > 0 else "رایگان (بدون اشتراک)"
+    price = await cb_svc.resolve_node_price(app, node)
+    price_usd = node.get("price_usd")
+    if price_usd not in (None, "", 0, "0"):
+        price_txt = f"<b>${esc(str(price_usd))}</b> (≈ <b>{money(price)}</b>)"
+    elif price > 0:
+        price_txt = f"<b>{money(price)}</b>"
+    else:
+        price_txt = "رایگان (بدون اشتراک)"
+    sub_type = "monthly" if str(node.get("sub_type") or "once") == "monthly" else "once"
+    sub_txt = "📅 ماهانه (۳۰ روزه)" if sub_type == "monthly" else "🔓 یکبار پرداخت (دائمی)"
     color_name = cb_svc.COLORS.get(str(node.get("color") or "blue"), ("🔵 آبی",))[0]
     layout_name = cb_svc.LAYOUTS.get(str(node.get("layout") or "half"), "کنار هم (۲ ستونه)")
     emoji_info = "✨ پریمیوم (فعال)" if node.get("custom_emoji_id") else (esc(node.get("emoji") or "ندارد"))
@@ -104,6 +116,7 @@ async def show_card(event: CallbackQuery | Message, app: App, node_id: int, note
         f"🧩 <b>{esc(node['title'])}</b>\n\n"
         f"• وضعیت: {state_txt}\n"
         f"• مبلغ اشتراک: {price_txt}\n"
+        f"• نوع اشتراک: {sub_txt}\n"
         f"• ایموجی: {emoji_info}\n"
         f"• رنگ دکمه: {color_name}\n"
         f"• نوع چیدمان: {layout_name}\n"
@@ -122,18 +135,21 @@ async def show_card(event: CallbackQuery | Message, app: App, node_id: int, note
         )
         .row(
             blue("💰 مبلغ اشتراک", CmbCB(action="edit", id=node_id, arg="price")),
+            blue(f"⏱ نوع: {'ماهانه' if sub_type == 'monthly' else 'یکبار پرداخت'}", CmbCB(action="sub_type", id=node_id)),
+        )
+        .row(
             blue(f"🎨 رنگ: {color_name}", CmbCB(action="color", id=node_id)),
-        )
-        .row(
             blue(f"📐 {layout_name.split()[0]}", CmbCB(action="layout", id=node_id)),
+        )
+        .row(
             blue(f"📄 محتوا ({len(contents)})", CmbCB(action="content", id=node_id)),
-        )
-        .row(
             blue(f"🔘 کلید شیشه‌ای ({gc})", CmbCB(action="glass", id=node_id)),
-            blue(f"📁 زیردسته‌ها ({cc})", CmbCB(action="list", id=node_id)),
         )
         .row(
+            blue(f"📁 زیردسته‌ها ({cc})", CmbCB(action="list", id=node_id)),
             green("➕ افزودن زیردسته", CmbCB(action="add", id=node_id)),
+        )
+        .row(
             blue("🔀 تغییر دسته", CmbCB(action="move", id=node_id)),
         )
         .row(
@@ -327,32 +343,93 @@ async def cb_edit(call: CallbackQuery, callback_data: CmbCB, app: App, state: FS
         return
     if callback_data.arg == "price":
         await state.set_state(CmbStates.edit_price)
-        kb = Kb().row(green("🆓 رایگان کردن (۰ تومان)", CmbCB(action="free_price", id=node_id))).cancel(CmbCB(action="view", id=node_id))
+        kb = (
+            Kb()
+            .row(blue("💵 ثبت قیمت به دلار ($)", CmbCB(action="edit", id=node_id, arg="price_usd")))
+            .row(green("🆓 رایگان کردن (۰ تومان)", CmbCB(action="free_price", id=node_id)))
+            .cancel(CmbCB(action="view", id=node_id))
+        )
         await render(
             call,
             app,
-            "💰 <b>مبلغ اشتراک ورود به این بخش/فایل</b>\n\nمبلغ را به تومان ارسال کنید (مثلاً <code>50000</code>) یا برای رایگان بودن «🆓 رایگان کردن» را بزنید:",
+            "💰 <b>مبلغ اشتراک ورود به این بخش/فایل</b>\n\nمبلغ را به <b>تومان</b> (مثلاً <code>50000</code>) یا به <b>دلار</b> (مثلاً <code>5$</code>) ارسال کنید، یا از دکمه‌های زیر استفاده کنید:",
             kb.markup(),
         )
+        return
+    if callback_data.arg == "price_usd":
+        await state.set_state(CmbStates.edit_price_usd)
+        kb = Kb().row(green("🆓 رایگان کردن", CmbCB(action="free_price", id=node_id))).cancel(CmbCB(action="view", id=node_id))
+        await render(
+            call,
+            app,
+            "💵 <b>مبلغ اشتراک دلاری</b>\n\nمبلغ را به دلار وارد کنید (مثلاً <code>5</code> یا <code>2.5</code>):\n<i>(مبلغ تومانی بر اساس نرخ لحظه‌ای دلار به صورت خودکار محاسبه می‌شود.)</i>",
+            kb.markup(),
+        )
+
+
+@router.callback_query(CmbCB.filter(F.action == "sub_type"))
+async def cb_sub_type(call: CallbackQuery, callback_data: CmbCB, app: App) -> None:
+    node_id = int(callback_data.id or 0)
+    node = await cb_svc.get_node(app, node_id)
+    if node is None:
+        await show_list(call, app, 0)
+        return
+    cur = "monthly" if str(node.get("sub_type") or "once") == "monthly" else "once"
+    nxt = "once" if cur == "monthly" else "monthly"
+    await cb_svc.update_node(app, node_id, sub_type=nxt)
+    label = "📅 ماهانه (۳۰ روزه)" if nxt == "monthly" else "🔓 یکبار پرداخت (دائمی)"
+    await show_card(call, app, node_id, f"✅ نوع اشتراک به <b>{label}</b> تغییر یافت.")
 
 
 @router.callback_query(CmbCB.filter(F.action == "free_price"))
 async def cb_free_price(call: CallbackQuery, callback_data: CmbCB, app: App, state: FSMContext) -> None:
     await state.clear()
     node_id = int(callback_data.id or 0)
-    await cb_svc.update_node(app, node_id, price=0)
+    await cb_svc.update_node(app, node_id, price=0, price_usd=None)
     await show_card(call, app, node_id, "✅ این بخش رایگان شد.")
+
+
+async def _apply_usd_price(event: Message, app: App, state: FSMContext, node_id: int, raw: str) -> None:
+    cleaned = raw.strip().lower().replace("$", "").replace("usd", "").replace(",", "").strip()
+    try:
+        usd = Decimal(cleaned)
+    except (InvalidOperation, ValueError):
+        await render(event, app, "❗️ لطفاً یک مبلغ دلاری معتبر وارد کنید (مثلاً <code>5</code> یا <code>2.5</code>).", Kb().cancel(CmbCB(action="view", id=node_id)).markup())
+        return
+    if usd < 0 or usd > 10000:
+        await render(event, app, "❗️ مبلغ دلاری باید بین ۰ تا ۱۰,۰۰۰ دلار باشد.", Kb().cancel(CmbCB(action="view", id=node_id)).markup())
+        return
+    await state.clear()
+    if usd == 0:
+        await cb_svc.update_node(app, node_id, price=0, price_usd=None)
+        await show_card(event, app, node_id, "✅ این بخش رایگان شد.")
+        return
+    rate = int(await app.settings.get(K.USD_RATE) or 0)
+    step = int(await app.settings.get(K.USD_PRICE_STEP) or 1000)
+    toman = toman_from_usd(usd, rate, step) if rate > 0 else 0
+    await cb_svc.update_node(app, node_id, price=toman, price_usd=str(usd.normalize()))
+    await show_card(event, app, node_id, f"✅ مبلغ اشتراک روی <b>${usd.normalize()}</b> (≈ <b>{money(toman)}</b>) تنظیم شد.")
+
+
+@router.message(CmbStates.edit_price_usd, F.text, NOT_COMMAND)
+async def msg_edit_price_usd(message: Message, app: App, state: FSMContext) -> None:
+    node_id = int((await state.get_data()).get("cmb_edit_id") or 0)
+    await _apply_usd_price(message, app, state, node_id, message.text or "")
 
 
 @router.message(CmbStates.edit_price, F.text, NOT_COMMAND)
 async def msg_edit_price(message: Message, app: App, state: FSMContext) -> None:
     node_id = int((await state.get_data()).get("cmb_edit_id") or 0)
-    val = parse_int((message.text or "").strip())
+    raw = (message.text or "").strip()
+    if "$" in raw or "usd" in raw.lower():
+        await _apply_usd_price(message, app, state, node_id, raw)
+        return
+    val = parse_int(raw)
     if val is None or val < 0 or val > 500_000_000:
-        await render(message, app, "❗️ لطفاً یک مبلغ معتبر به تومان وارد کنید (۰ تا ۵۰۰,۰۰۰,۰۰۰).", Kb().cancel(CmbCB(action="view", id=node_id)).markup())
+        await render(message, app, "❗️ لطفاً یک مبلغ معتبر به تومان (یا با علامت <code>$</code> به دلار) وارد کنید.", Kb().cancel(CmbCB(action="view", id=node_id)).markup())
         return
     await state.clear()
-    await cb_svc.update_node(app, node_id, price=val)
+    await cb_svc.update_node(app, node_id, price=val, price_usd=None)
     msg = "✅ این بخش رایگان شد." if val == 0 else f"✅ مبلغ اشتراک روی <b>{money(val)}</b> تنظیم شد."
     await show_card(message, app, node_id, msg)
 
