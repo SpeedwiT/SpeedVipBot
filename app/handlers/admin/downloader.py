@@ -15,10 +15,10 @@ from aiogram.types import CallbackQuery, FSInputFile, Message
 
 from app.core.context import App
 from app.filters import IsAdmin, IsPrivate
-from app.keyboards.common import AdminCB
+from app.keyboards.common import AdminCB, toggle_button
 from app.services import downloader as dl_svc
 from app.services.settings import K
-from app.ui.buttons import Kb, blue, green, red, toggle_button
+from app.ui.buttons import Kb, blue, green, red
 from app.ui.screen import render
 from app.utils.text import fit, money, parse_int
 
