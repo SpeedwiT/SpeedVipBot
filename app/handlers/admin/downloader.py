@@ -45,6 +45,9 @@ class AdlStates(StatesGroup):
     set_test_mb = State()
     set_free_count = State()
     set_ig_cookies = State()
+    ig_login_user = State()
+    ig_login_pass = State()
+    ig_login_code = State()
     plan_title = State()
     plan_mb = State()
     plan_price = State()
@@ -344,7 +347,7 @@ async def msg_free_count(message: Message, state: FSMContext, app: App) -> None:
 async def cb_ig_cookies(call: CallbackQuery, state: FSMContext, app: App) -> None:
     await state.set_state(AdlStates.set_ig_cookies)
     has_c = bool(str(await app.settings.get(K.DL_IG_COOKIES) or "").strip())
-    kb = Kb()
+    kb = Kb().row(green("🔐 ورود با یوزر و پسوورد", AdlCB(action="ig_login")))
     if has_c:
         kb.row(red("🗑 حذف کوکی فعلی", AdlCB(action="ig_cookies_clear")))
     kb.cancel(AdlCB(action="home"))
@@ -352,11 +355,119 @@ async def cb_ig_cookies(call: CallbackQuery, state: FSMContext, app: App) -> Non
         call,
         app,
         "🍪 <b>تنظیم کوکی اینستاگرام (برای دانلود استوری)</b>\n\n"
-        "استوری‌های اینستاگرام بدون لاگین قابل دانلود نیستند.\n"
-        "• می‌توانید فایل <code>cookies.txt</code> را بفرستید،\n"
-        "• یا فقط مقدار <code>sessionid</code> اکانت اینستاگرام خود را ارسال کنید:",
+        "استوری‌های اینستاگرام بدون لاگین قابل دانلود نیستند. می‌توانید یکی از روش‌های زیر را انجام دهید:\n\n"
+        "<b>روش ۱ — ورود مستقیم:</b>\n"
+        "دکمه <b>«🔐 ورود با یوزر و پسوورد»</b> را بزنید (با پشتیبانی از کد تایید پیامک/ایمیل/2FA).\n\n"
+        "<b>روش ۲ — دریافت و ارسال <code>sessionid</code>:</b>\n"
+        "۱. در مرورگر کامپیوتر وارد <code>instagram.com</code> شوید.\n"
+        "۲. کلید <code>F12</code> را بزنید ← تب <b>Application</b> ← بخش <b>Cookies</b> ← <code>instagram.com</code>.\n"
+        "۳. مقدار روبه‌روی <code>sessionid</code> را کپی کرده و همینجا ارسال کنید (یا فایل <code>cookies.txt</code> بفرستید):",
         kb.markup(),
     )
+
+
+@router.callback_query(AdlCB.filter(F.action == "ig_login"))
+async def cb_ig_login(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.set_state(AdlStates.ig_login_user)
+    await render(
+        call,
+        app,
+        "👤 <b>ورود به اکانت اینستاگرام</b>\n\nنام کاربری (Username) اینستاگرام را ارسال کنید:\n<i>(توصیه می‌شود از یک اکانت فرعی استفاده کنید.)</i>",
+        Kb().cancel(AdlCB(action="ig_cookies")).markup(),
+    )
+
+
+@router.message(AdlStates.ig_login_user, F.text)
+async def msg_ig_login_user(message: Message, state: FSMContext, app: App) -> None:
+    uname = (message.text or "").strip().lstrip("@")
+    if not uname or len(uname) > 60:
+        await render(message, app, "❗️ نام کاربری معتبر ارسال کنید:", Kb().cancel(AdlCB(action="ig_cookies")).markup())
+        return
+    await state.update_data(ig_user=uname)
+    await state.set_state(AdlStates.ig_login_pass)
+    await render(
+        message,
+        app,
+        f"🔑 رمز عبور اکانت <code>{esc(uname)}</code> را ارسال کنید:",
+        Kb().cancel(AdlCB(action="ig_cookies")).markup(),
+    )
+
+
+@router.message(AdlStates.ig_login_pass, F.text)
+async def msg_ig_login_pass(message: Message, state: FSMContext, app: App, bot: Bot) -> None:
+    data = await state.get_data()
+    uname = str(data.get("ig_user") or "")
+    pwd = (message.text or "").strip()
+    with contextlib.suppress(Exception):
+        await message.delete()
+    if not pwd:
+        await render(message, app, "❗️ رمز عبور معتبر ارسال کنید:", Kb().cancel(AdlCB(action="ig_cookies")).markup())
+        return
+
+    admin_id = message.from_user.id
+    wait_msg = await bot.send_message(admin_id, "⏳ در حال اتصال به اینستاگرام...")
+
+    async def _on_need_code(channel: str) -> None:
+        await state.set_state(AdlStates.ig_login_code)
+        with contextlib.suppress(Exception):
+            await wait_msg.edit_text(
+                f"📲 <b>کد تایید ({esc(channel)})</b>\n\nاینستاگرام یک کد تایید به <b>{esc(channel)}</b> ارسال کرد.\nلطفاً کد ۶ رقمی را همینجا بفرستید:",
+                reply_markup=Kb().cancel(AdlCB(action="ig_cookies")).markup(),
+            )
+
+    status, payload = await dl_svc.ig_login_attempt(admin_id, uname, pwd, _on_need_code)
+    if status == "ok":
+        await state.clear()
+        await app.settings.set(K.DL_IG_COOKIES, payload)
+        with contextlib.suppress(Exception):
+            await wait_msg.delete()
+        await show_home(message, app, f"✅ لاگین به <code>{esc(uname)}</code> موفق بود و کوکی استوری ذخیره شد!")
+    elif status == "2fa":
+        await state.set_state(AdlStates.ig_login_code)
+        with contextlib.suppress(Exception):
+            await wait_msg.edit_text(
+                "🔐 <b>تایید دو مرحله‌ای (2FA)</b>\n\nکد ۶ رقمی تایید دو مرحله‌ای (پیامک یا اپلیکیشن Authenticator) را ارسال کنید:",
+                reply_markup=Kb().cancel(AdlCB(action="ig_cookies")).markup(),
+            )
+    else:
+        await state.clear()
+        with contextlib.suppress(Exception):
+            await wait_msg.delete()
+        await show_home(message, app, f"❗️ خطا در ورود به اینستاگرام:\n<code>{esc(payload[:220])}</code>")
+
+
+@router.message(AdlStates.ig_login_code, F.text)
+async def msg_ig_login_code(message: Message, state: FSMContext, app: App, bot: Bot) -> None:
+    code = (message.text or "").strip().replace(" ", "")
+    admin_id = message.from_user.id
+    mode = dl_svc.ig_submit_challenge_code(admin_id, code)
+    if mode == "challenge":
+        await state.clear()
+        await bot.send_message(admin_id, "⏳ کد ارسال شد، در حال تکمیل ورود...")
+        return
+    if mode == "2fa":
+        creds = dl_svc.ig_pending_creds(admin_id)
+        if not creds:
+            await state.clear()
+            await show_home(message, app, "❗️ نشست ورود منقضی شد؛ دوباره تلاش کنید.")
+            return
+        wait_msg = await bot.send_message(admin_id, "⏳ در حال بررسی کد 2FA...")
+
+        async def _noop(ch: str) -> None:
+            pass
+
+        status, payload = await dl_svc.ig_login_attempt(admin_id, creds[0], creds[1], _noop, twofa_code=code)
+        await state.clear()
+        with contextlib.suppress(Exception):
+            await wait_msg.delete()
+        if status == "ok":
+            await app.settings.set(K.DL_IG_COOKIES, payload)
+            await show_home(message, app, "✅ تایید دو مرحله‌ای موفق بود و کوکی استوری ذخیره شد!")
+        else:
+            await show_home(message, app, f"❗️ خطا در کد 2FA:\n<code>{esc(payload[:220])}</code>")
+        return
+    await state.clear()
+    await show_home(message, app, "❗️ نشست ورود پیدا نشد؛ دوباره تلاش کنید.")
 
 
 @router.callback_query(AdlCB.filter(F.action == "ig_cookies_clear"))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextlib
 import os
 import re
@@ -458,3 +459,97 @@ async def download_media(
 def cleanup_media(media: DownloadedMedia | None) -> None:
     if media is not None:
         shutil.rmtree(media.tmp_dir, ignore_errors=True)
+
+
+# ---- Instagram Interactive Login (Username / Password + 2FA / Challenge OTP) ----
+
+_IG_PENDING: dict[int, dict[str, Any]] = {}
+
+
+def _export_cl_cookies(cl: Any) -> str:
+    """Export all cookies (including sessionid) from instagrapi Client to Netscape cookies.txt."""
+    lines = ["# Netscape HTTP Cookie File"]
+    exp = str(int(time.time()) + 365 * 86400)
+    try:
+        for c in cl.cookie_jar:
+            domain = c.domain or ".instagram.com"
+            if not domain.startswith("."):
+                domain = "." + domain
+            lines.append(f"{domain}\tTRUE\t{c.path or '/'}\t{'TRUE' if c.secure else 'FALSE'}\t{c.expires or exp}\t{c.name}\t{c.value}")
+    except Exception:
+        pass
+    sid = getattr(cl, "sessionid", "") or ""
+    if sid and f"\tsessionid\t{sid}" not in "\n".join(lines):
+        lines.append(f".instagram.com\tTRUE\t/\tTRUE\t{exp}\tsessionid\t{sid}")
+    return "\n".join(lines) + "\n"
+
+
+def _sync_ig_login(
+    admin_id: int,
+    username: str,
+    password: str,
+    loop: asyncio.AbstractEventLoop,
+    on_need_code: Callable[[str], Awaitable[None]],
+    twofa_code: str | None = None,
+) -> tuple[str, str]:
+    """Return `(status, payload)` where status is `'ok' | '2fa' | 'error'`."""
+    from instagrapi import Client
+    from instagrapi.exceptions import TwoFactorRequired
+
+    existing = _IG_PENDING.get(admin_id)
+    cl = existing["cl"] if (twofa_code and existing and existing.get("cl")) else Client()
+    cl.delay_range = [1, 2]
+
+    def _challenge_handler(uname: str, choice: Any) -> str:
+        fut: concurrent.futures.Future[str] = concurrent.futures.Future()
+        _IG_PENDING[admin_id] = {"cl": cl, "mode": "challenge", "fut": fut, "user": username, "pass": password}
+        ch_label = "ایمیل" if "email" in str(choice).lower() else "پیامک / واتساپ"
+        loop.call_soon_threadsafe(lambda: asyncio.create_task(on_need_code(ch_label)))
+        return fut.result(timeout=180)
+
+    cl.challenge_code_handler = _challenge_handler
+    try:
+        if twofa_code:
+            cl.login(username, password, verification_code=twofa_code)
+        else:
+            cl.login(username, password)
+        _IG_PENDING.pop(admin_id, None)
+        return "ok", _export_cl_cookies(cl)
+    except TwoFactorRequired:
+        _IG_PENDING[admin_id] = {"cl": cl, "mode": "2fa", "user": username, "pass": password}
+        return "2fa", ""
+    except Exception as exc:
+        _IG_PENDING.pop(admin_id, None)
+        return "error", str(exc)
+
+
+async def ig_login_attempt(
+    admin_id: int,
+    username: str,
+    password: str,
+    on_need_code: Callable[[str], Awaitable[None]],
+    twofa_code: str | None = None,
+) -> tuple[str, str]:
+    loop = asyncio.get_running_loop()
+    return await asyncio.to_thread(_sync_ig_login, admin_id, username, password, loop, on_need_code, twofa_code)
+
+
+def ig_submit_challenge_code(admin_id: int, code: str) -> str | None:
+    """Resolve pending challenge future or return `'2fa'` if waiting for 2FA."""
+    pend = _IG_PENDING.get(admin_id)
+    if not pend:
+        return None
+    if pend.get("mode") == "2fa":
+        return "2fa"
+    fut = pend.get("fut")
+    if fut is not None and not fut.done():
+        fut.set_result(code.strip())
+        return "challenge"
+    return None
+
+
+def ig_pending_creds(admin_id: int) -> tuple[str, str] | None:
+    pend = _IG_PENDING.get(admin_id)
+    if pend and pend.get("user") and pend.get("pass"):
+        return pend["user"], pend["pass"]
+    return None
