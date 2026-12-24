@@ -249,12 +249,18 @@ def _sync_fetch_info(platform: str, url: str) -> MediaInfo:
             if prev is None or score > prev_score:
                 seen_h[h] = f
 
+        has_ffmpeg = bool(shutil.which("ffmpeg"))
         for h in sorted(seen_h.keys(), reverse=True):
             f = seen_h[h]
             v_mb = _estimate_size_mb(f, duration)
             has_audio = f.get("acodec") not in (None, "none")
             est_mb = round(v_mb + (0 if has_audio else audio_mb_base), 1)
-            fmt_spec = f["format_id"] if has_audio else f"{f['format_id']}+bestaudio/best[height<={h}]"
+            if has_audio:
+                fmt_spec = str(f["format_id"])
+            elif has_ffmpeg:
+                fmt_spec = f"{f['format_id']}+bestaudio/best[height<={h}]/best"
+            else:
+                fmt_spec = f"best[height<={h}][ext=mp4]/best[height<={h}]/best"
             sz_txt = f"{est_mb:.0f}MB" if est_mb >= 1 else "1MB"
             formats_out.append(
                 FormatOption(
@@ -288,18 +294,19 @@ def _sync_download(url: str, format_id: str, *, is_audio: bool = False, bitrate:
 
     tmp_dir = Path(tempfile.mkdtemp(prefix=f"vipbot_dl_{uuid.uuid4().hex[:8]}_"))
     out_tmpl = str(tmp_dir / "%(title).60s.%(ext)s")
+    has_ffmpeg = bool(shutil.which("ffmpeg"))
     opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
         "format": format_id or "best",
         "outtmpl": out_tmpl,
-        "merge_output_format": "mp4",
     }
+    if has_ffmpeg and not is_audio:
+        opts["merge_output_format"] = "mp4"
     if is_audio:
         opts["format"] = "bestaudio/best"
-        opts.pop("merge_output_format", None)
-        if shutil.which("ffmpeg"):
+        if has_ffmpeg:
             opts["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": str(bitrate or 192)}]
 
     with yt_dlp.YoutubeDL(opts) as ydl:
