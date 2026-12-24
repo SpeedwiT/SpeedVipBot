@@ -257,7 +257,7 @@ async def cb_pick_quality(call: CallbackQuery, callback_data: DlCB, app: App, bo
         await call.answer("❗️ کیفیت مورد نظر پیدا نشد.", show_alert=True)
         return
 
-    is_admin = app.config.is_admin(user.id)
+    is_admin = await app.is_admin(user.id)
     if not is_admin:
         quota = await dl_svc.get_user_quota(app, user.id)
         if quota["remaining_mb"] < max(0.5, fmt.est_mb * 0.85):
