@@ -19,6 +19,7 @@ from app.core.context import App
 from app.db.models import User
 from app.filters import IsPrivate
 from app.keyboards.common import MenuCB, insufficient_balance
+from app.keyboards.wallet import WalletCB
 from app.services import downloader as dl_svc
 from app.services.settings import K
 from app.services.wallet import InsufficientBalance, change_balance
@@ -35,7 +36,7 @@ _CACHE: dict[str, dict[str, Any]] = {}  # token -> {"url": ..., "platform": ...,
 
 
 class DlCB(CallbackData, prefix="udl"):
-    """action: home | send_link | pick | plans | buy | test"""
+    """action: home | send_link | pick | plans | plan | buy | test"""
 
     action: str
     tok: str = ""
@@ -152,9 +153,39 @@ async def cb_plans(call: CallbackQuery, app: App, user: User) -> None:
             lines.append(f"📦 <b>{esc(p['title'])}</b> — {dl_svc.fmt_mb(mb)} · <b>{money(price)}</b>")
             if desc:
                 lines.append(f"   <i>{esc(desc)}</i>")
-            kb.row(green(fit(f"📦 {p['title']}", 26), DlCB(action="buy", id=pid)))
+            kb.row(green(fit(f"📦 {p['title']}", 26), DlCB(action="plan", id=pid)))
     kb.back(DlCB(action="home"))
     await render(call, app, "\n".join(lines), kb.markup())
+
+
+@router.callback_query(DlCB.filter(F.action == "plan"))
+async def cb_plan_preview(call: CallbackQuery, callback_data: DlCB, app: App, user: User) -> None:
+    plans = await dl_svc.list_plans(app)
+    plan = next((p for p in plans if int(p.get("id") or 0) == int(callback_data.id)), None)
+    if plan is None:
+        await call.answer("❗️ پلن مورد نظر پیدا نشد.", show_alert=True)
+        return
+    pid = int(plan["id"])
+    price = int(plan.get("price") or 0)
+    mb = int(plan.get("mb") or 0)
+    desc = str(plan.get("desc") or "").strip()
+    text = (
+        f"📦 <b>{esc(plan['title'])}</b>\n\n"
+        f"• 📊 حجم: <b>{dl_svc.fmt_mb(mb)}</b>\n"
+        f"• 💰 مبلغ قابل پرداخت: <b>{money(price)}</b>\n"
+        f"• 👛 موجودی کیف پول شما: <b>{money(user.balance)}</b>\n"
+        + (f"• 📄 توضیحات: <i>{esc(desc)}</i>\n" if desc else "")
+        + "\nروش پرداخت را انتخاب کنید:"
+    )
+    kb = (
+        Kb()
+        .row(
+            green("💳 پرداخت از کیف پول", DlCB(action="buy", id=pid)),
+            blue("💰 شارژ مستقیم", WalletCB(action="topup")),
+        )
+        .back(DlCB(action="plans"))
+    )
+    await render(call, app, text, kb.markup())
 
 
 @router.callback_query(DlCB.filter(F.action == "buy"))
@@ -185,8 +216,14 @@ async def cb_buy_plan(
             await render(call, app, text, insufficient_balance(exc.missing, DlCB(action="plans")))
             return
     await dl_svc.add_user_quota(app, user.id, mb)
-    await call.answer(f"✅ {dl_svc.fmt_mb(mb)} حجم دانلودر شارژ شد!", show_alert=True)
-    await show_downloader_home(call, app, user, f"✅ پکیج <b>{esc(plan['title'])}</b> ({dl_svc.fmt_mb(mb)}) با موفقیت فعال شد!")
+    await session.refresh(user)
+    await call.answer(f"✅ {dl_svc.fmt_mb(mb)} حجم دانلودر فعال شد!", show_alert=True)
+    note = (
+        f"✅ پکیج <b>{esc(plan['title'])}</b> ({dl_svc.fmt_mb(mb)}) با موفقیت فعال شد!\n"
+        f"• 💳 کسر از کیف پول: <b>{money(price)}</b>\n"
+        f"• 👛 موجودی فعلی کیف پول: <b>{money(user.balance)}</b>"
+    )
+    await show_downloader_home(call, app, user, note)
 
 
 async def _present_media_options(message: Message, app: App, platform: str, url: str) -> None:
