@@ -419,7 +419,7 @@ async def _pay(
     service_id, invoice_code, title, amount = service.id, result.invoice.code, product.title, quote.final_price
     auto_delivered = service.status == ServiceStatus.ACTIVE.value
     dl_url = vs.delivery_url(product) if auto_delivered else ""
-    d_file_id, d_file_kind, _ = vs.delivery_file(product) if auto_delivered else (None, "document", "")
+    d_files = vs.delivery_files(product) if auto_delivered else []
     d_body = ""
     if auto_delivered:
         parts = []
@@ -438,11 +438,13 @@ async def _pay(
             title=esc(title), amount=money(amount), code=esc(invoice_code), delivery_body=d_body
         )
         await render(call, app, text, kb.order_registered(service_id, download_url=dl_url))
-        if d_file_id:
-            await filehost.send_delivery_media(
-                bot, user.id, d_file_id, d_file_kind,
-                caption=f"📎 {title}"[:1024],
-            )
+        if d_files:
+            for idx_f, (d_fid, d_fkind, d_fname) in enumerate(d_files, 1):
+                cap = f"📎 {title}" + (f" ({idx_f}/{len(d_files)})" if len(d_files) > 1 else "")
+                await filehost.send_delivery_media(
+                    bot, user.id, d_fid, d_fkind,
+                    caption=cap[:1024],
+                )
     else:
         text = t.ORDER_REGISTERED.format(title=esc(title), amount=money(amount), code=esc(invoice_code))
         await render(call, app, text, kb.order_registered(service_id))
@@ -544,9 +546,18 @@ async def cb_get_file(
         await call.answer(t.FILE_NONE, show_alert=True)
         return
     product = await session.get(Product, service.product_id) if service.product_id else None
-    _, prod_kind, _ = vs.delivery_file(product)
-    kind = prod_kind if product is not None and order.delivery_file_id == (product.specs or {}).get("delivery_file_id") else (order.delivery_file_type or "document")
-    sent = await filehost.send_delivery_media(bot, user.id, order.delivery_file_id, kind)
+    prod_files = vs.delivery_files(product)
+    if product is not None and prod_files and order.delivery_file_id == prod_files[0][0]:
+        sent_any = False
+        for idx_f, (d_fid, d_fkind, _) in enumerate(prod_files, 1):
+            cap = f"📎 {product.title}" + (f" ({idx_f}/{len(prod_files)})" if len(prod_files) > 1 else "")
+            if await filehost.send_delivery_media(bot, user.id, d_fid, d_fkind, caption=cap[:1024]):
+                sent_any = True
+        sent = sent_any
+    else:
+        _, prod_kind, _ = vs.delivery_file(product)
+        kind = prod_kind if product is not None and order.delivery_file_id == (product.specs or {}).get("delivery_file_id") else (order.delivery_file_type or "document")
+        sent = await filehost.send_delivery_media(bot, user.id, order.delivery_file_id, kind)
     if not sent:
         await call.answer(t.FILE_NONE, show_alert=True)
         return

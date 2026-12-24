@@ -107,13 +107,37 @@ def delivery_mode(product: Product | None) -> str:
     return "instant" if value == "instant" else "manual"
 
 
-def delivery_file(product: Product | None) -> tuple[str | None, str, str]:
-    """Return `(file_id, file_kind, file_name)` configured for instant delivery."""
+def delivery_files(product: Product | None) -> list[tuple[str, str, str]]:
+    """Return list of `(file_id, file_kind, file_name)` configured for instant delivery."""
     specs = (product.specs or {}) if product is not None else {}
-    file_id = str(specs.get("delivery_file_id") or "").strip() or None
-    file_kind = str(specs.get("delivery_file_kind") or "document").strip().lower() or "document"
-    file_name = str(specs.get("delivery_file_name") or "").strip()
-    return file_id, file_kind, file_name
+    raw = specs.get("delivery_files")
+    out: list[tuple[str, str, str]] = []
+    if isinstance(raw, list):
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            fid = str(item.get("file_id") or "").strip()
+            if not fid:
+                continue
+            fkind = str(item.get("file_kind") or "document").strip().lower() or "document"
+            fname = str(item.get("file_name") or "").strip()
+            out.append((fid, fkind, fname))
+    if out:
+        return out
+    fid = str(specs.get("delivery_file_id") or "").strip()
+    if fid:
+        fkind = str(specs.get("delivery_file_kind") or "document").strip().lower() or "document"
+        fname = str(specs.get("delivery_file_name") or "").strip()
+        return [(fid, fkind, fname)]
+    return []
+
+
+def delivery_file(product: Product | None) -> tuple[str | None, str, str]:
+    """Return the primary `(file_id, file_kind, file_name)` configured for instant delivery."""
+    files = delivery_files(product)
+    if files:
+        return files[0]
+    return None, "document", ""
 
 
 def delivery_url(product: Product | None) -> str:
@@ -141,8 +165,11 @@ def build_instant_delivery_text(product: Product) -> str:
     if url:
         parts.append(f"🔗 لینک دانلود مستقیم:\n{url}")
     if not parts:
-        file_id, _, file_name = delivery_file(product)
-        if file_id:
+        files = delivery_files(product)
+        if len(files) > 1:
+            parts.append(f"📎 تعداد {len(files)} فایل سفارش شما ارسال شد.")
+        elif files:
+            _, _, file_name = files[0]
             parts.append(f"📎 فایل سفارش شما ارسال شد{f' ({file_name})' if file_name else ''}.")
     return "\n\n".join(parts)[:DELIVERY_MAX]
 

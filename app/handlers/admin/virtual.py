@@ -301,12 +301,17 @@ async def show_product(event: Event, app: App, session: AsyncSession, product: P
     stock = t.STOCK_UNLIMITED if product.stock is None else t.STOCK_VALUE.format(stock=product.stock)
     mode = vs.delivery_mode(product)
     if mode == "instant":
-        f_id, f_kind, f_name = vs.delivery_file(product)
-        f_label = filehost.FILE_KIND_LABELS.get(f_kind, f_kind)
+        files = vs.delivery_files(product)
         url = vs.delivery_url(product)
         note_txt = vs.delivery_note(product)
         info_lines = [f"⚡ حالت تحویل: آنی و خودکار {'✅' if vs.instant_ready(product) else '(ناقص — فایل یا لینک تنظیم کنید)'}"]
-        if f_id:
+        if len(files) > 1:
+            names = ", ".join(esc(fit(fn or filehost.FILE_KIND_LABELS.get(fk, fk), 20)) for _, fk, fn in files[:4])
+            more = f" (+{len(files) - 4})" if len(files) > 4 else ""
+            info_lines.append(f"📎 فایل‌ها ({len(files)} مورد): {names}{more}")
+        elif files:
+            _, f_kind, f_name = files[0]
+            f_label = filehost.FILE_KIND_LABELS.get(f_kind, f_kind)
             info_lines.append(f"📎 فایل: {f_label}{f' ({esc(fit(f_name, 30))})' if f_name else ''}")
         if url:
             info_lines.append(f"🌐 لینک دانلود: {esc(fit(url, 60))}")
@@ -434,6 +439,26 @@ async def cb_product_mode(call: CallbackQuery, callback_data: kb.AgsCB, app: App
     await show_product(call, app, session, product, t.SAVED)
 
 
+def _dfile_prompt_and_kb(product: Product, note: str = "") -> tuple[str, Any]:
+    files = vs.delivery_files(product)
+    lines = [t.ASK_DFILE]
+    if files:
+        lines.append(f"\n📂 <b>فایل‌های ثبت‌شده ({len(files)} مورد):</b>")
+        for idx, (_, fk, fn) in enumerate(files[-8:], max(1, len(files) - 7)):
+            lbl = fn or filehost.FILE_KIND_LABELS.get(fk, fk)
+            lines.append(f"  {idx}. <code>{esc(fit(lbl, 35))}</code>")
+        lines.append("\n➕ می‌توانید فایل بعدی را ارسال کنید یا «✅ اتمام و بازگشت» را بزنید.")
+    body = _with_note(note, "\n".join(lines)) if note else "\n".join(lines)
+    builder = kb.Kb()
+    if files:
+        builder.row(
+            kb.blue("↩️ حذف آخرین فایل", kb.AgsCB(action="dfile_pop", id=product.id)),
+            kb.red("🗑 پاک کردن همه", kb.AgsCB(action="clear", id=product.id)),
+        )
+    builder.row(kb.green("✅ اتمام و بازگشت", kb.AgsCB(action="prod", id=product.id)))
+    return body, builder.markup()
+
+
 @router.callback_query(kb.AgsCB.filter(F.action == "dfile"))
 async def cb_dfile(call: CallbackQuery, callback_data: kb.AgsCB, app: App, session: AsyncSession, state: FSMContext) -> None:
     product = await _product(session, callback_data.id)
@@ -443,7 +468,37 @@ async def cb_dfile(call: CallbackQuery, callback_data: kb.AgsCB, app: App, sessi
     await state.clear()
     await state.set_state(VirtualAdmin.delivery_file)
     await state.update_data(edit_id=product.id)
-    await render(call, app, t.ASK_DFILE, kb.form_step(kb.AgsCB(action="prod", id=product.id), clear=True))
+    text, markup = _dfile_prompt_and_kb(product)
+    await render(call, app, text, markup)
+
+
+@router.callback_query(kb.AgsCB.filter(F.action == "dfile_pop"))
+async def cb_dfile_pop(call: CallbackQuery, callback_data: kb.AgsCB, app: App, session: AsyncSession, state: FSMContext) -> None:
+    product = await _product(session, callback_data.id)
+    if product is None:
+        await state.clear()
+        await show_categories(call, app, session)
+        return
+    files = vs.delivery_files(product)
+    if files:
+        files.pop()
+    specs = dict(product.specs or {})
+    if files:
+        specs["delivery_files"] = [
+            {"file_id": fid, "file_kind": fk, "file_name": fn[:120]} for fid, fk, fn in files
+        ]
+        specs["delivery_file_id"] = files[0][0]
+        specs["delivery_file_kind"] = files[0][1]
+        specs["delivery_file_name"] = files[0][2][:120]
+    else:
+        for k in ("delivery_files", "delivery_file_id", "delivery_file_kind", "delivery_file_name"):
+            specs.pop(k, None)
+    product.specs = specs
+    await session.flush()
+    await state.set_state(VirtualAdmin.delivery_file)
+    await state.update_data(edit_id=product.id)
+    text, markup = _dfile_prompt_and_kb(product, "✅ آخرین فایل حذف شد.")
+    await render(call, app, text, markup)
 
 
 @router.callback_query(VirtualAdmin.delivery_file, kb.AgsCB.filter(F.action == "clear"))
@@ -455,7 +510,7 @@ async def cb_dfile_clear(call: CallbackQuery, app: App, session: AsyncSession, s
         await show_categories(call, app, session)
         return
     specs = dict(product.specs or {})
-    for k in ("delivery_file_id", "delivery_file_kind", "delivery_file_name"):
+    for k in ("delivery_files", "delivery_file_id", "delivery_file_kind", "delivery_file_name"):
         specs.pop(k, None)
     product.specs = specs
     await session.flush()
@@ -466,23 +521,30 @@ async def cb_dfile_clear(call: CallbackQuery, app: App, session: AsyncSession, s
 async def msg_dfile(message: Message, app: App, session: AsyncSession, state: FSMContext) -> None:
     prod_id = int((await state.get_data()).get("edit_id") or 0)
     media = filehost.extract_media(message)
-    if media is None:
-        await render(message, app, _with_note(t.ERR_DFILE, t.ASK_DFILE), kb.form_step(kb.AgsCB(action="prod", id=prod_id), clear=True))
-        return
-    await state.clear()
     product = await _product(session, prod_id)
     if product is None:
+        await state.clear()
         await show_categories(message, app, session)
         return
+    if media is None:
+        text, markup = _dfile_prompt_and_kb(product, t.ERR_DFILE)
+        await render(message, app, text, markup)
+        return
     file_id, file_kind, file_name = media
+    existing = vs.delivery_files(product)
+    existing.append((file_id, file_kind, file_name[:120]))
     specs = dict(product.specs or {})
     specs["delivery_mode"] = "instant"
-    specs["delivery_file_id"] = file_id
-    specs["delivery_file_kind"] = file_kind
-    specs["delivery_file_name"] = file_name[:120]
+    specs["delivery_files"] = [
+        {"file_id": fid, "file_kind": fk, "file_name": fn[:120]} for fid, fk, fn in existing
+    ]
+    specs["delivery_file_id"] = existing[0][0]
+    specs["delivery_file_kind"] = existing[0][1]
+    specs["delivery_file_name"] = existing[0][2][:120]
     product.specs = specs
     await session.flush()
-    await show_product(message, app, session, product, t.SAVED)
+    text, markup = _dfile_prompt_and_kb(product, f"✅ فایل شماره <b>{len(existing)}</b> اضافه شد.")
+    await render(message, app, text, markup)
 
 
 @router.message(VirtualAdmin.delivery_file, NOT_COMMAND)
