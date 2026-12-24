@@ -1,3 +1,3 @@
 """VipBot: Telegram store bot for VPN configs, VPS, domains and reseller panels."""
 
-__version__ = "3.0.0"
+__version__ = "4.0.0"
