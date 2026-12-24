@@ -43,6 +43,7 @@ class AdlStates(StatesGroup):
     dl_link = State()
     set_quota = State()
     set_test_mb = State()
+    set_free_count = State()
     plan_title = State()
     plan_mb = State()
     plan_price = State()
@@ -55,12 +56,15 @@ async def show_home(event: CallbackQuery | Message, app: App, note: str = "") ->
     def_mb = int(await app.settings.get(K.DL_DEFAULT_QUOTA_MB) or 0)
     test_on = bool(await app.settings.get(K.DL_TEST_ENABLED))
     test_mb = int(await app.settings.get(K.DL_TEST_MB) or 0)
+    free_on = bool(await app.settings.get(K.DL_FREE_ENABLED))
+    free_cnt = int(await app.settings.get(K.DL_FREE_COUNT) or 0)
     plans = await dl_svc.list_plans(app)
     text = (
         "📥 <b>مدیریت دانلودر یوتیوب و اینستاگرام</b>\n\n"
         f"• وضعیت کلی: <b>{'✅ روشن' if enabled else '⛔️ خاموش'}</b>\n"
         f"• سقف حجم پیش‌فرض کاربران: <b>{dl_svc.fmt_mb(def_mb)}</b>\n"
         f"• تست دانلودر: <b>{'✅ روشن' if test_on else '⛔️ خاموش'}</b> ({test_mb} MB)\n"
+        f"• دانلود رایگان تعدادی: <b>{'✅ روشن' if free_on else '⛔️ خاموش'}</b> ({free_cnt} عدد)\n"
         f"• تعداد پلن‌های فروش حجم: <b>{len(plans)}</b> پلن"
     )
     if note:
@@ -75,7 +79,10 @@ async def show_home(event: CallbackQuery | Message, app: App, note: str = "") ->
             blue("📊 سقف پیش‌فرض", AdlCB(action="quota")),
             blue(f"📦 پلن‌ها ({len(plans)})", AdlCB(action="plans")),
         )
-        .row(blue("🧪 تنظیمات تست", AdlCB(action="test_menu")))
+        .row(
+            blue("🧪 تنظیمات تست", AdlCB(action="test_menu")),
+            blue("🎁 دانلود رایگان", AdlCB(action="free_menu")),
+        )
         .back(AdminCB(section="home"))
     )
     await render(event, app, text, kb.markup())
@@ -270,6 +277,60 @@ async def msg_test_mb(message: Message, state: FSMContext, app: App) -> None:
     await state.clear()
     await app.settings.set(K.DL_TEST_MB, val)
     await _show_test_settings(message, app, f"✅ حجم تست دانلودر روی <b>{val} MB</b> تنظیم شد.")
+
+
+# ---- Free Download Count Settings ----
+
+
+async def _show_free_settings(event: CallbackQuery | Message, app: App, note: str = "") -> None:
+    on = bool(await app.settings.get(K.DL_FREE_ENABLED))
+    cnt = int(await app.settings.get(K.DL_FREE_COUNT) or 0)
+    text = (
+        "🎁 <b>تنظیمات دانلود رایگان تعدادی</b>\n\n"
+        f"• وضعیت: <b>{'✅ فعال' if on else '⛔️ غیرفعال'}</b>\n"
+        f"• تعداد مجاز برای هر کاربر: <b>{cnt} عدد</b>"
+    )
+    if note:
+        text = f"{note}\n\n{text}"
+    kb = (
+        Kb()
+        .row(
+            red("⛔️ خاموش کردن", AdlCB(action="free_toggle")) if on else green("✅ روشن کردن", AdlCB(action="free_toggle")),
+            blue(f"🔢 تعداد ({cnt})", AdlCB(action="free_count")),
+        )
+        .back(AdlCB(action="home"))
+    )
+    await render(event, app, text, kb.markup())
+
+
+@router.callback_query(AdlCB.filter(F.action == "free_menu"))
+async def cb_free_menu(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.clear()
+    await _show_free_settings(call, app)
+
+
+@router.callback_query(AdlCB.filter(F.action == "free_toggle"))
+async def cb_free_toggle(call: CallbackQuery, app: App) -> None:
+    cur = bool(await app.settings.get(K.DL_FREE_ENABLED))
+    await app.settings.set(K.DL_FREE_ENABLED, not cur)
+    await _show_free_settings(call, app, "✅ دانلود رایگان تعدادی فعال شد." if not cur else "⛔️ دانلود رایگان تعدادی غیرفعال شد.")
+
+
+@router.callback_query(AdlCB.filter(F.action == "free_count"))
+async def cb_free_count(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.set_state(AdlStates.set_free_count)
+    await render(call, app, "🔢 تعداد دانلود رایگان مجاز برای هر کاربر را وارد کنید (مثلاً <code>3</code>):", Kb().cancel(AdlCB(action="free_menu")).markup())
+
+
+@router.message(AdlStates.set_free_count, F.text)
+async def msg_free_count(message: Message, state: FSMContext, app: App) -> None:
+    val = parse_int((message.text or "").strip())
+    if val is None or val <= 0 or val > 1000:
+        await render(message, app, "❗️ عدد معتبر وارد کنید (۱ تا ۱۰۰۰):", Kb().cancel(AdlCB(action="free_menu")).markup())
+        return
+    await state.clear()
+    await app.settings.set(K.DL_FREE_COUNT, val)
+    await _show_free_settings(message, app, f"✅ تعداد دانلود رایگان روی <b>{val} عدد</b> تنظیم شد.")
 
 
 # ---- Volume Plans CRUD ----

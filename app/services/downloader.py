@@ -113,11 +113,19 @@ async def get_user_quota(app: App, user_id: int) -> dict[str, Any]:
         limit_mb = float(default_mb)
     used_mb = float(rec.get("used_mb") or 0.0)
     rem = max(0.0, round(limit_mb - used_mb, 2))
+    free_on = bool(await app.settings.get(K.DL_FREE_ENABLED))
+    free_limit = int(await app.settings.get(K.DL_FREE_COUNT) or 0) if free_on else 0
+    free_used = int(rec.get("free_used") or 0)
+    free_rem = max(0, free_limit - free_used) if free_on else 0
     return {
         "limit_mb": round(limit_mb, 2),
         "used_mb": round(used_mb, 2),
         "remaining_mb": rem,
         "test_claimed": bool(rec.get("test_claimed", False)),
+        "free_enabled": free_on,
+        "free_limit": free_limit,
+        "free_used": free_used,
+        "free_remaining": free_rem,
     }
 
 
@@ -148,11 +156,24 @@ async def consume_quota(app: App, user_id: int, used_add_mb: float) -> dict[str,
     return await get_user_quota(app, user_id)
 
 
+async def consume_free_download(app: App, user_id: int) -> dict[str, Any]:
+    data = await _load_quotas(app)
+    key = str(user_id)
+    cur = await get_user_quota(app, user_id)
+    rec = dict(data.get(key) or {})
+    rec["limit_mb"] = cur["limit_mb"]
+    rec["used_mb"] = cur["used_mb"]
+    rec["free_used"] = int(cur["free_used"]) + 1
+    data[key] = rec
+    await _save_quotas(app, data)
+    return await get_user_quota(app, user_id)
+
+
 async def reset_user_quota(app: App, user_id: int) -> None:
     data = await _load_quotas(app)
     key = str(user_id)
     default_mb = int(await app.settings.get(K.DL_DEFAULT_QUOTA_MB) or 0)
-    data[key] = {"limit_mb": default_mb, "used_mb": 0.0, "test_claimed": False, "custom_reset": True}
+    data[key] = {"limit_mb": default_mb, "used_mb": 0.0, "test_claimed": False, "free_used": 0, "custom_reset": True}
     await _save_quotas(app, data)
 
 

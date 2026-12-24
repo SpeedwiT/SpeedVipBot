@@ -69,12 +69,18 @@ async def show_downloader_home(event: CallbackQuery | Message, app: App, user: U
     quota = await dl_svc.get_user_quota(app, user.id)
     test_enabled = bool(await app.settings.get(K.DL_TEST_ENABLED))
     test_mb = int(await app.settings.get(K.DL_TEST_MB) or 0)
+    free_line = (
+        f"\n• 🎁 دانلود رایگان: <b>{quota['free_remaining']}</b> از {quota['free_limit']} عدد"
+        if quota.get("free_enabled")
+        else ""
+    )
     text = (
         "📥 <b>دانلودر هوشمند یوتیوب و اینستاگرام</b>\n\n"
         "لینک ویدیو، ریلز، پست یا استوری خود را همینجا ارسال کنید تا با کیفیت دلخواه دانلود و برایتان ارسال شود.\n\n"
         f"• 📦 حجم کل شما: <b>{dl_svc.fmt_mb(quota['limit_mb'])}</b>\n"
         f"• 📊 حجم مصرف‌شده: <b>{dl_svc.fmt_mb(quota['used_mb'])}</b>\n"
         f"• ✅ حجم باقیمانده: <b>{dl_svc.fmt_mb(quota['remaining_mb'])}</b>"
+        f"{free_line}"
     )
     if note:
         text = f"{note}\n\n{text}"
@@ -146,7 +152,7 @@ async def cb_plans(call: CallbackQuery, app: App, user: User) -> None:
             lines.append(f"📦 <b>{esc(p['title'])}</b> — {dl_svc.fmt_mb(mb)} · <b>{money(price)}</b>")
             if desc:
                 lines.append(f"   <i>{esc(desc)}</i>")
-            kb.row(green(fit(f"💳 {p['title']} · {money(price)}", 30), DlCB(action="buy", id=pid)))
+            kb.row(green(fit(f"📦 {p['title']}", 26), DlCB(action="buy", id=pid)))
     kb.back(DlCB(action="home"))
     await render(call, app, "\n".join(lines), kb.markup())
 
@@ -261,31 +267,30 @@ async def cb_pick_quality(call: CallbackQuery, callback_data: DlCB, app: App, bo
         await call.answer("❗️ کیفیت مورد نظر پیدا نشد.", show_alert=True)
         return
 
-    is_admin = await app.is_admin(user.id)
-    if not is_admin:
-        quota = await dl_svc.get_user_quota(app, user.id)
-        if quota["remaining_mb"] < max(0.5, fmt.est_mb * 0.85):
-            test_on = bool(await app.settings.get(K.DL_TEST_ENABLED)) and not quota.get("test_claimed")
-            test_mb = int(await app.settings.get(K.DL_TEST_MB) or 0)
-            kb = Kb()
-            if test_on and test_mb > 0:
-                kb.row(
-                    green("💳 خرید حجم", DlCB(action="plans")),
-                    blue(f"🧪 تست ({test_mb} MB)", DlCB(action="test")),
-                )
-            else:
-                kb.row(green("💳 خرید حجم", DlCB(action="plans")))
-            kb.back(DlCB(action="home"))
-            await render(
-                call,
-                app,
-                f"⚠️ <b>حجم دانلودر شما کافی نیست!</b>\n\n"
-                f"• 📦 حجم فایل انتخابی: حدود <b>{dl_svc.fmt_mb(fmt.est_mb)}</b>\n"
-                f"• ✅ حجم باقیمانده شما: <b>{dl_svc.fmt_mb(quota['remaining_mb'])}</b>\n\n"
-                f"برای دانلود، حجم دانلودر خود را شارژ کنید:",
-                kb.markup(),
+    quota = await dl_svc.get_user_quota(app, user.id)
+    use_free = bool(quota.get("free_enabled") and quota.get("free_remaining", 0) > 0)
+    if not use_free and quota["remaining_mb"] < max(0.5, fmt.est_mb * 0.85):
+        test_on = bool(await app.settings.get(K.DL_TEST_ENABLED)) and not quota.get("test_claimed")
+        test_mb = int(await app.settings.get(K.DL_TEST_MB) or 0)
+        kb = Kb()
+        if test_on and test_mb > 0:
+            kb.row(
+                green("💳 خرید حجم", DlCB(action="plans")),
+                blue(f"🧪 تست ({test_mb} MB)", DlCB(action="test")),
             )
-            return
+        else:
+            kb.row(green("💳 خرید حجم", DlCB(action="plans")))
+        kb.back(DlCB(action="home"))
+        await render(
+            call,
+            app,
+            f"⚠️ <b>حجم دانلودر شما کافی نیست!</b>\n\n"
+            f"• 📦 حجم فایل انتخابی: حدود <b>{dl_svc.fmt_mb(fmt.est_mb)}</b>\n"
+            f"• ✅ حجم باقیمانده شما: <b>{dl_svc.fmt_mb(quota['remaining_mb'])}</b>\n\n"
+            f"برای دانلود، تست بگیرید یا حجم دانلودر خریداری کنید:",
+            kb.markup(),
+        )
+        return
 
     await call.answer("⏳ در حال دانلود و آماده‌سازی فایل...")
     header = f"⏬ در حال دانلود <b>{esc(fit(info.title, 45))}</b> ({esc(fmt.label)})"
@@ -306,7 +311,7 @@ async def cb_pick_quality(call: CallbackQuery, callback_data: DlCB, app: App, bo
                 f"⚠️ حجم فایل دانلودشده (<b>{media.size_mb:.1f} MB</b>) بیشتر از سقف مجاز تلگرام ({max_mb} MB) است. لطفاً کیفیت پایین‌تری انتخاب کنید."
             )
             return
-        if not is_admin:
+        if not use_free:
             quota = await dl_svc.get_user_quota(app, user.id)
             if quota["remaining_mb"] < media.size_mb:
                 await status_msg.edit_text(
@@ -323,14 +328,16 @@ async def cb_pick_quality(call: CallbackQuery, callback_data: DlCB, app: App, bo
         else:
             await bot.send_video(user.id, inp, caption=cap[:1024], supports_streaming=True)
 
-        if not is_admin:
+        if use_free:
+            new_q = await dl_svc.consume_free_download(app, user.id)
+            await status_msg.edit_text(
+                f"✅ ارسال شد! (از سهمیه دانلود رایگان کسر شد · باقیمانده: <b>{new_q['free_remaining']}</b> عدد)"
+            )
+        else:
             new_q = await dl_svc.consume_quota(app, user.id, media.size_mb)
             await status_msg.edit_text(
                 f"✅ ارسال شد! ({media.size_mb:.1f} MB از حجم شما کسر شد · باقیمانده: <b>{dl_svc.fmt_mb(new_q['remaining_mb'])}</b>)"
             )
-        else:
-            with contextlib.suppress(Exception):
-                await status_msg.delete()
     except Exception as exc:
         with contextlib.suppress(Exception):
             await status_msg.edit_text(f"❗️ خطا در دانلود فایل:\n<code>{esc(str(exc)[:180])}</code>")

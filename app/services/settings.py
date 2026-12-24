@@ -139,6 +139,8 @@ class K:
     DL_USER_QUOTAS = "dl_user_quotas"
     DL_TEST_ENABLED = "dl_test_enabled"
     DL_TEST_MB = "dl_test_mb"
+    DL_FREE_ENABLED = "dl_free_enabled"
+    DL_FREE_COUNT = "dl_free_count"
 
 
     # ---- bot (installation) license, see app.services.botlicense ----
@@ -352,6 +354,8 @@ DEFAULTS: dict[str, Any] = {
     K.DL_USER_QUOTAS: {},
     K.DL_TEST_ENABLED: True,
     K.DL_TEST_MB: 100,
+    K.DL_FREE_ENABLED: False,
+    K.DL_FREE_COUNT: 2,
     K.VPS_OS_VERSIONS: ["22.04", "24.04", "26.04"],
     K.VPS_OS_OPTIONS: [
         {
