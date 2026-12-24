@@ -78,6 +78,7 @@ async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> I
             green(common.BTN_BUY_DOMAIN, MenuCB(action="domain")) if on("domain", extra=domain_enabled) else None,
             green(common.BTN_BUY_RESELLER, MenuCB(action="reseller")) if on("reseller") else None,
             green(virtual_texts.BTN_VIRTUAL, MenuCB(action="virtual")) if on("virtual", extra=virtual_enabled) else None,
+            green("📥 دانلودر یوتیوب/اینستا", MenuCB(action="downloader")) if on("downloader", extra=bool(await app.settings.get(K.DL_ENABLED))) else None,
         )
         if btn is not None
     ]

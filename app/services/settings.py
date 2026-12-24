@@ -132,6 +132,13 @@ class K:
     NOVA_TEST_PANEL_ID = "nova_test_panel_id"
     NOVA_TEST_PANEL_GB = "nova_test_panel_gb"
     NOVA_TEST_PANEL_DAYS = "nova_test_panel_days"
+    DL_ENABLED = "dl_enabled"
+    DL_DEFAULT_QUOTA_MB = "dl_default_quota_mb"
+    DL_MAX_FILE_MB = "dl_max_file_mb"
+    DL_PLANS = "dl_plans"
+    DL_USER_QUOTAS = "dl_user_quotas"
+    DL_TEST_ENABLED = "dl_test_enabled"
+    DL_TEST_MB = "dl_test_mb"
 
 
     # ---- bot (installation) license, see app.services.botlicense ----
@@ -335,6 +342,16 @@ DEFAULTS: dict[str, Any] = {
     K.NOVA_TEST_PANEL_ID: 0,
     K.NOVA_TEST_PANEL_GB: 10,
     K.NOVA_TEST_PANEL_DAYS: 1,
+    K.DL_ENABLED: True,
+    K.DL_DEFAULT_QUOTA_MB: 0,
+    K.DL_MAX_FILE_MB: 50,
+    K.DL_PLANS: [
+        {"id": 1, "title": "پکیج ۱ گیگابایت", "mb": 1024, "price": 50_000, "desc": "مناسب دانلود ویدیوها و ریلزهای یوتیوب و اینستاگرام"},
+        {"id": 2, "title": "پکیج ۵ گیگابایت", "mb": 5120, "price": 200_000, "desc": "پکیج اقتصادی با ۵ گیگابایت حجم دانلود"},
+    ],
+    K.DL_USER_QUOTAS: {},
+    K.DL_TEST_ENABLED: True,
+    K.DL_TEST_MB: 100,
     K.VPS_OS_VERSIONS: ["22.04", "24.04", "26.04"],
     K.VPS_OS_OPTIONS: [
         {

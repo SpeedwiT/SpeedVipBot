@@ -1,0 +1,400 @@
+"""Admin management for YouTube & Instagram Downloader: master toggle, direct admin download,
+user default quota, editable volume plans, and test downloader quota settings."""
+
+from __future__ import annotations
+
+import contextlib
+import secrets
+from html import escape as esc
+
+from aiogram import Bot, F, Router
+from aiogram.filters.callback_data import CallbackData
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import CallbackQuery, FSInputFile, Message
+
+from app.core.context import App
+from app.filters import IsAdmin, IsPrivate
+from app.keyboards.common import AdminCB
+from app.services import downloader as dl_svc
+from app.services.settings import K
+from app.ui.buttons import Kb, blue, green, red, toggle_button
+from app.ui.screen import render
+from app.utils.text import fit, money, parse_int
+
+router = Router(name="admin.downloader")
+router.message.filter(IsAdmin(), IsPrivate())
+router.callback_query.filter(IsAdmin(), IsPrivate())
+
+_ADMIN_CACHE: dict[str, dl_svc.MediaInfo] = {}
+
+
+class AdlCB(CallbackData, prefix="adl"):
+    """action: home | toggle | dl_start | dl_pick | quota | test_menu | test_toggle | test_mb |
+    plans | plan_add | plan_view | plan_edit | plan_del"""
+
+    action: str
+    id: int = 0
+    arg: str = ""
+    tok: str = ""
+
+
+class AdlStates(StatesGroup):
+    dl_link = State()
+    set_quota = State()
+    set_test_mb = State()
+    plan_title = State()
+    plan_mb = State()
+    plan_price = State()
+    plan_desc = State()
+    plan_edit_val = State()
+
+
+async def show_home(event: CallbackQuery | Message, app: App, note: str = "") -> None:
+    enabled = bool(await app.settings.get(K.DL_ENABLED))
+    def_mb = int(await app.settings.get(K.DL_DEFAULT_QUOTA_MB) or 0)
+    test_on = bool(await app.settings.get(K.DL_TEST_ENABLED))
+    test_mb = int(await app.settings.get(K.DL_TEST_MB) or 0)
+    plans = await dl_svc.list_plans(app)
+    text = (
+        "📥 <b>مدیریت دانلودر یوتیوب و اینستاگرام</b>\n\n"
+        f"• وضعیت کلی: <b>{'✅ روشن' if enabled else '⛔️ خاموش'}</b>\n"
+        f"• سقف حجم پیش‌فرض کاربران: <b>{dl_svc.fmt_mb(def_mb)}</b>\n"
+        f"• تست دانلودر: <b>{'✅ روشن' if test_on else '⛔️ خاموش'}</b> ({test_mb} MB)\n"
+        f"• تعداد پلن‌های فروش حجم: <b>{len(plans)}</b> پلن"
+    )
+    if note:
+        text = f"{note}\n\n{text}"
+    kb = (
+        Kb()
+        .row(toggle_button(enabled, AdlCB(action="toggle")))
+        .row(green("📥 دانلود مستقیم ادمین (یوتیوب / اینستا)", AdlCB(action="dl_start")))
+        .row(
+            blue("📊 سقف حجم پیش‌فرض", AdlCB(action="quota")),
+            blue(f"📦 پلن‌های فروش ({len(plans)})", AdlCB(action="plans")),
+        )
+        .row(blue("🧪 تنظیمات تست دانلودر", AdlCB(action="test_menu")))
+        .back(AdminCB(section="home"))
+    )
+    await render(event, app, text, kb.markup())
+
+
+@router.callback_query(AdminCB.filter(F.section == "downloader"))
+async def cb_section(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.clear()
+    await show_home(call, app)
+
+
+@router.callback_query(AdlCB.filter(F.action == "home"))
+async def cb_home(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.clear()
+    await show_home(call, app)
+
+
+@router.callback_query(AdlCB.filter(F.action == "toggle"))
+async def cb_toggle(call: CallbackQuery, app: App) -> None:
+    cur = bool(await app.settings.get(K.DL_ENABLED))
+    await app.settings.set(K.DL_ENABLED, not cur)
+    await show_home(call, app, "✅ دانلودر روشن شد." if not cur else "⛔️ دانلودر خاموش شد.")
+
+
+# ---- Admin Direct Download ----
+
+
+@router.callback_query(AdlCB.filter(F.action == "dl_start"))
+async def cb_dl_start(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.set_state(AdlStates.dl_link)
+    await render(
+        call,
+        app,
+        "📥 <b>دانلود مستقیم ادمین (بدون محدودیت حجم)</b>\n\nلینک یوتیوب یا اینستاگرام را ارسال کنید:",
+        Kb().cancel(AdlCB(action="home")).markup(),
+    )
+
+
+@router.message(AdlStates.dl_link, F.text)
+async def msg_admin_dl_link(message: Message, state: FSMContext, app: App) -> None:
+    found = dl_svc.extract_supported_url(message.text)
+    if not found:
+        await render(message, app, "❗️ لینک معتبر یوتیوب یا اینستاگرام ارسال کنید:", Kb().cancel(AdlCB(action="home")).markup())
+        return
+    await state.clear()
+    wait_msg = await message.answer("⏳ در حال دریافت کیفیت‌ها...")
+    try:
+        info = await dl_svc.fetch_info(found[0], found[1])
+    except Exception as exc:
+        with contextlib.suppress(Exception):
+            await wait_msg.edit_text(f"❗️ خطا:\n<code>{esc(str(exc)[:180])}</code>")
+        return
+    tok = secrets.token_hex(5)
+    _ADMIN_CACHE[tok] = info
+    kb = Kb()
+    v_fmts = [f for f in info.formats if not f.is_audio]
+    a_fmts = [f for f in info.formats if f.is_audio]
+    for f in v_fmts:
+        kb.row(blue(f.label, AdlCB(action="dl_pick", tok=tok, arg=f.key)))
+    if a_fmts:
+        kb.row(*[blue(f.label, AdlCB(action="dl_pick", tok=tok, arg=f.key)) for f in a_fmts[:2]])
+    kb.back(AdlCB(action="home"))
+    dur = f"\nزمان: {dl_svc.fmt_duration_fa(info.duration_sec)}" if info.duration_sec else ""
+    cap = f"<b>{esc(info.title)}</b>{dur}\n\nکدوم کیفیت رو میخوای؟ روش کلیک کن👇"
+    with contextlib.suppress(Exception):
+        await wait_msg.delete()
+    if info.thumbnail:
+        try:
+            await message.answer_photo(info.thumbnail, caption=cap[:1024], reply_markup=kb.markup())
+            return
+        except Exception:
+            pass
+    await message.answer(cap, reply_markup=kb.markup())
+
+
+@router.callback_query(AdlCB.filter(F.action == "dl_pick"))
+async def cb_admin_dl_pick(call: CallbackQuery, callback_data: AdlCB, app: App, bot: Bot) -> None:
+    info = _ADMIN_CACHE.get(callback_data.tok)
+    if info is None:
+        await call.answer("❗️ لینک منقضی شده؛ دوباره ارسال کنید.", show_alert=True)
+        return
+    fmt = next((f for f in info.formats if f.key == callback_data.arg), None)
+    if fmt is None:
+        await call.answer("❗️ کیفیت پیدا نشد.", show_alert=True)
+        return
+    await call.answer("⏳ در حال دانلود...")
+    uid = call.from_user.id
+    st = await bot.send_message(uid, f"⏬ در حال دانلود <b>{esc(fit(info.title, 45))}</b>...")
+    media = None
+    try:
+        media = await dl_svc.download_media(info.url, fmt.format_id, is_audio=fmt.is_audio, bitrate=fmt.bitrate)
+        inp = FSInputFile(media.path)
+        cap = f"📥 <b>{esc(media.title)}</b>\n📦 حجم: <b>{media.size_mb:.1f} MB</b>"
+        if media.media_type == "audio":
+            await bot.send_audio(uid, inp, caption=cap[:1024])
+        elif media.media_type == "photo":
+            await bot.send_photo(uid, inp, caption=cap[:1024])
+        else:
+            await bot.send_video(uid, inp, caption=cap[:1024], supports_streaming=True)
+        with contextlib.suppress(Exception):
+            await st.delete()
+    except Exception as exc:
+        with contextlib.suppress(Exception):
+            await st.edit_text(f"❗️ خطا در دانلود:\n<code>{esc(str(exc)[:180])}</code>")
+    finally:
+        dl_svc.cleanup_media(media)
+
+
+# ---- Default Quota ----
+
+
+@router.callback_query(AdlCB.filter(F.action == "quota"))
+async def cb_quota(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.set_state(AdlStates.set_quota)
+    cur = int(await app.settings.get(K.DL_DEFAULT_QUOTA_MB) or 0)
+    await render(
+        call,
+        app,
+        f"📊 <b>سقف حجم پیش‌فرض دانلودر برای کاربران</b>\n\nمقدار فعلی: <b>{cur} MB</b>\nمقدار جدید را به مگابایت ارسال کنید (مثلاً <code>200</code> یا <code>0</code> برای بدون سهمیه رایگان):",
+        Kb().cancel(AdlCB(action="home")).markup(),
+    )
+
+
+@router.message(AdlStates.set_quota, F.text)
+async def msg_quota(message: Message, state: FSMContext, app: App) -> None:
+    val = parse_int((message.text or "").strip())
+    if val is None or val < 0 or val > 1_000_000:
+        await render(message, app, "❗️ عدد معتبر به مگابایت وارد کنید (۰ تا ۱,۰۰۰,۰۰۰):", Kb().cancel(AdlCB(action="home")).markup())
+        return
+    await state.clear()
+    await app.settings.set(K.DL_DEFAULT_QUOTA_MB, val)
+    await show_home(message, app, f"✅ سقف حجم پیش‌فرض روی <b>{val} MB</b> تنظیم شد.")
+
+
+# ---- Test Settings ----
+
+
+async def _show_test_settings(event: CallbackQuery | Message, app: App, note: str = "") -> None:
+    on = bool(await app.settings.get(K.DL_TEST_ENABLED))
+    mb = int(await app.settings.get(K.DL_TEST_MB) or 0)
+    text = (
+        "🧪 <b>تنظیمات تست دانلودر</b>\n\n"
+        f"• وضعیت تست دانلودر: <b>{'✅ فعال' if on else '⛔️ غیرفعال'}</b>\n"
+        f"• حجم تست رایگان: <b>{mb} MB</b>"
+    )
+    if note:
+        text = f"{note}\n\n{text}"
+    kb = (
+        Kb()
+        .row(toggle_button(on, AdlCB(action="test_toggle")))
+        .row(blue(f"📦 تغییر حجم تست ({mb} MB)", AdlCB(action="test_mb")))
+        .back(AdlCB(action="home"))
+    )
+    await render(event, app, text, kb.markup())
+
+
+@router.callback_query(AdlCB.filter(F.action == "test_menu"))
+async def cb_test_menu(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.clear()
+    await _show_test_settings(call, app)
+
+
+@router.callback_query(AdlCB.filter(F.action == "test_toggle"))
+async def cb_test_toggle(call: CallbackQuery, app: App) -> None:
+    cur = bool(await app.settings.get(K.DL_TEST_ENABLED))
+    await app.settings.set(K.DL_TEST_ENABLED, not cur)
+    await _show_test_settings(call, app, "✅ تست دانلودر فعال شد." if not cur else "⛔️ تست دانلودر غیرفعال شد.")
+
+
+@router.callback_query(AdlCB.filter(F.action == "test_mb"))
+async def cb_test_mb(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.set_state(AdlStates.set_test_mb)
+    await render(call, app, "🧪 حجم تست دانلودر را به <b>مگابایت</b> وارد کنید (مثلاً <code>100</code>):", Kb().cancel(AdlCB(action="test_menu")).markup())
+
+
+@router.message(AdlStates.set_test_mb, F.text)
+async def msg_test_mb(message: Message, state: FSMContext, app: App) -> None:
+    val = parse_int((message.text or "").strip())
+    if val is None or val <= 0 or val > 100_000:
+        await render(message, app, "❗️ عدد معتبر وارد کنید (۱ تا ۱۰۰,۰۰۰ مگابایت):", Kb().cancel(AdlCB(action="test_menu")).markup())
+        return
+    await state.clear()
+    await app.settings.set(K.DL_TEST_MB, val)
+    await _show_test_settings(message, app, f"✅ حجم تست دانلودر روی <b>{val} MB</b> تنظیم شد.")
+
+
+# ---- Volume Plans CRUD ----
+
+
+async def _show_plans(event: CallbackQuery | Message, app: App, note: str = "") -> None:
+    plans = await dl_svc.list_plans(app)
+    kb = Kb()
+    for p in plans:
+        kb.row(blue(fit(f"📦 {p['title']} ({dl_svc.fmt_mb(p['mb'])} · {money(p['price'])})", 42), AdlCB(action="plan_view", id=int(p["id"]))))
+    kb.row(green("➕ افزودن پلن جدید", AdlCB(action="plan_add")))
+    kb.back(AdlCB(action="home"))
+    text = "📦 <b>مدیریت پلن‌های فروش حجم دانلودر</b>"
+    if note:
+        text = f"{note}\n\n{text}"
+    await render(event, app, text, kb.markup())
+
+
+@router.callback_query(AdlCB.filter(F.action == "plans"))
+async def cb_plans(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.clear()
+    await _show_plans(call, app)
+
+
+@router.callback_query(AdlCB.filter(F.action == "plan_add"))
+async def cb_plan_add(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.set_state(AdlStates.plan_title)
+    await render(call, app, "📝 نام پلن جدید را وارد کنید (مثلاً <code>پکیج ۲ گیگابایت</code>):", Kb().cancel(AdlCB(action="plans")).markup())
+
+
+@router.message(AdlStates.plan_title, F.text)
+async def msg_plan_title(message: Message, state: FSMContext, app: App) -> None:
+    title = (message.text or "").strip()[:40]
+    if not title:
+        await render(message, app, "❗️ نام نامعتبر است:", Kb().cancel(AdlCB(action="plans")).markup())
+        return
+    await state.update_data(p_title=title)
+    await state.set_state(AdlStates.plan_mb)
+    await render(message, app, "📊 حجم پلن را به <b>مگابایت</b> وارد کنید (مثلاً <code>1024</code> برای ۱ گیگابایت):", Kb().cancel(AdlCB(action="plans")).markup())
+
+
+@router.message(AdlStates.plan_mb, F.text)
+async def msg_plan_mb(message: Message, state: FSMContext, app: App) -> None:
+    mb = parse_int((message.text or "").strip())
+    if mb is None or mb <= 0:
+        await render(message, app, "❗️ حجم معتبر به مگابایت وارد کنید:", Kb().cancel(AdlCB(action="plans")).markup())
+        return
+    await state.update_data(p_mb=mb)
+    await state.set_state(AdlStates.plan_price)
+    await render(message, app, "💰 قیمت پلن را به <b>تومان</b> وارد کنید (مثلاً <code>50000</code>):", Kb().cancel(AdlCB(action="plans")).markup())
+
+
+@router.message(AdlStates.plan_price, F.text)
+async def msg_plan_price(message: Message, state: FSMContext, app: App) -> None:
+    price = parse_int((message.text or "").strip())
+    if price is None or price < 0:
+        await render(message, app, "❗️ قیمت معتبر به تومان وارد کنید:", Kb().cancel(AdlCB(action="plans")).markup())
+        return
+    await state.update_data(p_price=price)
+    await state.set_state(AdlStates.plan_desc)
+    await render(message, app, "📄 توضیحات پلن را وارد کنید (یا <code>-</code> برای بدون توضیح):", Kb().cancel(AdlCB(action="plans")).markup())
+
+
+@router.message(AdlStates.plan_desc, F.text)
+async def msg_plan_desc(message: Message, state: FSMContext, app: App) -> None:
+    data = await state.get_data()
+    desc = (message.text or "").strip()
+    if desc == "-":
+        desc = ""
+    await state.clear()
+    await dl_svc.add_plan(app, title=data["p_title"], mb=int(data["p_mb"]), price=int(data["p_price"]), desc=desc)
+    await _show_plans(message, app, "✅ پلن جدید با موفقیت اضافه شد.")
+
+
+async def _show_plan_card(event: CallbackQuery | Message, app: App, pid: int, note: str = "") -> None:
+    plans = await dl_svc.list_plans(app)
+    p = next((x for x in plans if int(x["id"]) == pid), None)
+    if p is None:
+        await _show_plans(event, app, "❗️ پلن پیدا نشد.")
+        return
+    text = (
+        f"📦 <b>{esc(p['title'])}</b>\n\n"
+        f"• حجم: <b>{dl_svc.fmt_mb(p['mb'])}</b> ({p['mb']} MB)\n"
+        f"• قیمت: <b>{money(p['price'])}</b>\n"
+        f"• توضیحات: {esc(p.get('desc') or '—')}"
+    )
+    if note:
+        text = f"{note}\n\n{text}"
+    kb = (
+        Kb()
+        .row(
+            blue("✏️ نام", AdlCB(action="plan_edit", id=pid, arg="title")),
+            blue("📊 حجم (MB)", AdlCB(action="plan_edit", id=pid, arg="mb")),
+        )
+        .row(
+            blue("💰 قیمت", AdlCB(action="plan_edit", id=pid, arg="price")),
+            blue("📄 توضیحات", AdlCB(action="plan_edit", id=pid, arg="desc")),
+        )
+        .row(red("🗑 حذف پلن", AdlCB(action="plan_del", id=pid)))
+        .back(AdlCB(action="plans"))
+    )
+    await render(event, app, text, kb.markup())
+
+
+@router.callback_query(AdlCB.filter(F.action == "plan_view"))
+async def cb_plan_view(call: CallbackQuery, callback_data: AdlCB, state: FSMContext, app: App) -> None:
+    await state.clear()
+    await _show_plan_card(call, app, callback_data.id)
+
+
+@router.callback_query(AdlCB.filter(F.action == "plan_del"))
+async def cb_plan_del(call: CallbackQuery, callback_data: AdlCB, app: App) -> None:
+    await dl_svc.delete_plan(app, callback_data.id)
+    await _show_plans(call, app, "✅ پلن حذف شد.")
+
+
+@router.callback_query(AdlCB.filter(F.action == "plan_edit"))
+async def cb_plan_edit(call: CallbackQuery, callback_data: AdlCB, state: FSMContext, app: App) -> None:
+    await state.set_state(AdlStates.plan_edit_val)
+    await state.update_data(pe_id=callback_data.id, pe_field=callback_data.arg)
+    prompts = {"title": "✏️ نام جدید پلن:", "mb": "📊 حجم جدید (مگابایت):", "price": "💰 قیمت جدید (تومان):", "desc": "📄 توضیحات جدید:"}
+    await render(call, app, prompts.get(callback_data.arg, "مقدار جدید:"), Kb().cancel(AdlCB(action="plan_view", id=callback_data.id)).markup())
+
+
+@router.message(AdlStates.plan_edit_val, F.text)
+async def msg_plan_edit_val(message: Message, state: FSMContext, app: App) -> None:
+    data = await state.get_data()
+    pid = int(data.get("pe_id") or 0)
+    field = str(data.get("pe_field") or "title")
+    raw = (message.text or "").strip()
+    if field in ("mb", "price"):
+        val = parse_int(raw)
+        if val is None or val < (1 if field == "mb" else 0):
+            await render(message, app, "❗️ عدد معتبر وارد کنید:", Kb().cancel(AdlCB(action="plan_view", id=pid)).markup())
+            return
+        await dl_svc.update_plan(app, pid, **{field: val})
+    else:
+        await dl_svc.update_plan(app, pid, **{field: raw[:300 if field == "desc" else 40]})
+    await state.clear()
+    await _show_plan_card(message, app, pid, "✅ بروزرسانی شد.")

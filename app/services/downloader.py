@@ -1,0 +1,331 @@
+"""YouTube & Instagram media downloader service (yt-dlp), quota management, and volume plans."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import shutil
+import tempfile
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from app.core.context import App
+from app.services.settings import K
+
+_YT_RE = re.compile(
+    r"https?://(?:www\.|m\.|music\.)?(?:youtube\.com/(?:watch\?[^\s]+|shorts/[^\s/?]+|live/[^\s/?]+)|youtu\.be/[^\s/?]+)",
+    re.IGNORECASE,
+)
+_IG_RE = re.compile(
+    r"https?://(?:www\.)?instagram\.com/(?:p|reel|reels|tv|stories)/[^\s]+",
+    re.IGNORECASE,
+)
+URL_EXTRACT_RE = re.compile(r"https?://[^\s]+", re.IGNORECASE)
+
+
+@dataclass(slots=True)
+class FormatOption:
+    key: str  # e.g. "v1080", "v720", "a128", "a320", "best"
+    label: str  # e.g. "🎥 1080p - 65MB"
+    format_id: str
+    est_mb: float
+    is_audio: bool = False
+    bitrate: int = 0
+
+
+@dataclass(slots=True)
+class MediaInfo:
+    platform: str  # "youtube" | "instagram"
+    url: str
+    title: str
+    duration_sec: int
+    thumbnail: str | None = None
+    formats: list[FormatOption] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class DownloadedMedia:
+    path: Path
+    tmp_dir: Path
+    size_mb: float
+    media_type: str  # "video" | "audio" | "photo"
+    title: str
+
+
+def extract_supported_url(text: str | None) -> tuple[str, str] | None:
+    """Return `(platform, url)` if `text` contains a YouTube or Instagram URL."""
+    if not text:
+        return None
+    for m in URL_EXTRACT_RE.finditer(text.strip()):
+        url = m.group(0).rstrip(".,);!؟")
+        if _YT_RE.match(url):
+            return "youtube", url
+        if _IG_RE.match(url):
+            return "instagram", url
+    return None
+
+
+def fmt_duration_fa(sec: int) -> str:
+    if sec <= 0:
+        return "نامشخص"
+    mins, rem = divmod(int(sec), 60)
+    hours, mins = divmod(mins, 60)
+    if hours:
+        return f"{hours} ساعت و {mins} دقیقه"
+    if mins:
+        return f"{mins} دقیقه"
+    return f"{rem} ثانیه"
+
+
+def fmt_mb(mb: float) -> str:
+    if mb >= 1024:
+        return f"{mb / 1024:.2f} GB"
+    if mb >= 10:
+        return f"{mb:.0f} MB"
+    return f"{mb:.1f} MB"
+
+
+# ---- Quota & Plans ----
+
+
+async def _load_quotas(app: App) -> dict[str, dict[str, Any]]:
+    raw = await app.settings.get(K.DL_USER_QUOTAS)
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+async def _save_quotas(app: App, data: dict[str, dict[str, Any]]) -> None:
+    await app.settings.set(K.DL_USER_QUOTAS, data)
+
+
+async def get_user_quota(app: App, user_id: int) -> dict[str, Any]:
+    """Return `{limit_mb, used_mb, remaining_mb, test_claimed}` for a user."""
+    default_mb = int(await app.settings.get(K.DL_DEFAULT_QUOTA_MB) or 0)
+    data = await _load_quotas(app)
+    rec = dict(data.get(str(user_id)) or {})
+    limit_mb = float(rec.get("limit_mb") if rec.get("limit_mb") is not None else default_mb)
+    if default_mb > limit_mb and not rec.get("custom_reset"):
+        limit_mb = float(default_mb)
+    used_mb = float(rec.get("used_mb") or 0.0)
+    rem = max(0.0, round(limit_mb - used_mb, 2))
+    return {
+        "limit_mb": round(limit_mb, 2),
+        "used_mb": round(used_mb, 2),
+        "remaining_mb": rem,
+        "test_claimed": bool(rec.get("test_claimed", False)),
+    }
+
+
+async def add_user_quota(app: App, user_id: int, add_mb: float, *, mark_test: bool = False) -> dict[str, Any]:
+    data = await _load_quotas(app)
+    key = str(user_id)
+    cur = await get_user_quota(app, user_id)
+    new_limit = round(cur["limit_mb"] + float(add_mb), 2)
+    rec = dict(data.get(key) or {})
+    rec["limit_mb"] = new_limit
+    rec["used_mb"] = cur["used_mb"]
+    if mark_test:
+        rec["test_claimed"] = True
+    data[key] = rec
+    await _save_quotas(app, data)
+    return await get_user_quota(app, user_id)
+
+
+async def consume_quota(app: App, user_id: int, used_add_mb: float) -> dict[str, Any]:
+    data = await _load_quotas(app)
+    key = str(user_id)
+    cur = await get_user_quota(app, user_id)
+    rec = dict(data.get(key) or {})
+    rec["limit_mb"] = cur["limit_mb"]
+    rec["used_mb"] = round(cur["used_mb"] + float(used_add_mb), 2)
+    data[key] = rec
+    await _save_quotas(app, data)
+    return await get_user_quota(app, user_id)
+
+
+async def reset_user_quota(app: App, user_id: int) -> None:
+    data = await _load_quotas(app)
+    key = str(user_id)
+    default_mb = int(await app.settings.get(K.DL_DEFAULT_QUOTA_MB) or 0)
+    data[key] = {"limit_mb": default_mb, "used_mb": 0.0, "test_claimed": False, "custom_reset": True}
+    await _save_quotas(app, data)
+
+
+async def list_plans(app: App) -> list[dict[str, Any]]:
+    raw = await app.settings.get(K.DL_PLANS)
+    return [dict(x) for x in raw] if isinstance(raw, list) else []
+
+
+async def save_plans(app: App, plans: list[dict[str, Any]]) -> None:
+    await app.settings.set(K.DL_PLANS, plans)
+
+
+async def add_plan(app: App, *, title: str, mb: int, price: int, desc: str = "") -> dict[str, Any]:
+    plans = await list_plans(app)
+    next_id = max((int(p.get("id") or 0) for p in plans), default=0) + 1
+    plan = {"id": next_id, "title": title.strip()[:40], "mb": int(mb), "price": int(price), "desc": desc.strip()[:300]}
+    plans.append(plan)
+    await save_plans(app, plans)
+    return plan
+
+
+async def update_plan(app: App, plan_id: int, **fields: Any) -> dict[str, Any] | None:
+    plans = await list_plans(app)
+    updated = None
+    for p in plans:
+        if int(p.get("id") or 0) == int(plan_id):
+            p.update(fields)
+            updated = dict(p)
+            break
+    if updated is not None:
+        await save_plans(app, plans)
+    return updated
+
+
+async def delete_plan(app: App, plan_id: int) -> bool:
+    plans = await list_plans(app)
+    new_plans = [p for p in plans if int(p.get("id") or 0) != int(plan_id)]
+    if len(new_plans) == len(plans):
+        return False
+    await save_plans(app, new_plans)
+    return True
+
+
+# ---- yt-dlp Extraction & Download ----
+
+
+def _estimate_size_mb(fmt: dict[str, Any], duration_sec: int) -> float:
+    sz = fmt.get("filesize") or fmt.get("filesize_approx")
+    if sz:
+        return max(0.5, round(float(sz) / (1024 * 1024), 1))
+    tbr = fmt.get("tbr") or fmt.get("vbr") or fmt.get("abr") or 0
+    if tbr and duration_sec:
+        return max(0.5, round((float(tbr) * 1000 / 8) * duration_sec / (1024 * 1024), 1))
+    return 0.0
+
+
+def _sync_fetch_info(platform: str, url: str) -> MediaInfo:
+    import yt_dlp
+
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "noplaylist": True,
+    }
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+    if "entries" in info and info["entries"]:
+        info = info["entries"][0]
+
+    title = str(info.get("title") or ("Instagram Media" if platform == "instagram" else "YouTube Video"))[:140]
+    duration = int(info.get("duration") or 0)
+    thumb = info.get("thumbnail")
+    formats_out: list[FormatOption] = []
+
+    if platform == "youtube":
+        raw_fmts = info.get("formats") or []
+        best_audio = None
+        for f in raw_fmts:
+            if f.get("vcodec") == "none" and f.get("acodec") != "none":
+                if best_audio is None or (f.get("abr") or 0) > (best_audio.get("abr") or 0):
+                    best_audio = f
+        audio_mb_base = _estimate_size_mb(best_audio, duration) if best_audio else max(1.0, round(duration * 16 / 1024, 1))
+
+        seen_h: dict[int, dict[str, Any]] = {}
+        for f in raw_fmts:
+            h = int(f.get("height") or 0)
+            if h not in (1080, 720, 480, 360, 240, 144):
+                continue
+            if f.get("vcodec") in (None, "none"):
+                continue
+            ext = f.get("ext") or ""
+            prev = seen_h.get(h)
+            # Prefer mp4 or combined audio+video, or larger known filesize
+            score = (10 if ext == "mp4" else 0) + (5 if f.get("acodec") != "none" else 0)
+            prev_score = ((10 if prev.get("ext") == "mp4" else 0) + (5 if prev.get("acodec") != "none" else 0)) if prev else -1
+            if prev is None or score > prev_score:
+                seen_h[h] = f
+
+        for h in sorted(seen_h.keys(), reverse=True):
+            f = seen_h[h]
+            v_mb = _estimate_size_mb(f, duration)
+            has_audio = f.get("acodec") not in (None, "none")
+            est_mb = round(v_mb + (0 if has_audio else audio_mb_base), 1)
+            fmt_spec = f["format_id"] if has_audio else f"{f['format_id']}+bestaudio/best[height<={h}]"
+            sz_txt = f"{est_mb:.0f}MB" if est_mb >= 1 else "1MB"
+            formats_out.append(
+                FormatOption(
+                    key=f"v{h}",
+                    label=f"🎥 {h}p - {sz_txt}",
+                    format_id=fmt_spec,
+                    est_mb=est_mb or 5.0,
+                )
+            )
+        if not formats_out:
+            formats_out.append(FormatOption(key="best", label="🎥 بهترین کیفیت", format_id="best", est_mb=10.0))
+
+        # Audio options 128K & 320K
+        mb_128 = max(1.0, round((128 * 1000 / 8) * duration / (1024 * 1024), 1)) if duration else 1.0
+        mb_320 = max(1.0, round((320 * 1000 / 8) * duration / (1024 * 1024), 1)) if duration else 3.0
+        formats_out.append(FormatOption(key="a128", label=f"🎵 128K · {mb_128:.0f}MB", format_id="bestaudio/best", est_mb=mb_128, is_audio=True, bitrate=128))
+        formats_out.append(FormatOption(key="a320", label=f"🎵 320K · {mb_320:.0f}MB", format_id="bestaudio/best", est_mb=mb_320, is_audio=True, bitrate=320))
+    else:
+        est = _estimate_size_mb(info, duration) or 5.0
+        formats_out.append(FormatOption(key="ig_best", label=f"📥 دانلود با بهترین کیفیت ({est:.1f}MB)", format_id="best", est_mb=est))
+
+    return MediaInfo(platform=platform, url=url, title=title, duration_sec=duration, thumbnail=thumb, formats=formats_out)
+
+
+async def fetch_info(platform: str, url: str) -> MediaInfo:
+    return await asyncio.to_thread(_sync_fetch_info, platform, url)
+
+
+def _sync_download(url: str, format_id: str, *, is_audio: bool = False, bitrate: int = 192) -> DownloadedMedia:
+    import yt_dlp
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix=f"vipbot_dl_{uuid.uuid4().hex[:8]}_"))
+    out_tmpl = str(tmp_dir / "%(title).60s.%(ext)s")
+    opts: dict[str, Any] = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "format": format_id or "best",
+        "outtmpl": out_tmpl,
+        "merge_output_format": "mp4",
+    }
+    if is_audio:
+        opts["format"] = "bestaudio/best"
+        opts.pop("merge_output_format", None)
+        if shutil.which("ffmpeg"):
+            opts["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": str(bitrate or 192)}]
+
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=True)
+        title = str((info or {}).get("title") or "Media")[:120]
+
+    files = [p for p in tmp_dir.iterdir() if p.is_file()]
+    if not files:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise RuntimeError("No file downloaded")
+    file_path = max(files, key=lambda p: p.stat().st_size)
+    size_mb = round(file_path.stat().st_size / (1024 * 1024), 2)
+    ext = file_path.suffix.lower()
+    if is_audio or ext in (".mp3", ".m4a", ".ogg", ".opus", ".aac"):
+        mtype = "audio"
+    elif ext in (".jpg", ".jpeg", ".png", ".webp"):
+        mtype = "photo"
+    else:
+        mtype = "video"
+    return DownloadedMedia(path=file_path, tmp_dir=tmp_dir, size_mb=size_mb, media_type=mtype, title=title)
+
+
+async def download_media(url: str, format_id: str, *, is_audio: bool = False, bitrate: int = 192) -> DownloadedMedia:
+    return await asyncio.to_thread(_sync_download, url, format_id, is_audio=is_audio, bitrate=bitrate)
+
+
+def cleanup_media(media: DownloadedMedia | None) -> None:
+    if media is not None:
+        shutil.rmtree(media.tmp_dir, ignore_errors=True)

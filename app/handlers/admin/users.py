@@ -261,11 +261,14 @@ async def show_card(
     )
     from app.services import phone_verify
     from app.services import rules as rules_svc
+    from app.services import downloader as dl_svc
 
     phone = await phone_verify.get_phone(app, uid)
     text += f"\n📱 <b>شماره تماس تاییدشده:</b> <code>{esc(phone)}</code>" if phone else "\n📱 <b>شماره تماس تاییدشده:</b> ثبت نشده"
     rules_ok = await rules_svc.has_accepted(app, uid)
     text += "\n📜 <b>قوانین ربات:</b> ✅ تایید کرده" if rules_ok else "\n📜 <b>قوانین ربات:</b> ⛔️ تایید نکرده"
+    dl_q = await dl_svc.get_user_quota(app, uid)
+    text += f"\n📥 <b>حجم دانلودر:</b> <b>{dl_svc.fmt_mb(dl_q['remaining_mb'])}</b> باقیمانده (از {dl_svc.fmt_mb(dl_q['limit_mb'])})"
     cards = len(await kyc.user_cards(session, uid))
     await render(event, app, text, kb.user_card(uid, banned=target.is_banned, f=f, page=page, cards=cards))
 
@@ -285,6 +288,20 @@ async def cb_card(
     target = await _target(call, session, callback_data.id)
     if target is not None:
         await show_card(call, app, session, target, f=callback_data.f, page=callback_data.page)
+
+
+@router.callback_query(UserCB.filter(F.action == "reset_dl"))
+async def cb_reset_dl(
+    call: CallbackQuery, callback_data: UserCB, app: App, session: AsyncSession
+) -> None:
+    target = await _target(call, session, callback_data.id)
+    if target is None:
+        return
+    from app.services import downloader as dl_svc
+
+    await dl_svc.reset_user_quota(app, target.id)
+    await call.answer("✅ حجم دانلودر کاربر ریست شد.", show_alert=True)
+    await show_card(call, app, session, target)
 
 
 @router.callback_query(UserCB.filter(F.action == "cancel"))

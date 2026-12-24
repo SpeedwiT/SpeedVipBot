@@ -1195,19 +1195,34 @@ async def msg_custom_days(message: Message, state: FSMContext, app: App, session
 @router.callback_query(MenuCB.filter(F.action == "test"))
 async def cb_test(call: CallbackQuery, state: FSMContext, app: App, session: AsyncSession, user: User) -> None:
     await state.clear()
+    from app.handlers.user.downloader import DlCB
+    from app.services import downloader as dl_svc
+
     enabled, gb, days = await vpn.test_config(app)
-    if not enabled:
+    dl_test_on = bool(await app.settings.get(K.DL_ENABLED)) and bool(await app.settings.get(K.DL_TEST_ENABLED))
+    dl_test_mb = int(await app.settings.get(K.DL_TEST_MB) or 0)
+    dl_q = await dl_svc.get_user_quota(app, user.id) if dl_test_on else {"test_claimed": True}
+    can_dl_test = dl_test_on and dl_test_mb > 0 and not dl_q.get("test_claimed")
+
+    if not enabled and not can_dl_test:
         await _alert(call, texts.TEST_DISABLED)
         return
-    if user.test_used:
-        await _alert(call, texts.TEST_USED)
+    categories = await vpn.test_categories(session) if (enabled and not user.test_used) else []
+    if not categories and not can_dl_test:
+        if user.test_used:
+            await _alert(call, texts.TEST_USED)
+        else:
+            await render(call, app, texts.TEST_UNAVAILABLE, keyboards.back_only(MenuCB(action="home")))
         return
-    categories = await vpn.test_categories(session)
-    if not categories:
-        await render(call, app, texts.TEST_UNAVAILABLE, keyboards.back_only(MenuCB(action="home")))
-        return
-    text = texts.TEST_CATEGORIES.format(volume=vpn.fmt_volume(gb), duration=vpn.fmt_duration(days))
-    await render(call, app, text, keyboards.test_categories(categories))
+    if categories:
+        markup = keyboards.test_categories(categories)
+        if can_dl_test:
+            markup.inline_keyboard.insert(-1, [blue(f"📥 تست دانلودر ({dl_test_mb} MB)", DlCB(action="test"))])
+        text = texts.TEST_CATEGORIES.format(volume=vpn.fmt_volume(gb), duration=vpn.fmt_duration(days))
+        await render(call, app, text, markup)
+    else:
+        kb = Kb().row(blue(f"📥 دریافت تست دانلودر ({dl_test_mb} MB)", DlCB(action="test"))).back(MenuCB(action="home"))
+        await render(call, app, f"🧪 <b>تست رایگان دانلودر</b>\n\nمی‌توانید <b>{dl_test_mb} مگابایت</b> حجم تست دانلود یوتیوب و اینستاگرام دریافت کنید:", kb.markup())
 
 
 _NOVA_TEST_MODES = (
