@@ -15,7 +15,7 @@ from aiogram.types import CallbackQuery, FSInputFile, Message
 
 from app.core.context import App
 from app.filters import IsAdmin, IsPrivate
-from app.keyboards.common import AdminCB, toggle_button
+from app.keyboards.common import AdminCB
 from app.services import downloader as dl_svc
 from app.services.settings import K
 from app.ui.buttons import Kb, blue, green, red
@@ -67,7 +67,7 @@ async def show_home(event: CallbackQuery | Message, app: App, note: str = "") ->
         text = f"{note}\n\n{text}"
     kb = (
         Kb()
-        .row(toggle_button(enabled, AdlCB(action="toggle")))
+        .row(red("⛔️ خاموش کردن دانلودر", AdlCB(action="toggle")) if enabled else green("✅ روشن کردن دانلودر", AdlCB(action="toggle")))
         .row(green("📥 دانلود مستقیم ادمین (یوتیوب / اینستا)", AdlCB(action="dl_start")))
         .row(
             blue("📊 سقف حجم پیش‌فرض", AdlCB(action="quota")),
@@ -223,7 +223,7 @@ async def _show_test_settings(event: CallbackQuery | Message, app: App, note: st
         text = f"{note}\n\n{text}"
     kb = (
         Kb()
-        .row(toggle_button(on, AdlCB(action="test_toggle")))
+        .row(red("⛔️ خاموش کردن تست", AdlCB(action="test_toggle")) if on else green("✅ روشن کردن تست", AdlCB(action="test_toggle")))
         .row(blue(f"📦 تغییر حجم تست ({mb} MB)", AdlCB(action="test_mb")))
         .back(AdlCB(action="home"))
     )
