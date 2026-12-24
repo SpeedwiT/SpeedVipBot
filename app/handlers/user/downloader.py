@@ -229,7 +229,7 @@ async def cb_buy_plan(
 async def _present_media_options(message: Message, app: App, platform: str, url: str) -> None:
     wait_msg = await message.answer("⏳ در حال بررسی لینک و دریافت کیفیت‌ها...")
     try:
-        info = await dl_svc.fetch_info(platform, url)
+        info = await dl_svc.fetch_info(app, platform, url)
     except Exception as exc:
         with contextlib.suppress(Exception):
             await wait_msg.edit_text(f"❗️ خطا در دریافت اطلاعات لینک:\n<code>{esc(str(exc)[:180])}</code>")
@@ -340,7 +340,7 @@ async def cb_pick_quality(call: CallbackQuery, callback_data: DlCB, app: App, bo
 
     try:
         media = await dl_svc.download_media(
-            info.url, fmt.format_id, is_audio=fmt.is_audio, bitrate=fmt.bitrate, on_progress=_on_progress
+            app, info.url, fmt.format_id, is_audio=fmt.is_audio, bitrate=fmt.bitrate, on_progress=_on_progress
         )
         max_mb = int(await app.settings.get(K.DL_MAX_FILE_MB) or 50)
         if media.size_mb > max_mb:

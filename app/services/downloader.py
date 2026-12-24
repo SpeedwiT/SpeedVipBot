@@ -230,17 +230,42 @@ def _estimate_size_mb(fmt: dict[str, Any], duration_sec: int) -> float:
     return 0.0
 
 
-def _sync_fetch_info(platform: str, url: str) -> MediaInfo:
+def _write_ig_cookiefile(raw_cookies: str) -> str | None:
+    raw = (raw_cookies or "").strip()
+    if not raw:
+        return None
+    if "\t" in raw and ".instagram.com" in raw:
+        content = raw if raw.startswith("# Netscape") else "# Netscape HTTP Cookie File\n" + raw
+    else:
+        # Treat as raw `sessionid` value
+        sid = raw.removeprefix("sessionid=").strip()
+        exp = str(int(time.time()) + 365 * 86400)
+        content = f"# Netscape HTTP Cookie File\n.instagram.com\tTRUE\t/\tTRUE\t{exp}\tsessionid\t{sid}\n"
+    fd, path = tempfile.mkstemp(prefix="vipbot_ig_", suffix=".txt")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(content)
+    return path
+
+
+def _sync_fetch_info(platform: str, url: str, ig_cookies: str = "") -> MediaInfo:
     import yt_dlp
 
-    opts = {
+    cookiefile = _write_ig_cookiefile(ig_cookies) if platform == "instagram" else None
+    opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
         "skip_download": True,
         "noplaylist": True,
     }
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=False)
+    if cookiefile:
+        opts["cookiefile"] = cookiefile
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+    finally:
+        if cookiefile:
+            with contextlib.suppress(OSError):
+                os.unlink(cookiefile)
     if "entries" in info and info["entries"]:
         info = info["entries"][0]
 
@@ -309,8 +334,15 @@ def _sync_fetch_info(platform: str, url: str) -> MediaInfo:
     return MediaInfo(platform=platform, url=url, title=title, duration_sec=duration, thumbnail=thumb, formats=formats_out)
 
 
-async def fetch_info(platform: str, url: str) -> MediaInfo:
-    return await asyncio.to_thread(_sync_fetch_info, platform, url)
+async def fetch_info(app: App, platform: str, url: str) -> MediaInfo:
+    ig_cookies = str(await app.settings.get(K.DL_IG_COOKIES) or "") if platform == "instagram" else ""
+    try:
+        return await asyncio.to_thread(_sync_fetch_info, platform, url, ig_cookies)
+    except Exception as exc:
+        msg = str(exc)
+        if platform == "instagram" and ("log in" in msg.lower() or "cookies" in msg.lower()):
+            raise RuntimeError("برای دانلود استوری اینستاگرام، کوکی/سشن اینستاگرام باید در پنل مدیریت دانلودر ثبت شود.") from exc
+        raise
 
 
 def format_progress_bar(pct: float, downloaded_mb: float, total_mb: float, stage: str = "downloading") -> str:
@@ -331,12 +363,14 @@ def _sync_download(
     bitrate: int = 192,
     loop: asyncio.AbstractEventLoop | None = None,
     on_progress: Callable[[float, float, float, str], Awaitable[None]] | None = None,
+    ig_cookies: str = "",
 ) -> DownloadedMedia:
     import yt_dlp
 
     tmp_dir = Path(tempfile.mkdtemp(prefix=f"vipbot_dl_{uuid.uuid4().hex[:8]}_"))
     out_tmpl = str(tmp_dir / "%(title).60s.%(ext)s")
     has_ffmpeg = bool(shutil.which("ffmpeg"))
+    cookiefile = _write_ig_cookiefile(ig_cookies) if "instagram.com" in url.lower() else None
     last_emit = {"t": 0.0, "pct": -10.0}
 
     def _hook(d: dict[str, Any]) -> None:
@@ -371,6 +405,8 @@ def _sync_download(
         "outtmpl": out_tmpl,
         "progress_hooks": [_hook],
     }
+    if cookiefile:
+        opts["cookiefile"] = cookiefile
     if has_ffmpeg and not is_audio:
         opts["merge_output_format"] = "mp4"
     if is_audio:
@@ -378,9 +414,14 @@ def _sync_download(
         if has_ffmpeg:
             opts["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": str(bitrate or 192)}]
 
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-        title = str((info or {}).get("title") or "Media")[:120]
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            title = str((info or {}).get("title") or "Media")[:120]
+    finally:
+        if cookiefile:
+            with contextlib.suppress(OSError):
+                os.unlink(cookiefile)
 
     files = [p for p in tmp_dir.iterdir() if p.is_file()]
     if not files:
@@ -399,6 +440,7 @@ def _sync_download(
 
 
 async def download_media(
+    app: App,
     url: str,
     format_id: str,
     *,
@@ -407,8 +449,9 @@ async def download_media(
     on_progress: Callable[[float, float, float, str], Awaitable[None]] | None = None,
 ) -> DownloadedMedia:
     loop = asyncio.get_running_loop()
+    ig_cookies = str(await app.settings.get(K.DL_IG_COOKIES) or "") if "instagram.com" in url.lower() else ""
     return await asyncio.to_thread(
-        _sync_download, url, format_id, is_audio=is_audio, bitrate=bitrate, loop=loop, on_progress=on_progress
+        _sync_download, url, format_id, is_audio=is_audio, bitrate=bitrate, loop=loop, on_progress=on_progress, ig_cookies=ig_cookies
     )
 
 

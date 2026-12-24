@@ -44,6 +44,7 @@ class AdlStates(StatesGroup):
     set_quota = State()
     set_test_mb = State()
     set_free_count = State()
+    set_ig_cookies = State()
     plan_title = State()
     plan_mb = State()
     plan_price = State()
@@ -58,6 +59,7 @@ async def show_home(event: CallbackQuery | Message, app: App, note: str = "") ->
     test_mb = int(await app.settings.get(K.DL_TEST_MB) or 0)
     free_on = bool(await app.settings.get(K.DL_FREE_ENABLED))
     free_cnt = int(await app.settings.get(K.DL_FREE_COUNT) or 0)
+    ig_ok = bool(str(await app.settings.get(K.DL_IG_COOKIES) or "").strip())
     plans = await dl_svc.list_plans(app)
     text = (
         "📥 <b>مدیریت دانلودر یوتیوب و اینستاگرام</b>\n\n"
@@ -65,6 +67,7 @@ async def show_home(event: CallbackQuery | Message, app: App, note: str = "") ->
         f"• سقف حجم پیش‌فرض کاربران: <b>{dl_svc.fmt_mb(def_mb)}</b>\n"
         f"• تست دانلودر: <b>{'✅ روشن' if test_on else '⛔️ خاموش'}</b> ({test_mb} MB)\n"
         f"• دانلود رایگان تعدادی: <b>{'✅ روشن' if free_on else '⛔️ خاموش'}</b> ({free_cnt} عدد)\n"
+        f"• کوکی استوری اینستا: <b>{'✅ ثبت شده' if ig_ok else '⚠️ تنظیم نشده'}</b>\n"
         f"• تعداد پلن‌های فروش حجم: <b>{len(plans)}</b> پلن"
     )
     if note:
@@ -83,6 +86,7 @@ async def show_home(event: CallbackQuery | Message, app: App, note: str = "") ->
             blue("🧪 تنظیمات تست", AdlCB(action="test_menu")),
             blue("🎁 دانلود رایگان", AdlCB(action="free_menu")),
         )
+        .row(blue("🍪 کوکی استوری اینستا", AdlCB(action="ig_cookies")))
         .back(AdminCB(section="home"))
     )
     await render(event, app, text, kb.markup())
@@ -130,7 +134,7 @@ async def msg_admin_dl_link(message: Message, state: FSMContext, app: App) -> No
     await state.clear()
     wait_msg = await message.answer("⏳ در حال دریافت کیفیت‌ها...")
     try:
-        info = await dl_svc.fetch_info(found[0], found[1])
+        info = await dl_svc.fetch_info(app, found[0], found[1])
     except Exception as exc:
         with contextlib.suppress(Exception):
             await wait_msg.edit_text(f"❗️ خطا:\n<code>{esc(str(exc)[:180])}</code>")
@@ -180,7 +184,7 @@ async def cb_admin_dl_pick(call: CallbackQuery, callback_data: AdlCB, app: App, 
 
     try:
         media = await dl_svc.download_media(
-            info.url, fmt.format_id, is_audio=fmt.is_audio, bitrate=fmt.bitrate, on_progress=_on_progress
+            app, info.url, fmt.format_id, is_audio=fmt.is_audio, bitrate=fmt.bitrate, on_progress=_on_progress
         )
         inp = FSInputFile(media.path)
         cap = f"📥 <b>{esc(media.title)}</b>\n📦 حجم: <b>{media.size_mb:.1f} MB</b>"
@@ -331,6 +335,62 @@ async def msg_free_count(message: Message, state: FSMContext, app: App) -> None:
     await state.clear()
     await app.settings.set(K.DL_FREE_COUNT, val)
     await _show_free_settings(message, app, f"✅ تعداد دانلود رایگان روی <b>{val} عدد</b> تنظیم شد.")
+
+
+# ---- Instagram Cookies for Stories ----
+
+
+@router.callback_query(AdlCB.filter(F.action == "ig_cookies"))
+async def cb_ig_cookies(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.set_state(AdlStates.set_ig_cookies)
+    has_c = bool(str(await app.settings.get(K.DL_IG_COOKIES) or "").strip())
+    kb = Kb()
+    if has_c:
+        kb.row(red("🗑 حذف کوکی فعلی", AdlCB(action="ig_cookies_clear")))
+    kb.cancel(AdlCB(action="home"))
+    await render(
+        call,
+        app,
+        "🍪 <b>تنظیم کوکی اینستاگرام (برای دانلود استوری)</b>\n\n"
+        "استوری‌های اینستاگرام بدون لاگین قابل دانلود نیستند.\n"
+        "• می‌توانید فایل <code>cookies.txt</code> را بفرستید،\n"
+        "• یا فقط مقدار <code>sessionid</code> اکانت اینستاگرام خود را ارسال کنید:",
+        kb.markup(),
+    )
+
+
+@router.callback_query(AdlCB.filter(F.action == "ig_cookies_clear"))
+async def cb_ig_cookies_clear(call: CallbackQuery, state: FSMContext, app: App) -> None:
+    await state.clear()
+    await app.settings.set(K.DL_IG_COOKIES, "")
+    await show_home(call, app, "🗑 کوکی اینستاگرام حذف شد.")
+
+
+@router.message(AdlStates.set_ig_cookies, F.document)
+async def msg_ig_cookies_doc(message: Message, state: FSMContext, app: App, bot: Bot) -> None:
+    doc = message.document
+    if doc is None or (doc.file_size or 0) > 256_000:
+        await render(message, app, "❗️ فایل معتبر نیست (حداکثر ۲۵۶ کیلوبایت).", Kb().cancel(AdlCB(action="home")).markup())
+        return
+    buf = await bot.download(doc)
+    raw = buf.read().decode("utf-8", errors="ignore") if buf else ""
+    if not raw.strip():
+        await render(message, app, "❗️ فایل خالی است.", Kb().cancel(AdlCB(action="home")).markup())
+        return
+    await state.clear()
+    await app.settings.set(K.DL_IG_COOKIES, raw.strip())
+    await show_home(message, app, "✅ فایل کوکی اینستاگرام ذخیره شد! استوری‌ها آماده دانلود هستند.")
+
+
+@router.message(AdlStates.set_ig_cookies, F.text)
+async def msg_ig_cookies_text(message: Message, state: FSMContext, app: App) -> None:
+    raw = (message.text or "").strip()
+    if len(raw) < 10:
+        await render(message, app, "❗️ مقدار کوکی یا sessionid معتبر نیست.", Kb().cancel(AdlCB(action="home")).markup())
+        return
+    await state.clear()
+    await app.settings.set(K.DL_IG_COOKIES, raw)
+    await show_home(message, app, "✅ کوکی / sessionid اینستاگرام ذخیره شد! استوری‌ها آماده دانلود هستند.")
 
 
 # ---- Volume Plans CRUD ----
