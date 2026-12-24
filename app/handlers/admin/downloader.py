@@ -161,10 +161,18 @@ async def cb_admin_dl_pick(call: CallbackQuery, callback_data: AdlCB, app: App, 
         return
     await call.answer("⏳ در حال دانلود...")
     uid = call.from_user.id
-    st = await bot.send_message(uid, f"⏬ در حال دانلود <b>{esc(fit(info.title, 45))}</b>...")
+    header = f"⏬ در حال دانلود <b>{esc(fit(info.title, 45))}</b> ({esc(fmt.label)})"
+    st = await bot.send_message(uid, f"{header}\n{dl_svc.format_progress_bar(0, 0, fmt.est_mb)}")
     media = None
+
+    async def _on_progress(pct: float, dl_mb: float, tot_mb: float, stage: str) -> None:
+        with contextlib.suppress(Exception):
+            await st.edit_text(f"{header}\n{dl_svc.format_progress_bar(pct, dl_mb, tot_mb, stage)}")
+
     try:
-        media = await dl_svc.download_media(info.url, fmt.format_id, is_audio=fmt.is_audio, bitrate=fmt.bitrate)
+        media = await dl_svc.download_media(
+            info.url, fmt.format_id, is_audio=fmt.is_audio, bitrate=fmt.bitrate, on_progress=_on_progress
+        )
         inp = FSInputFile(media.path)
         cap = f"📥 <b>{esc(media.title)}</b>\n📦 حجم: <b>{media.size_mb:.1f} MB</b>"
         if media.media_type == "audio":

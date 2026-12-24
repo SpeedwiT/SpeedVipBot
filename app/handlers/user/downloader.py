@@ -279,10 +279,18 @@ async def cb_pick_quality(call: CallbackQuery, callback_data: DlCB, app: App, bo
             return
 
     await call.answer("⏳ در حال دانلود و آماده‌سازی فایل...")
-    status_msg = await bot.send_message(user.id, f"⏬ در حال دانلود <b>{esc(fit(info.title, 45))}</b> ({esc(fmt.label)})...")
+    header = f"⏬ در حال دانلود <b>{esc(fit(info.title, 45))}</b> ({esc(fmt.label)})"
+    status_msg = await bot.send_message(user.id, f"{header}\n{dl_svc.format_progress_bar(0, 0, fmt.est_mb)}")
     media: dl_svc.DownloadedMedia | None = None
+
+    async def _on_progress(pct: float, dl_mb: float, tot_mb: float, stage: str) -> None:
+        with contextlib.suppress(Exception):
+            await status_msg.edit_text(f"{header}\n{dl_svc.format_progress_bar(pct, dl_mb, tot_mb, stage)}")
+
     try:
-        media = await dl_svc.download_media(info.url, fmt.format_id, is_audio=fmt.is_audio, bitrate=fmt.bitrate)
+        media = await dl_svc.download_media(
+            info.url, fmt.format_id, is_audio=fmt.is_audio, bitrate=fmt.bitrate, on_progress=_on_progress
+        )
         max_mb = int(await app.settings.get(K.DL_MAX_FILE_MB) or 50)
         if media.size_mb > max_mb:
             await status_msg.edit_text(

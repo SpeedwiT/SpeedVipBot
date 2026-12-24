@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import re
 import shutil
 import tempfile
+import time
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -289,18 +292,63 @@ async def fetch_info(platform: str, url: str) -> MediaInfo:
     return await asyncio.to_thread(_sync_fetch_info, platform, url)
 
 
-def _sync_download(url: str, format_id: str, *, is_audio: bool = False, bitrate: int = 192) -> DownloadedMedia:
+def format_progress_bar(pct: float, downloaded_mb: float, total_mb: float, stage: str = "downloading") -> str:
+    pct = max(0.0, min(100.0, pct))
+    filled = int(round((pct / 100.0) * 12))
+    bar = "▓" * filled + "░" * (12 - filled)
+    if stage == "processing":
+        return f"⚙️ <b>در حال پردازش و ارسال به تلگرام...</b>\n<code>[{bar}] 100%</code>"
+    size_part = f"📦 <b>{downloaded_mb:.1f} MB</b>" + (f" / {total_mb:.1f} MB" if total_mb > 0 else "")
+    return f"<code>[{bar}] {pct:.0f}%</code>\n{size_part}"
+
+
+def _sync_download(
+    url: str,
+    format_id: str,
+    *,
+    is_audio: bool = False,
+    bitrate: int = 192,
+    loop: asyncio.AbstractEventLoop | None = None,
+    on_progress: Callable[[float, float, float, str], Awaitable[None]] | None = None,
+) -> DownloadedMedia:
     import yt_dlp
 
     tmp_dir = Path(tempfile.mkdtemp(prefix=f"vipbot_dl_{uuid.uuid4().hex[:8]}_"))
     out_tmpl = str(tmp_dir / "%(title).60s.%(ext)s")
     has_ffmpeg = bool(shutil.which("ffmpeg"))
+    last_emit = {"t": 0.0, "pct": -10.0}
+
+    def _hook(d: dict[str, Any]) -> None:
+        if on_progress is None or loop is None:
+            return
+        st = d.get("status")
+        now = time.monotonic()
+        if st == "downloading":
+            dl_b = float(d.get("downloaded_bytes") or 0)
+            tot_b = float(d.get("total_bytes") or d.get("total_bytes_estimate") or 0)
+            pct = (dl_b / tot_b * 100.0) if tot_b > 0 else 0.0
+            if (now - last_emit["t"] >= 1.5) or (pct - last_emit["pct"] >= 12.0):
+                last_emit["t"] = now
+                last_emit["pct"] = pct
+                loop.call_soon_threadsafe(
+                    lambda p=pct, db=dl_b / (1024 * 1024), tb=tot_b / (1024 * 1024): asyncio.create_task(
+                        on_progress(p, db, tb, "downloading")
+                    )
+                )
+        elif st == "finished":
+            if now - last_emit["t"] >= 0.3:
+                last_emit["t"] = now
+                loop.call_soon_threadsafe(
+                    lambda: asyncio.create_task(on_progress(100.0, 0.0, 0.0, "processing"))
+                )
+
     opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
         "format": format_id or "best",
         "outtmpl": out_tmpl,
+        "progress_hooks": [_hook],
     }
     if has_ffmpeg and not is_audio:
         opts["merge_output_format"] = "mp4"
@@ -329,8 +377,18 @@ def _sync_download(url: str, format_id: str, *, is_audio: bool = False, bitrate:
     return DownloadedMedia(path=file_path, tmp_dir=tmp_dir, size_mb=size_mb, media_type=mtype, title=title)
 
 
-async def download_media(url: str, format_id: str, *, is_audio: bool = False, bitrate: int = 192) -> DownloadedMedia:
-    return await asyncio.to_thread(_sync_download, url, format_id, is_audio=is_audio, bitrate=bitrate)
+async def download_media(
+    url: str,
+    format_id: str,
+    *,
+    is_audio: bool = False,
+    bitrate: int = 192,
+    on_progress: Callable[[float, float, float, str], Awaitable[None]] | None = None,
+) -> DownloadedMedia:
+    loop = asyncio.get_running_loop()
+    return await asyncio.to_thread(
+        _sync_download, url, format_id, is_audio=is_audio, bitrate=bitrate, loop=loop, on_progress=on_progress
+    )
 
 
 def cleanup_media(media: DownloadedMedia | None) -> None:
