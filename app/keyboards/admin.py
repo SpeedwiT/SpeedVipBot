@@ -296,7 +296,7 @@ def user_card(user_id: int, *, banned: bool, f: str = "", page: int = 0, cards: 
         green(t.BTN_UNBAN, UserCB(action="unban", id=user_id)) if banned else red(t.BTN_BAN, UserCB(action="ban", id=user_id)),
         blue(t.BTN_RESET_TEST, UserCB(action="reset_test", id=user_id)),
     )
-    kb.row(blue("🔄 ریست حجم دانلود", UserCB(action="reset_dl", id=user_id)))
+    kb.row(blue("🔄 ریست دانلودر", UserCB(action="reset_dl", id=user_id)))
     kb.row(blue(t.BTN_USER_CARDS.format(count=cards), AdminKycCB(action="user", id=user_id)))
     kb.row(green(t.BTN_GIFT, GiftCB(action="kind", id=user_id)))
     kb.row(blue(t.BTN_USER_REFRESH, AdminListCB(what="user", id=user_id, f=f, page=page)))

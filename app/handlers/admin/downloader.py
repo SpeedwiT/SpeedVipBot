@@ -67,13 +67,15 @@ async def show_home(event: CallbackQuery | Message, app: App, note: str = "") ->
         text = f"{note}\n\n{text}"
     kb = (
         Kb()
-        .row(red("⛔️ خاموش کردن دانلودر", AdlCB(action="toggle")) if enabled else green("✅ روشن کردن دانلودر", AdlCB(action="toggle")))
-        .row(green("📥 دانلود مستقیم ادمین (یوتیوب / اینستا)", AdlCB(action="dl_start")))
         .row(
-            blue("📊 سقف حجم پیش‌فرض", AdlCB(action="quota")),
-            blue(f"📦 پلن‌های فروش ({len(plans)})", AdlCB(action="plans")),
+            red("⛔️ خاموش کردن", AdlCB(action="toggle")) if enabled else green("✅ روشن کردن", AdlCB(action="toggle")),
+            green("📥 دانلود مستقیم", AdlCB(action="dl_start")),
         )
-        .row(blue("🧪 تنظیمات تست دانلودر", AdlCB(action="test_menu")))
+        .row(
+            blue("📊 سقف پیش‌فرض", AdlCB(action="quota")),
+            blue(f"📦 پلن‌ها ({len(plans)})", AdlCB(action="plans")),
+        )
+        .row(blue("🧪 تنظیمات تست", AdlCB(action="test_menu")))
         .back(AdminCB(section="home"))
     )
     await render(event, app, text, kb.markup())
@@ -231,8 +233,10 @@ async def _show_test_settings(event: CallbackQuery | Message, app: App, note: st
         text = f"{note}\n\n{text}"
     kb = (
         Kb()
-        .row(red("⛔️ خاموش کردن تست", AdlCB(action="test_toggle")) if on else green("✅ روشن کردن تست", AdlCB(action="test_toggle")))
-        .row(blue(f"📦 تغییر حجم تست ({mb} MB)", AdlCB(action="test_mb")))
+        .row(
+            red("⛔️ خاموش کردن", AdlCB(action="test_toggle")) if on else green("✅ روشن کردن", AdlCB(action="test_toggle")),
+            blue(f"📦 حجم ({mb} MB)", AdlCB(action="test_mb")),
+        )
         .back(AdlCB(action="home"))
     )
     await render(event, app, text, kb.markup())
@@ -275,7 +279,7 @@ async def _show_plans(event: CallbackQuery | Message, app: App, note: str = "") 
     plans = await dl_svc.list_plans(app)
     kb = Kb()
     for p in plans:
-        kb.row(blue(fit(f"📦 {p['title']} ({dl_svc.fmt_mb(p['mb'])} · {money(p['price'])})", 42), AdlCB(action="plan_view", id=int(p["id"]))))
+        kb.row(blue(fit(f"📦 {p['title']} ({dl_svc.fmt_mb(p['mb'])})", 32), AdlCB(action="plan_view", id=int(p["id"]))))
     kb.row(green("➕ افزودن پلن جدید", AdlCB(action="plan_add")))
     kb.back(AdlCB(action="home"))
     text = "📦 <b>مدیریت پلن‌های فروش حجم دانلودر</b>"

@@ -49,10 +49,14 @@ class DlStates(StatesGroup):
 
 def _home_kb(quota: dict[str, Any], *, test_enabled: bool, test_mb: int) -> InlineKeyboardMarkup:
     kb = Kb()
-    kb.row(green("🔗 ارسال لینک یوتیوب / اینستاگرام", DlCB(action="send_link")))
-    kb.row(blue("💳 خرید حجم دانلودر", DlCB(action="plans")))
-    if test_enabled and not quota.get("test_claimed"):
-        kb.row(blue(f"🧪 دریافت تست رایگان دانلودر ({test_mb} MB)", DlCB(action="test")))
+    kb.row(green("🔗 ارسال لینک دانلود", DlCB(action="send_link")))
+    if test_enabled and not quota.get("test_claimed") and test_mb > 0:
+        kb.row(
+            blue("💳 خرید حجم", DlCB(action="plans")),
+            blue(f"🧪 تست ({test_mb} MB)", DlCB(action="test")),
+        )
+    else:
+        kb.row(blue("💳 خرید حجم دانلودر", DlCB(action="plans")))
     kb.back(MenuCB(action="home"))
     return kb.markup()
 
@@ -142,7 +146,7 @@ async def cb_plans(call: CallbackQuery, app: App, user: User) -> None:
             lines.append(f"📦 <b>{esc(p['title'])}</b> — {dl_svc.fmt_mb(mb)} · <b>{money(price)}</b>")
             if desc:
                 lines.append(f"   <i>{esc(desc)}</i>")
-            kb.row(green(fit(f"💳 خرید {p['title']} ({money(price)})", 42), DlCB(action="buy", id=pid)))
+            kb.row(green(fit(f"💳 {p['title']} · {money(price)}", 30), DlCB(action="buy", id=pid)))
     kb.back(DlCB(action="home"))
     await render(call, app, "\n".join(lines), kb.markup())
 
@@ -263,9 +267,14 @@ async def cb_pick_quality(call: CallbackQuery, callback_data: DlCB, app: App, bo
         if quota["remaining_mb"] < max(0.5, fmt.est_mb * 0.85):
             test_on = bool(await app.settings.get(K.DL_TEST_ENABLED)) and not quota.get("test_claimed")
             test_mb = int(await app.settings.get(K.DL_TEST_MB) or 0)
-            kb = Kb().row(green("💳 خرید حجم دانلودر", DlCB(action="plans")))
+            kb = Kb()
             if test_on and test_mb > 0:
-                kb.row(blue(f"🧪 دریافت تست دانلودر ({test_mb} MB)", DlCB(action="test")))
+                kb.row(
+                    green("💳 خرید حجم", DlCB(action="plans")),
+                    blue(f"🧪 تست ({test_mb} MB)", DlCB(action="test")),
+                )
+            else:
+                kb.row(green("💳 خرید حجم", DlCB(action="plans")))
             kb.back(DlCB(action="home"))
             await render(
                 call,

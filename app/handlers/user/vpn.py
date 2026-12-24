@@ -1221,7 +1221,7 @@ async def cb_test(call: CallbackQuery, state: FSMContext, app: App, session: Asy
         text = texts.TEST_CATEGORIES.format(volume=vpn.fmt_volume(gb), duration=vpn.fmt_duration(days))
         await render(call, app, text, markup)
     else:
-        kb = Kb().row(blue(f"📥 دریافت تست دانلودر ({dl_test_mb} MB)", DlCB(action="test"))).back(MenuCB(action="home"))
+        kb = Kb().row(blue(f"📥 تست دانلودر ({dl_test_mb} MB)", DlCB(action="test"))).back(MenuCB(action="home"))
         await render(call, app, f"🧪 <b>تست رایگان دانلودر</b>\n\nمی‌توانید <b>{dl_test_mb} مگابایت</b> حجم تست دانلود یوتیوب و اینستاگرام دریافت کنید:", kb.markup())
 
 
