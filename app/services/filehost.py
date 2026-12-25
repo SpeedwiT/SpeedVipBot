@@ -10,7 +10,11 @@ For auto-generating direct download links without requiring an account, tries in
 from __future__ import annotations
 
 import logging
+import os
+import secrets
+from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import aiohttp
 from aiogram import Bot
@@ -141,6 +145,25 @@ async def _upload_litterbox(http: aiohttp.ClientSession, filename: str, data: by
         return text if text.startswith("https://") else None
 
 
+async def _save_local_dl(http: aiohttp.ClientSession, filename: str, data: bytes) -> str | None:
+    backups_dir = Path(os.environ.get("BACKUP_DIR") or "/app/backups")
+    if not backups_dir.is_dir():
+        return None
+    base_url = (os.environ.get("DL_PUBLIC_BASE_URL") or "http://104.237.232.237:8080").rstrip("/")
+    try:
+        async with http.get(f"{base_url}/health", timeout=aiohttp.ClientTimeout(total=3)) as resp:
+            if resp.status != 200:
+                return None
+    except Exception:
+        return None
+    token = secrets.token_hex(8)
+    clean_name = "".join(c for c in Path(filename or "video.mp4").name if c.isalnum() or c in "._-") or "video.mp4"
+    target_dir = backups_dir / "dl_links" / token
+    target_dir.mkdir(parents=True, exist_ok=True)
+    (target_dir / clean_name).write_bytes(data)
+    return f"{base_url}/dl/{token}/{quote(clean_name)}"
+
+
 async def upload_bytes(
     http: aiohttp.ClientSession,
     filename: str,
@@ -148,6 +171,12 @@ async def upload_bytes(
 ) -> tuple[str | None, str | None]:
     """Upload file bytes anonymously and return `(direct_url, provider_name)` or `(None, None)`."""
     safe_name = (filename or "file.bin").strip()[:120]
+    try:
+        local_url = await _save_local_dl(http, safe_name, data)
+        if local_url:
+            return local_url, "local"
+    except Exception:
+        logger.warning("filehost local dl save failed", exc_info=True)
     for provider, uploader in (
         ("catbox.moe", _upload_catbox),
         ("litterbox.catbox.moe", _upload_litterbox),
