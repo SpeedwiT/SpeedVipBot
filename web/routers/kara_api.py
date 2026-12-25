@@ -11,8 +11,10 @@ The admin endpoints use their own token kind ("admin") issued after the admin lo
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import secrets
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -538,6 +540,10 @@ async def account_dashboard(user: User = Depends(current_user),
     )
     return {
         "user": _user_json(user),
+        "is_admin": bool(
+            user.id in set(getattr(app.config, "admin_ids", ()) or ())
+            or getattr(user, "is_admin", False)
+        ),
         "balance": user.balance,
         "services": services,
         "active_services": active,
@@ -2940,3 +2946,384 @@ async def admin_shop_reject(service_id: int, payload: dict[str, Any],
                 target_id=str(service_id), detail=reason[:200])
     await session.commit()
     return {"ok": True, "service_id": service.id, "refunded": refunded, "status": service.status}
+
+
+# ------------------------------------------------------------------ dynamic form builder (classifieds & stay)
+
+_FORMS_SETTING_KEY = "kara_dynamic_forms_json"
+_ALLOWED_FIELD_TYPES = {
+    "text", "textarea", "number", "select", "cascade",
+    "multiselect", "toggle", "date", "photo", "file",
+}
+
+
+async def _load_forms(app: Any) -> dict[str, list[dict[str, Any]]]:
+    raw = await app.settings.get(_FORMS_SETTING_KEY)
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {
+        "stay": [
+            {"key": "guests", "label": "حداکثر ظرفیت (نفر)", "type": "number", "required": True, "unit": "نفر"},
+            {"key": "bedrooms", "label": "تعداد اتاق خواب", "type": "select", "required": True, "options": ["استودیو", "1", "2", "3", "4+"]},
+            {"key": "amenities", "label": "امکانات اقامتگاه", "type": "multiselect", "required": False, "options": ["پارکینگ", "وای‌فای", "استخر", "آسانسور", "کولر گازی", "سیستم گرمایش"]},
+            {"key": "check_in_time", "label": "ساعت تحویل", "type": "text", "required": False, "hint": "مثلاً ۱۴:۰۰"},
+            {"key": "location", "label": "استان و شهر", "type": "cascade", "required": True, "cascade_options": {"تهران": ["تهران", "کرج", "دماوند"], "مازندران": ["رامسر", "چالوس", "نوشهر", "ساری"], "گیلان": ["رشت", "لاهیجان", "بندر انزلی"], "فارس": ["شیراز", "مرودشت"], "اصفهان": ["اصفهان", "کاشان"]}},
+            {"key": "rules", "label": "قوانین و توضیحات تکمیلی", "type": "textarea", "required": False},
+        ],
+    }
+
+
+async def _save_forms(app: Any, data: dict[str, list[dict[str, Any]]]) -> None:
+    await app.settings.set(_FORMS_SETTING_KEY, json.dumps(data, ensure_ascii=False))
+
+
+@router.get("/forms/{scope}")
+async def forms_get_scope(scope: str) -> dict[str, Any]:
+    app = get_app()
+    forms = await _load_forms(app)
+    clean_scope = scope.strip()[:80]
+    fields = forms.get(clean_scope) or forms.get("classifieds:default") if clean_scope.startswith("classifieds:") else forms.get(clean_scope)
+    return {"ok": True, "scope": clean_scope, "fields": fields or []}
+
+
+@router.get("/admin/forms")
+async def admin_forms_list(auth=Depends(current_admin)) -> dict[str, Any]:
+    app = get_app()
+    return {"ok": True, "forms": await _load_forms(app), "allowed_types": sorted(_ALLOWED_FIELD_TYPES)}
+
+
+@router.post("/admin/forms/{scope}")
+async def admin_forms_save(scope: str, payload: dict[str, Any],
+                           session: AsyncSession = Depends(get_session),
+                           auth=Depends(current_admin)) -> dict[str, Any]:
+    admin, _row = auth
+    app = get_app()
+    clean_scope = scope.strip()[:80]
+    raw_fields = payload.get("fields")
+    if not isinstance(raw_fields, list):
+        raise _err(400, "bad_fields", "لیست فیلدها نامعتبر است.")
+    cleaned: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for i, f in enumerate(raw_fields):
+        if not isinstance(f, dict):
+            continue
+        ftype = str(f.get("type") or "text").strip().lower()
+        if ftype not in _ALLOWED_FIELD_TYPES:
+            raise _err(400, "bad_type", f"نوع فیلد نامعتبر است: {ftype}")
+        key = str(f.get("key") or f"field_{i + 1}").strip()[:48]
+        if key in seen:
+            key = f"{key}_{i + 1}"
+        seen.add(key)
+        label = str(f.get("label") or key).strip()[:80]
+        cleaned.append({
+            "key": key,
+            "label": label,
+            "type": ftype,
+            "required": bool(f.get("required", False)),
+            "hint": str(f.get("hint") or "")[:120],
+            "unit": str(f.get("unit") or "")[:24],
+            "options": [str(x).strip()[:64] for x in (f.get("options") or []) if str(x).strip()],
+            "cascade_options": f.get("cascade_options") if isinstance(f.get("cascade_options"), dict) else {},
+            "accept": str(f.get("accept") or "")[:80],
+        })
+    forms = await _load_forms(app)
+    forms[clean_scope] = cleaned
+    await _save_forms(app, forms)
+    await audit(session, admin.user_id, "forms.save", target_type="form", target_id=clean_scope, detail=f"{len(cleaned)} fields")
+    await session.commit()
+    return {"ok": True, "scope": clean_scope, "fields": cleaned}
+
+
+@router.delete("/admin/forms/{scope}/{field_key}")
+async def admin_forms_delete_field(scope: str, field_key: str,
+                                   session: AsyncSession = Depends(get_session),
+                                   auth=Depends(current_admin)) -> dict[str, Any]:
+    admin, _row = auth
+    app = get_app()
+    clean_scope = scope.strip()[:80]
+    forms = await _load_forms(app)
+    cur = forms.get(clean_scope) or []
+    forms[clean_scope] = [f for f in cur if f.get("key") != field_key]
+    await _save_forms(app, forms)
+    await audit(session, admin.user_id, "forms.delete_field", target_type="form", target_id=f"{clean_scope}:{field_key}")
+    await session.commit()
+    return {"ok": True, "scope": clean_scope, "fields": forms[clean_scope]}
+
+
+@router.post("/forms/upload")
+async def forms_upload_attachment(file: UploadFile = File(...),
+                                  user: User = Depends(current_user)) -> dict[str, Any]:
+    import os, secrets
+    from pathlib import Path
+
+    ext = Path(file.filename or "file.bin").suffix.lower()[:12] or ".bin"
+    allowed = {".jpg", ".jpeg", ".png", ".webp", ".pdf", ".doc", ".docx", ".zip", ".mp4", ".mov"}
+    if ext not in allowed:
+        raise _err(400, "bad_ext", "پسوند فایل مجاز نیست.")
+    data = await file.read()
+    if len(data) > 15 * 1024 * 1024:
+        raise _err(413, "too_large", "حداکثر حجم فایل ۱۵ مگابایت است.")
+    up_dir = Path("/app/web/static/uploads/forms")
+    up_dir.mkdir(parents=True, exist_ok=True)
+    name = f"{secrets.token_hex(8)}{ext}"
+    (up_dir / name).write_bytes(data)
+    return {"ok": True, "url": f"/static/uploads/forms/{name}", "filename": file.filename or name, "size": len(data)}
+
+
+# ------------------------------------------------------------------ multimedia (movies & clips, monthly subscription + toggleable free)
+
+_MEDIA_CATALOG_KEY = "kara_media_catalog_json"
+_MEDIA_SUBS_KEY = "kara_media_subs_json"
+
+
+async def _load_media_catalog(app: Any) -> dict[str, Any]:
+    raw = await app.settings.get(_MEDIA_CATALOG_KEY)
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {"global_free": False, "monthly_price": 0, "categories": [], "items": []}
+
+
+async def _save_media_catalog(app: Any, data: dict[str, Any]) -> None:
+    await app.settings.set(_MEDIA_CATALOG_KEY, json.dumps(data, ensure_ascii=False))
+
+
+async def _load_media_subs(app: Any) -> dict[str, Any]:
+    raw = await app.settings.get(_MEDIA_SUBS_KEY)
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {}
+
+
+async def _save_media_subs(app: Any, data: dict[str, Any]) -> None:
+    await app.settings.set(_MEDIA_SUBS_KEY, json.dumps(data, ensure_ascii=False))
+
+
+def _has_active_sub(subs: dict[str, Any], user_id: int, scope: str) -> tuple[bool, int]:
+    now = int(time.time())
+    u_subs = subs.get(str(user_id)) or {}
+    # Check global subscription first, then category subscription
+    for k in ("global", scope):
+        exp = int(u_subs.get(k) or 0)
+        if exp == -1 or exp > now:
+            return True, exp
+    return False, 0
+
+
+@router.get("/media/categories")
+async def media_categories(user: User | None = Depends(optional_user)) -> dict[str, Any]:
+    app = get_app()
+    cat_data = await _load_media_catalog(app)
+    subs = await _load_media_subs(app)
+    uid = user.id if user else 0
+    g_free = bool(cat_data.get("global_free", False))
+    g_price = int(cat_data.get("monthly_price") or 0)
+    g_active, g_exp = _has_active_sub(subs, uid, "global") if uid else (False, 0)
+    items = cat_data.get("items") or []
+    out_cats = []
+    for c in cat_data.get("categories") or []:
+        cid = str(c.get("id"))
+        is_free = g_free or bool(c.get("is_free", False))
+        c_active, c_exp = _has_active_sub(subs, uid, f"cat:{cid}") if uid else (False, 0)
+        unlocked = is_free or g_active or c_active
+        out_cats.append({
+            **c,
+            "is_free": is_free,
+            "unlocked": unlocked,
+            "expires_at": c_exp or g_exp,
+            "items_count": sum(1 for it in items if str(it.get("category_id")) == cid),
+        })
+    return {
+        "ok": True,
+        "global_free": g_free,
+        "monthly_price": g_price,
+        "global_subscribed": g_active,
+        "global_expires_at": g_exp,
+        "categories": out_cats,
+    }
+
+
+@router.get("/media/items")
+async def media_items(category_id: str = "", user: User | None = Depends(optional_user)) -> dict[str, Any]:
+    app = get_app()
+    cat_data = await _load_media_catalog(app)
+    subs = await _load_media_subs(app)
+    uid = user.id if user else 0
+    g_free = bool(cat_data.get("global_free", False))
+    cat_map = {str(c.get("id")): c for c in (cat_data.get("categories") or [])}
+    out = []
+    for it in cat_data.get("items") or []:
+        cid = str(it.get("category_id") or "")
+        if category_id and cid != category_id:
+            continue
+        parent = cat_map.get(cid) or {}
+        is_free = g_free or bool(parent.get("is_free", False)) or bool(it.get("is_free", False))
+        unlocked = is_free or (bool(uid) and _has_active_sub(subs, uid, f"cat:{cid}")[0])
+        out.append({
+            "id": it.get("id"),
+            "category_id": cid,
+            "title": it.get("title"),
+            "desc": it.get("desc") or "",
+            "thumb_url": it.get("thumb_url") or "",
+            "duration": it.get("duration") or "",
+            "is_free": is_free,
+            "unlocked": unlocked,
+            "url": it.get("url") if unlocked else None,
+        })
+    return {"ok": True, "items": out}
+
+
+@router.post("/media/subscribe")
+async def media_subscribe(payload: dict[str, Any],
+                          user: User = Depends(current_user),
+                          session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    app = get_app()
+    cat_data = await _load_media_catalog(app)
+    subs = await _load_media_subs(app)
+    category_id = str(payload.get("category_id") or "").strip()
+    mode = str(payload.get("mode") or "monthly").strip()  # monthly | once
+    if category_id:
+        cat = next((c for c in (cat_data.get("categories") or []) if str(c.get("id")) == category_id), None)
+        if not cat:
+            raise _err(404, "not_found", "دسته‌بندی یافت نشد.")
+        price = int(cat.get("one_time_price") or 0) if mode == "once" else int(cat.get("monthly_price") or 0)
+        scope = f"cat:{category_id}"
+        label = str(cat.get("title") or "مولتی‌مدیا")
+    else:
+        price = int(cat_data.get("monthly_price") or 0)
+        scope = "global"
+        label = "اشتراک ماهانه کل بخش مولتی‌مدیا"
+    if price <= 0:
+        raise _err(400, "free", "این بخش رایگان است و نیازی به خرید اشتراک ندارد.")
+    if user.balance < price:
+        raise _err(402, "insufficient", "موجودی کیف پول شما کافی نیست.")
+    await wallet_svc.change_balance(session, user_id=user.id, amount=-price, reason="media_sub", description=label)
+    await session.commit()
+    now = int(time.time())
+    u_subs = dict(subs.get(str(user.id)) or {})
+    if mode == "once":
+        u_subs[scope] = -1
+        exp = -1
+    else:
+        cur_exp = max(now, int(u_subs.get(scope) or 0))
+        exp = cur_exp + 30 * 86400
+        u_subs[scope] = exp
+    subs[str(user.id)] = u_subs
+    await _save_media_subs(app, subs)
+    return {"ok": True, "scope": scope, "expires_at": exp, "balance": user.balance - price}
+
+
+@router.get("/admin/media")
+async def admin_media_get(auth=Depends(current_admin)) -> dict[str, Any]:
+    app = get_app()
+    return {"ok": True, **(await _load_media_catalog(app))}
+
+
+@router.post("/admin/media/settings")
+async def admin_media_settings(payload: dict[str, Any], auth=Depends(current_admin)) -> dict[str, Any]:
+    app = get_app()
+    cat_data = await _load_media_catalog(app)
+    if "global_free" in payload:
+        cat_data["global_free"] = bool(payload["global_free"])
+    if "monthly_price" in payload:
+        cat_data["monthly_price"] = max(0, int(payload["monthly_price"] or 0))
+    await _save_media_catalog(app, cat_data)
+    return {"ok": True, "global_free": cat_data["global_free"], "monthly_price": cat_data["monthly_price"]}
+
+
+@router.post("/admin/media/category")
+async def admin_media_save_category(payload: dict[str, Any], auth=Depends(current_admin)) -> dict[str, Any]:
+    app = get_app()
+    cat_data = await _load_media_catalog(app)
+    cats = list(cat_data.get("categories") or [])
+    cid = str(payload.get("id") or "").strip() or str(int(time.time() * 1000))
+    title = str(payload.get("title") or "").strip()[:80]
+    if not title:
+        raise _err(400, "bad_title", "نام دسته‌بندی را وارد کنید.")
+    entry = {
+        "id": cid,
+        "title": title,
+        "desc": str(payload.get("desc") or "")[:300],
+        "cover_url": str(payload.get("cover_url") or "")[:500],
+        "is_free": bool(payload.get("is_free", False)),
+        "monthly_price": max(0, int(payload.get("monthly_price") or 0)),
+        "one_time_price": max(0, int(payload.get("one_time_price") or 0)),
+    }
+    idx = next((i for i, c in enumerate(cats) if str(c.get("id")) == cid), -1)
+    if idx >= 0:
+        cats[idx] = entry
+    else:
+        cats.append(entry)
+    cat_data["categories"] = cats
+    await _save_media_catalog(app, cat_data)
+    return {"ok": True, "category": entry}
+
+
+@router.delete("/admin/media/category/{cat_id}")
+async def admin_media_del_category(cat_id: str, auth=Depends(current_admin)) -> dict[str, Any]:
+    app = get_app()
+    cat_data = await _load_media_catalog(app)
+    cat_data["categories"] = [c for c in (cat_data.get("categories") or []) if str(c.get("id")) != cat_id]
+    cat_data["items"] = [it for it in (cat_data.get("items") or []) if str(it.get("category_id")) != cat_id]
+    await _save_media_catalog(app, cat_data)
+    return {"ok": True}
+
+
+@router.post("/admin/media/item")
+async def admin_media_save_item(payload: dict[str, Any], auth=Depends(current_admin)) -> dict[str, Any]:
+    app = get_app()
+    cat_data = await _load_media_catalog(app)
+    items = list(cat_data.get("items") or [])
+    iid = str(payload.get("id") or "").strip() or str(int(time.time() * 1000))
+    title = str(payload.get("title") or "").strip()[:120]
+    url = str(payload.get("url") or "").strip()[:1000]
+    if not title or not url:
+        raise _err(400, "bad_item", "عنوان و لینک ویدیو الزامی است.")
+    entry = {
+        "id": iid,
+        "category_id": str(payload.get("category_id") or ""),
+        "title": title,
+        "desc": str(payload.get("desc") or "")[:500],
+        "url": url,
+        "thumb_url": str(payload.get("thumb_url") or "")[:500],
+        "duration": str(payload.get("duration") or "")[:24],
+        "is_free": bool(payload.get("is_free", False)),
+    }
+    idx = next((i for i, it in enumerate(items) if str(it.get("id")) == iid), -1)
+    if idx >= 0:
+        items[idx] = entry
+    else:
+        items.append(entry)
+    cat_data["items"] = items
+    await _save_media_catalog(app, cat_data)
+    return {"ok": True, "item": entry}
+
+
+@router.delete("/admin/media/item/{item_id}")
+async def admin_media_del_item(item_id: str, auth=Depends(current_admin)) -> dict[str, Any]:
+    app = get_app()
+    cat_data = await _load_media_catalog(app)
+    cat_data["items"] = [it for it in (cat_data.get("items") or []) if str(it.get("id")) != item_id]
+    await _save_media_catalog(app, cat_data)
+    return {"ok": True}
+
