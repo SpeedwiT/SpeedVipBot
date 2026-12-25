@@ -129,6 +129,18 @@ async def _upload_gofile(http: aiohttp.ClientSession, filename: str, data: bytes
     return ((res or {}).get("data") or {}).get("downloadPage") or None
 
 
+async def _upload_litterbox(http: aiohttp.ClientSession, filename: str, data: bytes) -> str | None:
+    form = aiohttp.FormData()
+    form.add_field("reqtype", "fileupload")
+    form.add_field("time", "72h")
+    form.add_field("fileToUpload", data, filename=filename)
+    async with http.post("https://litterbox.catbox.moe/resources/internals/api.php", data=form, timeout=UPLOAD_TIMEOUT) as resp:
+        if resp.status != 200:
+            return None
+        text = (await resp.text()).strip()
+        return text if text.startswith("https://") else None
+
+
 async def upload_bytes(
     http: aiohttp.ClientSession,
     filename: str,
@@ -138,8 +150,8 @@ async def upload_bytes(
     safe_name = (filename or "file.bin").strip()[:120]
     for provider, uploader in (
         ("catbox.moe", _upload_catbox),
+        ("litterbox.catbox.moe", _upload_litterbox),
         ("0x0.st", _upload_0x0),
-        ("gofile.io", _upload_gofile),
     ):
         try:
             url = await uploader(http, safe_name, data)

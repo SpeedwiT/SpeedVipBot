@@ -206,10 +206,9 @@ async def cb_admin_dl_pick(call: CallbackQuery, callback_data: AdlCB, app: App, 
                         f"⚠️ حجم فایل (<b>{m.size_mb:.1f} MB</b>) بیشتر از سقف ۵۰ مگابایت تلگرام است و آپلود لینک ناموفق بود؛ کیفیت پایین‌تری انتخاب کنید."
                     )
                     return
-                link_cap = f"🔗 <b>لینک دانلود و تماشای آنلاین آماده شد!</b>\n\n{cap}"
+                link_cap = f"🔗 <b>لینک دانلود مستقیم آماده شد!</b>\n\n{cap}"
                 link_kb = Kb().row(
-                    button("▶️ تماشای آنلاین", web_app=dl_url),
-                    button(f"⬇️ دانلود ({m.size_mb:.1f} MB)", url=dl_url),
+                    button(f"⬇️ دانلود مستقیم ({m.size_mb:.1f} MB)", url=dl_url),
                 ).markup()
                 sent_link = False
                 if info.thumbnail:
