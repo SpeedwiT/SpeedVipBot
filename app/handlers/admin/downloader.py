@@ -179,31 +179,42 @@ async def cb_admin_dl_pick(call: CallbackQuery, callback_data: AdlCB, app: App, 
     uid = call.from_user.id
     header = f"⏬ در حال دانلود <b>{esc(fit(info.title, 45))}</b> ({esc(fmt.label)})"
     st = await bot.send_message(uid, f"{header}\n{dl_svc.format_progress_bar(0, 0, fmt.est_mb)}")
-    media = None
+    media_list: list[dl_svc.DownloadedMedia] = []
 
     async def _on_progress(pct: float, dl_mb: float, tot_mb: float, stage: str) -> None:
         with contextlib.suppress(Exception):
             await st.edit_text(f"{header}\n{dl_svc.format_progress_bar(pct, dl_mb, tot_mb, stage)}")
 
     try:
-        media = await dl_svc.download_media(
+        media_list = await dl_svc.download_media_list(
             app, info.url, fmt.format_id, is_audio=fmt.is_audio, bitrate=fmt.bitrate, on_progress=_on_progress
         )
-        inp = FSInputFile(media.path)
-        cap = f"📥 <b>{esc(media.title)}</b>\n📦 حجم: <b>{media.size_mb:.1f} MB</b>"
-        if media.media_type == "audio":
-            await bot.send_audio(uid, inp, caption=cap[:1024])
-        elif media.media_type == "photo":
-            await bot.send_photo(uid, inp, caption=cap[:1024])
-        else:
-            await bot.send_video(uid, inp, caption=cap[:1024], supports_streaming=True)
+        deliverable = [m for m in media_list if m.size_mb <= dl_svc.TG_MAX_UPLOAD_MB]
+        if not deliverable:
+            await st.edit_text(
+                f"⚠️ حجم فایل (<b>{media_list[0].size_mb:.1f} MB</b>) بیشتر از سقف ۵۰ مگابایت تلگرام است؛ کیفیت پایین‌تری انتخاب کنید."
+            )
+            return
+        for idx_m, m in enumerate(deliverable, 1):
+            inp = FSInputFile(m.path)
+            part = f" ({idx_m}/{len(deliverable)})" if len(deliverable) > 1 else ""
+            cap = f"📥 <b>{esc(m.title)}</b>{part}\n📦 حجم: <b>{m.size_mb:.1f} MB</b>"
+            if m.media_type == "audio":
+                await bot.send_audio(uid, inp, caption=cap[:1024])
+            elif m.media_type == "photo":
+                await bot.send_photo(uid, inp, caption=cap[:1024])
+            else:
+                await bot.send_video(uid, inp, caption=cap[:1024], supports_streaming=True)
         with contextlib.suppress(Exception):
             await st.delete()
     except Exception as exc:
+        err_txt = str(exc)
+        if "Entity Too Large" in err_txt:
+            err_txt = "حجم فایل از سقف مجاز ۵۰ مگابایت تلگرام بیشتر است؛ کیفیت پایین‌تری انتخاب کنید."
         with contextlib.suppress(Exception):
-            await st.edit_text(f"❗️ خطا در دانلود:\n<code>{esc(str(exc)[:180])}</code>")
+            await st.edit_text(f"❗️ خطا در دانلود:\n<code>{esc(err_txt[:180])}</code>")
     finally:
-        dl_svc.cleanup_media(media)
+        dl_svc.cleanup_media(media_list)
 
 
 # ---- Default Quota ----

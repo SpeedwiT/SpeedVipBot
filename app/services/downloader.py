@@ -248,15 +248,27 @@ def _write_ig_cookiefile(raw_cookies: str) -> str | None:
     return path
 
 
+def _yt_opts_base() -> dict[str, Any]:
+    return {
+        "quiet": True,
+        "no_warnings": True,
+        "retries": 5,
+        "fragment_retries": 5,
+        "extractor_args": {"youtube": {"player_client": ["android_vr", "ios", "web"]}},
+        "http_headers": {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        },
+    }
+
+
 def _sync_fetch_info(platform: str, url: str, ig_cookies: str = "") -> MediaInfo:
     import yt_dlp
 
     cookiefile = _write_ig_cookiefile(ig_cookies) if platform == "instagram" else None
     opts: dict[str, Any] = {
-        "quiet": True,
-        "no_warnings": True,
+        **_yt_opts_base(),
         "skip_download": True,
-        "noplaylist": True,
+        "noplaylist": (platform != "instagram"),
     }
     if cookiefile:
         opts["cookiefile"] = cookiefile
@@ -267,12 +279,15 @@ def _sync_fetch_info(platform: str, url: str, ig_cookies: str = "") -> MediaInfo
         if cookiefile:
             with contextlib.suppress(OSError):
                 os.unlink(cookiefile)
-    if "entries" in info and info["entries"]:
-        info = info["entries"][0]
+
+    entries = [e for e in (info.get("entries") or []) if e] if isinstance(info, dict) else []
+    if entries and platform == "youtube":
+        info = entries[0]
+        entries = []
 
     title = str(info.get("title") or ("Instagram Media" if platform == "instagram" else "YouTube Video"))[:140]
     duration = int(info.get("duration") or 0)
-    thumb = info.get("thumbnail")
+    thumb = info.get("thumbnail") or (entries[0].get("thumbnail") if entries else None)
     formats_out: list[FormatOption] = []
 
     if platform == "youtube":
@@ -329,8 +344,20 @@ def _sync_fetch_info(platform: str, url: str, ig_cookies: str = "") -> MediaInfo
         formats_out.append(FormatOption(key="a128", label=f"🎵 128K · {mb_128:.0f}MB", format_id="bestaudio/best", est_mb=mb_128, is_audio=True, bitrate=128))
         formats_out.append(FormatOption(key="a320", label=f"🎵 320K · {mb_320:.0f}MB", format_id="bestaudio/best", est_mb=mb_320, is_audio=True, bitrate=320))
     else:
-        est = _estimate_size_mb(info, duration) or 5.0
-        formats_out.append(FormatOption(key="ig_best", label=f"📥 دانلود با بهترین کیفیت ({est:.1f}MB)", format_id="best", est_mb=est))
+        if entries and len(entries) > 1:
+            est = sum(_estimate_size_mb(e, int(e.get("duration") or 0)) or 3.0 for e in entries)
+            formats_out.append(
+                FormatOption(
+                    key="ig_best",
+                    label=f"📥 دانلود همه اسلایدها ({len(entries)} فایل · ~{est:.1f}MB)",
+                    format_id="best",
+                    est_mb=est,
+                )
+            )
+        else:
+            target = entries[0] if entries else info
+            est = _estimate_size_mb(target, duration) or 5.0
+            formats_out.append(FormatOption(key="ig_best", label=f"📥 دانلود با بهترین کیفیت ({est:.1f}MB)", format_id="best", est_mb=est))
 
     return MediaInfo(platform=platform, url=url, title=title, duration_sec=duration, thumbnail=thumb, formats=formats_out)
 
@@ -356,7 +383,19 @@ def format_progress_bar(pct: float, downloaded_mb: float, total_mb: float, stage
     return f"<code>[{bar}] {pct:.0f}%</code>\n{size_part}"
 
 
-def _sync_download(
+def _classify_path(p: Path, *, is_audio: bool, title: str, tmp_dir: Path) -> DownloadedMedia:
+    size_mb = round(p.stat().st_size / (1024 * 1024), 2)
+    ext = p.suffix.lower()
+    if is_audio or ext in (".mp3", ".m4a", ".ogg", ".opus", ".aac"):
+        mtype = "audio"
+    elif ext in (".jpg", ".jpeg", ".png", ".webp"):
+        mtype = "photo"
+    else:
+        mtype = "video"
+    return DownloadedMedia(path=p, tmp_dir=tmp_dir, size_mb=size_mb, media_type=mtype, title=title)
+
+
+def _sync_download_list(
     url: str,
     format_id: str,
     *,
@@ -365,13 +404,14 @@ def _sync_download(
     loop: asyncio.AbstractEventLoop | None = None,
     on_progress: Callable[[float, float, float, str], Awaitable[None]] | None = None,
     ig_cookies: str = "",
-) -> DownloadedMedia:
+) -> list[DownloadedMedia]:
     import yt_dlp
 
+    is_ig = "instagram.com" in url.lower()
     tmp_dir = Path(tempfile.mkdtemp(prefix=f"vipbot_dl_{uuid.uuid4().hex[:8]}_"))
-    out_tmpl = str(tmp_dir / "%(title).60s.%(ext)s")
+    out_tmpl = str(tmp_dir / "%(playlist_index|1)02d_%(title).50s.%(ext)s")
     has_ffmpeg = bool(shutil.which("ffmpeg"))
-    cookiefile = _write_ig_cookiefile(ig_cookies) if "instagram.com" in url.lower() else None
+    cookiefile = _write_ig_cookiefile(ig_cookies) if is_ig else None
     last_emit = {"t": 0.0, "pct": -10.0}
 
     def _hook(d: dict[str, Any]) -> None:
@@ -399,9 +439,8 @@ def _sync_download(
                 )
 
     opts: dict[str, Any] = {
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
+        **_yt_opts_base(),
+        "noplaylist": (not is_ig),
         "format": format_id or "best",
         "outtmpl": out_tmpl,
         "progress_hooks": [_hook],
@@ -416,28 +455,44 @@ def _sync_download(
             opts["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": str(bitrate or 192)}]
 
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=True)
-            title = str((info or {}).get("title") or "Media")[:120]
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+        except Exception as exc:
+            if "403" in str(exc) and not is_ig:
+                # Retry YouTube with alternate mobile player clients on HTTP 403
+                opts["extractor_args"] = {"youtube": {"player_client": ["ios", "mweb"]}}
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(url, download=True)
+            else:
+                raise
+        title = str((info or {}).get("title") or "Media")[:120]
     finally:
         if cookiefile:
             with contextlib.suppress(OSError):
                 os.unlink(cookiefile)
 
-    files = [p for p in tmp_dir.iterdir() if p.is_file()]
+    files = sorted((p for p in tmp_dir.iterdir() if p.is_file()), key=lambda p: p.name)
     if not files:
         shutil.rmtree(tmp_dir, ignore_errors=True)
         raise RuntimeError("No file downloaded")
-    file_path = max(files, key=lambda p: p.stat().st_size)
-    size_mb = round(file_path.stat().st_size / (1024 * 1024), 2)
-    ext = file_path.suffix.lower()
-    if is_audio or ext in (".mp3", ".m4a", ".ogg", ".opus", ".aac"):
-        mtype = "audio"
-    elif ext in (".jpg", ".jpeg", ".png", ".webp"):
-        mtype = "photo"
-    else:
-        mtype = "video"
-    return DownloadedMedia(path=file_path, tmp_dir=tmp_dir, size_mb=size_mb, media_type=mtype, title=title)
+    return [_classify_path(p, is_audio=is_audio, title=title, tmp_dir=tmp_dir) for p in files]
+
+
+async def download_media_list(
+    app: App,
+    url: str,
+    format_id: str,
+    *,
+    is_audio: bool = False,
+    bitrate: int = 192,
+    on_progress: Callable[[float, float, float, str], Awaitable[None]] | None = None,
+) -> list[DownloadedMedia]:
+    loop = asyncio.get_running_loop()
+    ig_cookies = str(await app.settings.get(K.DL_IG_COOKIES) or "") if "instagram.com" in url.lower() else ""
+    return await asyncio.to_thread(
+        _sync_download_list, url, format_id, is_audio=is_audio, bitrate=bitrate, loop=loop, on_progress=on_progress, ig_cookies=ig_cookies
+    )
 
 
 async def download_media(
@@ -449,16 +504,47 @@ async def download_media(
     bitrate: int = 192,
     on_progress: Callable[[float, float, float, str], Awaitable[None]] | None = None,
 ) -> DownloadedMedia:
-    loop = asyncio.get_running_loop()
-    ig_cookies = str(await app.settings.get(K.DL_IG_COOKIES) or "") if "instagram.com" in url.lower() else ""
-    return await asyncio.to_thread(
-        _sync_download, url, format_id, is_audio=is_audio, bitrate=bitrate, loop=loop, on_progress=on_progress, ig_cookies=ig_cookies
-    )
+    items = await download_media_list(app, url, format_id, is_audio=is_audio, bitrate=bitrate, on_progress=on_progress)
+    return items[0]
 
 
-def cleanup_media(media: DownloadedMedia | None) -> None:
-    if media is not None:
-        shutil.rmtree(media.tmp_dir, ignore_errors=True)
+def cleanup_media(media: DownloadedMedia | list[DownloadedMedia] | None) -> None:
+    if media is None:
+        return
+    items = media if isinstance(media, list) else [media]
+    for item in items:
+        shutil.rmtree(item.tmp_dir, ignore_errors=True)
+
+
+TG_MAX_UPLOAD_MB = 49.0
+
+
+async def get_history(app: App, user_id: int) -> list[dict[str, Any]]:
+    raw = await app.settings.get(K.DL_USER_HISTORY)
+    if not isinstance(raw, dict):
+        return []
+    items = raw.get(str(user_id))
+    return [dict(x) for x in items] if isinstance(items, list) else []
+
+
+async def add_history(
+    app: App, user_id: int, *, file_id: str, media_type: str, title: str, size_mb: float
+) -> None:
+    if not file_id:
+        return
+    raw = await app.settings.get(K.DL_USER_HISTORY)
+    data: dict[str, list[dict[str, Any]]] = dict(raw) if isinstance(raw, dict) else {}
+    key = str(user_id)
+    cur = [dict(x) for x in (data.get(key) or []) if isinstance(x, dict)]
+    cur.append({
+        "file_id": file_id,
+        "media_type": media_type,
+        "title": title[:120],
+        "size_mb": round(float(size_mb), 2),
+        "ts": int(time.time()),
+    })
+    data[key] = cur[-50:]  # keep latest 50 clips per user
+    await app.settings.set(K.DL_USER_HISTORY, data)
 
 
 # ---- Instagram Interactive Login (Username / Password + 2FA / Challenge OTP) ----

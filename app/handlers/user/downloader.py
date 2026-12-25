@@ -36,7 +36,7 @@ _CACHE: dict[str, dict[str, Any]] = {}  # token -> {"url": ..., "platform": ...,
 
 
 class DlCB(CallbackData, prefix="udl"):
-    """action: home | send_link | pick | plans | plan | buy | test"""
+    """action: home | send_link | pick | plans | plan | buy | test | history | share"""
 
     action: str
     tok: str = ""
@@ -48,7 +48,7 @@ class DlStates(StatesGroup):
     wait_link = State()
 
 
-def _home_kb(quota: dict[str, Any], *, test_enabled: bool, test_mb: int) -> InlineKeyboardMarkup:
+def _home_kb(quota: dict[str, Any], *, test_enabled: bool, test_mb: int, hist_count: int = 0) -> InlineKeyboardMarkup:
     kb = Kb()
     kb.row(green("🔗 ارسال لینک دانلود", DlCB(action="send_link")))
     if test_enabled and not quota.get("test_claimed") and test_mb > 0:
@@ -58,6 +58,7 @@ def _home_kb(quota: dict[str, Any], *, test_enabled: bool, test_mb: int) -> Inli
         )
     else:
         kb.row(blue("💳 خرید حجم دانلودر", DlCB(action="plans")))
+    kb.row(blue(f"🎬 دانلودهای من ({hist_count})", DlCB(action="history", id=0)))
     kb.back(MenuCB(action="home"))
     return kb.markup()
 
@@ -68,6 +69,7 @@ async def show_downloader_home(event: CallbackQuery | Message, app: App, user: U
             await event.answer("⛔️ بخش دانلودر در حال حاضر غیرفعال است.", show_alert=True)
         return
     quota = await dl_svc.get_user_quota(app, user.id)
+    hist = await dl_svc.get_history(app, user.id)
     test_enabled = bool(await app.settings.get(K.DL_TEST_ENABLED))
     test_mb = int(await app.settings.get(K.DL_TEST_MB) or 0)
     free_line = (
@@ -85,7 +87,7 @@ async def show_downloader_home(event: CallbackQuery | Message, app: App, user: U
     )
     if note:
         text = f"{note}\n\n{text}"
-    await render(event, app, text, _home_kb(quota, test_enabled=test_enabled, test_mb=test_mb))
+    await render(event, app, text, _home_kb(quota, test_enabled=test_enabled, test_mb=test_mb, hist_count=len(hist)))
 
 
 @router.callback_query(MenuCB.filter(F.action == "downloader"))
@@ -332,51 +334,138 @@ async def cb_pick_quality(call: CallbackQuery, callback_data: DlCB, app: App, bo
     await call.answer("⏳ در حال دانلود و آماده‌سازی فایل...")
     header = f"⏬ در حال دانلود <b>{esc(fit(info.title, 45))}</b> ({esc(fmt.label)})"
     status_msg = await bot.send_message(user.id, f"{header}\n{dl_svc.format_progress_bar(0, 0, fmt.est_mb)}")
-    media: dl_svc.DownloadedMedia | None = None
+    media_list: list[dl_svc.DownloadedMedia] = []
 
     async def _on_progress(pct: float, dl_mb: float, tot_mb: float, stage: str) -> None:
         with contextlib.suppress(Exception):
             await status_msg.edit_text(f"{header}\n{dl_svc.format_progress_bar(pct, dl_mb, tot_mb, stage)}")
 
     try:
-        media = await dl_svc.download_media(
+        media_list = await dl_svc.download_media_list(
             app, info.url, fmt.format_id, is_audio=fmt.is_audio, bitrate=fmt.bitrate, on_progress=_on_progress
         )
-        max_mb = int(await app.settings.get(K.DL_MAX_FILE_MB) or 50)
-        if media.size_mb > max_mb:
+        max_mb = min(dl_svc.TG_MAX_UPLOAD_MB, float(await app.settings.get(K.DL_MAX_FILE_MB) or 49))
+        oversized = [m for m in media_list if m.size_mb > max_mb]
+        if len(oversized) == len(media_list):
             await status_msg.edit_text(
-                f"⚠️ حجم فایل دانلودشده (<b>{media.size_mb:.1f} MB</b>) بیشتر از سقف مجاز تلگرام ({max_mb} MB) است. لطفاً کیفیت پایین‌تری انتخاب کنید."
+                f"⚠️ حجم فایل (<b>{media_list[0].size_mb:.1f} MB</b>) بیشتر از سقف ۵۰ مگابایت تلگرام است.\n"
+                "لطفاً کیفیت پایین‌تری (مثلاً 480p یا 720p) انتخاب کنید."
             )
             return
+
+        deliverable = [m for m in media_list if m.size_mb <= max_mb]
+        total_mb = round(sum(m.size_mb for m in deliverable), 2)
         if not use_free:
             quota = await dl_svc.get_user_quota(app, user.id)
-            if quota["remaining_mb"] < media.size_mb:
+            if quota["remaining_mb"] < total_mb:
                 await status_msg.edit_text(
-                    f"⚠️ حجم واقعی فایل (<b>{media.size_mb:.1f} MB</b>) بیشتر از حجم باقیمانده شما (<b>{quota['remaining_mb']:.1f} MB</b>) است."
+                    f"⚠️ حجم واقعی فایل‌ها (<b>{total_mb:.1f} MB</b>) بیشتر از حجم باقیمانده شما (<b>{quota['remaining_mb']:.1f} MB</b>) است."
                 )
                 return
 
-        inp = FSInputFile(media.path)
-        cap = f"📥 <b>{esc(media.title)}</b>\n📦 حجم: <b>{media.size_mb:.1f} MB</b>"
-        if media.media_type == "audio":
-            await bot.send_audio(user.id, inp, caption=cap[:1024])
-        elif media.media_type == "photo":
-            await bot.send_photo(user.id, inp, caption=cap[:1024])
-        else:
-            await bot.send_video(user.id, inp, caption=cap[:1024], supports_streaming=True)
+        sent_count = 0
+        for idx_m, m in enumerate(deliverable, 1):
+            inp = FSInputFile(m.path)
+            part = f" ({idx_m}/{len(deliverable)})" if len(deliverable) > 1 else ""
+            cap = f"📥 <b>{esc(m.title)}</b>{part}\n📦 حجم: <b>{m.size_mb:.1f} MB</b>"
+            if m.media_type == "audio":
+                sent = await bot.send_audio(user.id, inp, caption=cap[:1024])
+                fid = sent.audio.file_id if sent.audio else ""
+            elif m.media_type == "photo":
+                sent = await bot.send_photo(user.id, inp, caption=cap[:1024])
+                fid = sent.photo[-1].file_id if sent.photo else ""
+            else:
+                sent = await bot.send_video(user.id, inp, caption=cap[:1024], supports_streaming=True)
+                fid = sent.video.file_id if sent.video else ""
+            if fid:
+                await dl_svc.add_history(app, user.id, file_id=fid, media_type=m.media_type, title=m.title, size_mb=m.size_mb)
+            sent_count += 1
 
         if use_free:
             new_q = await dl_svc.consume_free_download(app, user.id)
             await status_msg.edit_text(
-                f"✅ ارسال شد! (از سهمیه دانلود رایگان کسر شد · باقیمانده: <b>{new_q['free_remaining']}</b> عدد)"
+                f"✅ {sent_count} فایل ارسال شد! (از سهمیه رایگان کسر شد · باقیمانده: <b>{new_q['free_remaining']}</b> عدد)"
             )
         else:
-            new_q = await dl_svc.consume_quota(app, user.id, media.size_mb)
+            new_q = await dl_svc.consume_quota(app, user.id, total_mb)
             await status_msg.edit_text(
-                f"✅ ارسال شد! ({media.size_mb:.1f} MB از حجم شما کسر شد · باقیمانده: <b>{dl_svc.fmt_mb(new_q['remaining_mb'])}</b>)"
+                f"✅ {sent_count} فایل ارسال شد! ({total_mb:.1f} MB کسر شد · باقیمانده: <b>{dl_svc.fmt_mb(new_q['remaining_mb'])}</b>)"
             )
     except Exception as exc:
+        err_txt = str(exc)
+        if "Entity Too Large" in err_txt:
+            err_txt = "حجم فایل از سقف مجاز ۵۰ مگابایت تلگرام بیشتر است؛ کیفیت پایین‌تری انتخاب کنید."
         with contextlib.suppress(Exception):
-            await status_msg.edit_text(f"❗️ خطا در دانلود فایل:\n<code>{esc(str(exc)[:180])}</code>")
+            await status_msg.edit_text(f"❗️ خطا در دانلود فایل:\n<code>{esc(err_txt[:180])}</code>")
     finally:
-        dl_svc.cleanup_media(media)
+        dl_svc.cleanup_media(media_list)
+
+
+# ---- User Downloaded Clips History Gallery (⏮ ⏭ + Share) ----
+
+
+def _history_markup(idx: int, total: int) -> InlineKeyboardMarkup:
+    kb = Kb()
+    if total > 1:
+        prev_idx = (idx - 1) % total
+        next_idx = (idx + 1) % total
+        kb.row(
+            blue("⏮", DlCB(action="history", id=prev_idx)),
+            blue(f"{idx + 1}/{total}", DlCB(action="history", id=idx)),
+            blue("⏭", DlCB(action="history", id=next_idx)),
+        )
+    kb.row(green("📤 ارسال برای اشتراک‌گذاری", DlCB(action="share", id=idx)))
+    kb.back(DlCB(action="home"))
+    return kb.markup()
+
+
+async def _send_history_item(bot: Bot, chat_id: int, item: dict[str, Any], caption: str, markup: InlineKeyboardMarkup | None) -> None:
+    fid = str(item.get("file_id") or "")
+    mtype = str(item.get("media_type") or "video")
+    if mtype == "audio":
+        await bot.send_audio(chat_id, fid, caption=caption[:1024], reply_markup=markup)
+    elif mtype == "photo":
+        await bot.send_photo(chat_id, fid, caption=caption[:1024], reply_markup=markup)
+    else:
+        await bot.send_video(chat_id, fid, caption=caption[:1024], supports_streaming=True, reply_markup=markup)
+
+
+@router.callback_query(DlCB.filter(F.action == "history"))
+async def cb_history(call: CallbackQuery, callback_data: DlCB, app: App, bot: Bot, user: User) -> None:
+    hist = await dl_svc.get_history(app, user.id)
+    if not hist:
+        await call.answer("📭 هنوز کلیپ یا فایلی دانلود نکرده‌اید.", show_alert=True)
+        return
+    # Latest first
+    ordered = list(reversed(hist))
+    total = len(ordered)
+    idx = max(0, min(int(callback_data.id or 0), total - 1))
+    item = ordered[idx]
+    await call.answer()
+    if isinstance(call.message, Message):
+        with contextlib.suppress(Exception):
+            await call.message.delete()
+    cap = (
+        f"🎬 <b>{esc(str(item.get('title') or 'Clip'))}</b>\n"
+        f"📦 حجم: <b>{float(item.get('size_mb') or 0):.1f} MB</b> · فایل <b>{idx + 1}</b> از <b>{total}</b>"
+    )
+    await _send_history_item(bot, user.id, item, cap, _history_markup(idx, total))
+
+
+@router.callback_query(DlCB.filter(F.action == "share"))
+async def cb_share_clip(call: CallbackQuery, callback_data: DlCB, app: App, bot: Bot, user: User) -> None:
+    hist = await dl_svc.get_history(app, user.id)
+    if not hist:
+        await call.answer("❗️ فایلی یافت نشد.", show_alert=True)
+        return
+    ordered = list(reversed(hist))
+    idx = max(0, min(int(callback_data.id or 0), len(ordered) - 1))
+    item = ordered[idx]
+    await call.answer("📤 کلیپ برای اشتراک‌گذاری ارسال شد!")
+    await _send_history_item(
+        bot,
+        user.id,
+        item,
+        f"📤 <b>{esc(str(item.get('title') or 'Clip'))}</b>\n<i>برای ارسال به دیگران، روی فلش Forward کنار فایل بزنید ↗️</i>",
+        None,
+    )
