@@ -308,10 +308,15 @@ def _sync_fetch_info(platform: str, url: str, ig_cookies: str = "") -> MediaInfo
                 continue
             ext = f.get("ext") or ""
             prev = seen_h.get(h)
-            # Prefer mp4 or combined audio+video, or larger known filesize
-            score = (10 if ext == "mp4" else 0) + (5 if f.get("acodec") != "none" else 0)
-            prev_score = ((10 if prev.get("ext") == "mp4" else 0) + (5 if prev.get("acodec") != "none" else 0)) if prev else -1
-            if prev is None or score > prev_score:
+            def _fmt_score(fmt: dict[str, Any] | None) -> int:
+                if not fmt:
+                    return -1
+                has_sz = 20 if (fmt.get("filesize") or fmt.get("filesize_approx")) else 0
+                is_mp4 = 10 if (fmt.get("ext") == "mp4") else 0
+                is_avc = 5 if "avc" in str(fmt.get("vcodec") or "").lower() else 0
+                has_aud = 2 if (fmt.get("acodec") not in (None, "none")) else 0
+                return has_sz + is_mp4 + is_avc + has_aud
+            if prev is None or _fmt_score(f) > _fmt_score(prev):
                 seen_h[h] = f
 
         has_ffmpeg = bool(shutil.which("ffmpeg"))
