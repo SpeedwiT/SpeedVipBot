@@ -21,6 +21,7 @@ from app.filters import IsPrivate
 from app.keyboards.common import MenuCB, insufficient_balance
 from app.keyboards.wallet import WalletCB
 from app.services import downloader as dl_svc
+from app.services import filehost
 from app.services.settings import K
 from app.services.wallet import InsufficientBalance, change_balance
 from app.texts import common
@@ -356,16 +357,7 @@ async def cb_pick_quality(call: CallbackQuery, callback_data: DlCB, app: App, bo
             app, info.url, fmt.format_id, is_audio=fmt.is_audio, bitrate=fmt.bitrate, on_progress=_on_progress
         )
         max_mb = min(dl_svc.TG_MAX_UPLOAD_MB, float(await app.settings.get(K.DL_MAX_FILE_MB) or 49))
-        oversized = [m for m in media_list if m.size_mb > max_mb]
-        if len(oversized) == len(media_list):
-            await status_msg.edit_text(
-                f"⚠️ حجم فایل (<b>{media_list[0].size_mb:.1f} MB</b>) بیشتر از سقف ۵۰ مگابایت تلگرام است.\n"
-                "لطفاً کیفیت پایین‌تری (مثلاً 480p یا 720p) انتخاب کنید."
-            )
-            return
-
-        deliverable = [m for m in media_list if m.size_mb <= max_mb]
-        total_mb = round(sum(m.size_mb for m in deliverable), 2)
+        total_mb = round(sum(m.size_mb for m in media_list), 2)
         if not use_free:
             quota = await dl_svc.get_user_quota(app, user.id)
             if quota["remaining_mb"] < total_mb:
@@ -374,12 +366,33 @@ async def cb_pick_quality(call: CallbackQuery, callback_data: DlCB, app: App, bo
                 )
                 return
 
+        from app.ui.buttons import button
+
         sent_count = 0
         tag = await _bot_tag(app, bot)
-        for idx_m, m in enumerate(deliverable, 1):
-            inp = FSInputFile(m.path)
-            part = f" ({idx_m}/{len(deliverable)})" if len(deliverable) > 1 else ""
+        for idx_m, m in enumerate(media_list, 1):
+            part = f" ({idx_m}/{len(media_list)})" if len(media_list) > 1 else ""
             cap = f"📥 <b>{esc(m.title)}</b>{part}\n📦 حجم: <b>{m.size_mb:.1f} MB</b>{tag}"
+            if m.size_mb > max_mb:
+                with contextlib.suppress(Exception):
+                    await status_msg.edit_text(
+                        f"☁️ حجم فایل (<b>{m.size_mb:.1f} MB</b>) بیش از ۵۰ مگابایت است؛ در حال ساخت لینک دانلود مستقیم..."
+                    )
+                dl_url, _ = await filehost.upload_bytes(app.http, m.path.name, m.path.read_bytes())
+                if not dl_url:
+                    await status_msg.edit_text(
+                        f"⚠️ حجم فایل (<b>{m.size_mb:.1f} MB</b>) بیشتر از سقف ۵۰ مگابایت تلگرام است و آپلود لینک ناموفق بود؛ کیفیت پایین‌تری انتخاب کنید."
+                    )
+                    return
+                await bot.send_message(
+                    user.id,
+                    f"🔗 <b>لینک دانلود مستقیم آماده شد!</b>\n\n{cap}",
+                    reply_markup=Kb().row(button(f"⬇️ دانلود مستقیم ({m.size_mb:.1f} MB)", url=dl_url)).markup(),
+                )
+                sent_count += 1
+                continue
+
+            inp = FSInputFile(m.path)
             if m.media_type == "audio":
                 sent = await bot.send_audio(user.id, inp, caption=cap[:1024])
                 fid = sent.audio.file_id if sent.audio else ""
