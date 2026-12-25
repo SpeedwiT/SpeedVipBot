@@ -12,7 +12,7 @@ from aiogram.filters import StateFilter
 from aiogram.filters.callback_data import CallbackData
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardMarkup, InputMediaPhoto, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.context import App
@@ -240,8 +240,26 @@ async def cb_buy_plan(
     await show_downloader_home(call, app, user, note)
 
 
+def _ig_slide_view(info: dl_svc.MediaInfo, tok: str, idx: int) -> tuple[str | None, str, InlineKeyboardMarkup]:
+    total = len(info.slides)
+    idx = idx % total
+    slide = info.slides[idx]
+    kind_lbl = "🎬 ویدیو" if slide["media_type"] == "video" else "🖼 تصویر"
+    kb = Kb()
+    kb.row(
+        blue("⏮ قبلی", DlCB(action="ig_nav", tok=tok, id=(idx - 1) % total)),
+        blue(f"{idx + 1} / {total}", DlCB(action="noop")),
+        blue("⏭ بعدی", DlCB(action="ig_nav", tok=tok, id=(idx + 1) % total)),
+    )
+    kb.row(green("📥 دانلود همین اسلاید", DlCB(action="ig_one", tok=tok, id=idx)))
+    kb.row(blue(f"📦 دانلود همه ({total} فایل)", DlCB(action="pick", tok=tok, key="ig_best")))
+    kb.back(DlCB(action="home"))
+    cap = f"<b>{esc(fit(info.title, 100))}</b>\n\n📸 اسلاید <b>{idx + 1}</b> از <b>{total}</b> ({kind_lbl})"
+    return (slide.get("thumb") or info.thumbnail), cap, kb.markup()
+
+
 async def _present_media_options(message: Message, app: App, platform: str, url: str) -> None:
-    wait_msg = await message.answer("⏳ در حال بررسی لینک و دریافت کیفیت‌ها...")
+    wait_msg = await message.answer("⏳ در حال بررسی لینک و دریافت اطلاعات...")
     try:
         info = await dl_svc.fetch_info(app, platform, url)
     except Exception as exc:
@@ -254,6 +272,20 @@ async def _present_media_options(message: Message, app: App, platform: str, url:
     if len(_CACHE) > 200:
         _CACHE.pop(next(iter(_CACHE)))
 
+    with contextlib.suppress(Exception):
+        await wait_msg.delete()
+
+    if platform == "instagram" and len(info.slides) > 1:
+        photo_url, caption, markup = _ig_slide_view(info, tok, 0)
+        if photo_url:
+            try:
+                await message.answer_photo(photo_url, caption=caption[:1024], reply_markup=markup)
+                return
+            except Exception:
+                pass
+        await message.answer(caption, reply_markup=markup)
+        return
+
     kb = Kb()
     video_fmts = [f for f in info.formats if not f.is_audio]
     audio_fmts = [f for f in info.formats if f.is_audio]
@@ -264,10 +296,10 @@ async def _present_media_options(message: Message, app: App, platform: str, url:
     kb.back(DlCB(action="home"))
 
     dur_line = f"\nزمان: {dl_svc.fmt_duration_fa(info.duration_sec)}" if info.duration_sec else ""
-    caption = f"<b>{esc(info.title)}</b>{dur_line}\n\nکدوم کیفیت رو میخوای؟ روش کلیک کن👇"
-
-    with contextlib.suppress(Exception):
-        await wait_msg.delete()
+    if platform == "instagram":
+        caption = f"<b>{esc(fit(info.title, 100))}</b>{dur_line}\n\nپست اینستاگرام آماده دانلود است 👇"
+    else:
+        caption = f"<b>{esc(fit(info.title, 100))}</b>{dur_line}\n\nکدوم کیفیت رو میخوای؟ روش کلیک کن👇"
 
     if info.thumbnail:
         try:
@@ -303,6 +335,55 @@ async def msg_auto_link(message: Message, app: App) -> None:
     await _present_media_options(message, app, found[0], found[1])
 
 
+@router.callback_query(DlCB.filter(F.action == "noop"))
+async def cb_noop(call: CallbackQuery) -> None:
+    await call.answer()
+
+
+@router.callback_query(DlCB.filter(F.action == "ig_nav"))
+async def cb_ig_nav(call: CallbackQuery, callback_data: DlCB) -> None:
+    cached = _CACHE.get(callback_data.tok)
+    if not cached:
+        await call.answer("❗️ زمان این لینک منقضی شده است؛ دوباره ارسال کنید.", show_alert=True)
+        return
+    info: dl_svc.MediaInfo = cached["info"]
+    if not info.slides:
+        await call.answer()
+        return
+    await call.answer()
+    photo_url, cap, markup = _ig_slide_view(info, callback_data.tok, int(callback_data.id or 0))
+    if isinstance(call.message, Message):
+        if photo_url:
+            try:
+                await call.message.edit_media(InputMediaPhoto(media=photo_url, caption=cap[:1024]), reply_markup=markup)
+                return
+            except Exception:
+                pass
+        with contextlib.suppress(Exception):
+            await call.message.edit_caption(caption=cap[:1024], reply_markup=markup)
+
+
+@router.callback_query(DlCB.filter(F.action == "ig_one"))
+async def cb_ig_one(call: CallbackQuery, callback_data: DlCB, app: App, bot: Bot, user: User) -> None:
+    cached = _CACHE.get(callback_data.tok)
+    if not cached:
+        await call.answer("❗️ زمان این لینک منقضی شده است؛ دوباره ارسال کنید.", show_alert=True)
+        return
+    info: dl_svc.MediaInfo = cached["info"]
+    if not info.slides:
+        await call.answer("❗️ اسلاید پیدا نشد.", show_alert=True)
+        return
+    idx = int(callback_data.id or 0) % len(info.slides)
+    slide = info.slides[idx]
+    fmt = dl_svc.FormatOption(
+        key="ig_one",
+        label=f"اسلاید {idx + 1} از {len(info.slides)}",
+        format_id="ig_slides",
+        est_mb=1.5,
+    )
+    await _execute_user_download(call, app, bot, user, info, fmt, ig_slides=[slide])
+
+
 @router.callback_query(DlCB.filter(F.action == "pick"))
 async def cb_pick_quality(call: CallbackQuery, callback_data: DlCB, app: App, bot: Bot, user: User) -> None:
     if not await app.settings.get(K.DL_ENABLED):
@@ -317,6 +398,20 @@ async def cb_pick_quality(call: CallbackQuery, callback_data: DlCB, app: App, bo
     if fmt is None:
         await call.answer("❗️ کیفیت مورد نظر پیدا نشد.", show_alert=True)
         return
+    slides_arg = info.slides if (fmt.format_id == "ig_slides" and info.slides) else None
+    await _execute_user_download(call, app, bot, user, info, fmt, ig_slides=slides_arg)
+
+
+async def _execute_user_download(
+    call: CallbackQuery,
+    app: App,
+    bot: Bot,
+    user: User,
+    info: dl_svc.MediaInfo,
+    fmt: dl_svc.FormatOption,
+    *,
+    ig_slides: list[dict[str, Any]] | None = None,
+) -> None:
 
     quota = await dl_svc.get_user_quota(app, user.id)
     use_free = bool(quota.get("free_enabled") and quota.get("free_remaining", 0) > 0)
@@ -354,7 +449,7 @@ async def cb_pick_quality(call: CallbackQuery, callback_data: DlCB, app: App, bo
 
     try:
         media_list = await dl_svc.download_media_list(
-            app, info.url, fmt.format_id, is_audio=fmt.is_audio, bitrate=fmt.bitrate, on_progress=_on_progress
+            app, info.url, fmt.format_id, is_audio=fmt.is_audio, bitrate=fmt.bitrate, on_progress=_on_progress, ig_slides=ig_slides
         )
         max_mb = min(dl_svc.TG_MAX_UPLOAD_MB, float(await app.settings.get(K.DL_MAX_FILE_MB) or 49))
         total_mb = round(sum(m.size_mb for m in media_list), 2)

@@ -11,7 +11,7 @@ from aiogram import Bot, F, Router
 from aiogram.filters.callback_data import CallbackData
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, FSInputFile, Message
+from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardMarkup, InputMediaPhoto, Message
 
 from app.core.context import App
 from app.filters import IsAdmin, IsPrivate
@@ -129,6 +129,24 @@ async def cb_dl_start(call: CallbackQuery, state: FSMContext, app: App) -> None:
     )
 
 
+def _admin_ig_slide_view(info: dl_svc.MediaInfo, tok: str, idx: int) -> tuple[str | None, str, InlineKeyboardMarkup]:
+    total = len(info.slides)
+    idx = idx % total
+    slide = info.slides[idx]
+    kind_lbl = "🎬 ویدیو" if slide["media_type"] == "video" else "🖼 تصویر"
+    kb = Kb()
+    kb.row(
+        blue("⏮ قبلی", AdlCB(action="ig_nav", tok=tok, id=(idx - 1) % total)),
+        blue(f"{idx + 1} / {total}", AdlCB(action="noop")),
+        blue("⏭ بعدی", AdlCB(action="ig_nav", tok=tok, id=(idx + 1) % total)),
+    )
+    kb.row(green("📥 دانلود همین اسلاید", AdlCB(action="ig_one", tok=tok, id=idx)))
+    kb.row(blue(f"📦 دانلود همه ({total} فایل)", AdlCB(action="dl_pick", tok=tok, arg="ig_best")))
+    kb.back(AdlCB(action="home"))
+    cap = f"<b>{esc(fit(info.title, 100))}</b>\n\n📸 اسلاید <b>{idx + 1}</b> از <b>{total}</b> ({kind_lbl})"
+    return (slide.get("thumb") or info.thumbnail), cap, kb.markup()
+
+
 @router.message(AdlStates.dl_link, F.text)
 async def msg_admin_dl_link(message: Message, state: FSMContext, app: App) -> None:
     found = dl_svc.extract_supported_url(message.text)
@@ -136,7 +154,7 @@ async def msg_admin_dl_link(message: Message, state: FSMContext, app: App) -> No
         await render(message, app, "❗️ لینک معتبر یوتیوب یا اینستاگرام ارسال کنید:", Kb().cancel(AdlCB(action="home")).markup())
         return
     await state.clear()
-    wait_msg = await message.answer("⏳ در حال دریافت کیفیت‌ها...")
+    wait_msg = await message.answer("⏳ در حال دریافت اطلاعات...")
     try:
         info = await dl_svc.fetch_info(app, found[0], found[1])
     except Exception as exc:
@@ -145,6 +163,20 @@ async def msg_admin_dl_link(message: Message, state: FSMContext, app: App) -> No
         return
     tok = secrets.token_hex(5)
     _ADMIN_CACHE[tok] = info
+    with contextlib.suppress(Exception):
+        await wait_msg.delete()
+
+    if found[0] == "instagram" and len(info.slides) > 1:
+        photo_url, cap, markup = _admin_ig_slide_view(info, tok, 0)
+        if photo_url:
+            try:
+                await message.answer_photo(photo_url, caption=cap[:1024], reply_markup=markup)
+                return
+            except Exception:
+                pass
+        await message.answer(cap, reply_markup=markup)
+        return
+
     kb = Kb()
     v_fmts = [f for f in info.formats if not f.is_audio]
     a_fmts = [f for f in info.formats if f.is_audio]
@@ -154,9 +186,10 @@ async def msg_admin_dl_link(message: Message, state: FSMContext, app: App) -> No
         kb.row(*[blue(f.label, AdlCB(action="dl_pick", tok=tok, arg=f.key)) for f in a_fmts[:2]])
     kb.back(AdlCB(action="home"))
     dur = f"\nزمان: {dl_svc.fmt_duration_fa(info.duration_sec)}" if info.duration_sec else ""
-    cap = f"<b>{esc(info.title)}</b>{dur}\n\nکدوم کیفیت رو میخوای؟ روش کلیک کن👇"
-    with contextlib.suppress(Exception):
-        await wait_msg.delete()
+    if found[0] == "instagram":
+        cap = f"<b>{esc(fit(info.title, 100))}</b>{dur}\n\nپست اینستاگرام آماده دانلود است 👇"
+    else:
+        cap = f"<b>{esc(fit(info.title, 100))}</b>{dur}\n\nکدوم کیفیت رو میخوای؟ روش کلیک کن👇"
     if info.thumbnail:
         try:
             await message.answer_photo(info.thumbnail, caption=cap[:1024], reply_markup=kb.markup())
@@ -164,6 +197,53 @@ async def msg_admin_dl_link(message: Message, state: FSMContext, app: App) -> No
         except Exception:
             pass
     await message.answer(cap, reply_markup=kb.markup())
+
+
+@router.callback_query(AdlCB.filter(F.action == "noop"))
+async def cb_admin_noop(call: CallbackQuery) -> None:
+    await call.answer()
+
+
+@router.callback_query(AdlCB.filter(F.action == "ig_nav"))
+async def cb_admin_ig_nav(call: CallbackQuery, callback_data: AdlCB) -> None:
+    info = _ADMIN_CACHE.get(callback_data.tok)
+    if info is None:
+        await call.answer("❗️ لینک منقضی شده؛ دوباره ارسال کنید.", show_alert=True)
+        return
+    if not info.slides:
+        await call.answer()
+        return
+    await call.answer()
+    photo_url, cap, markup = _admin_ig_slide_view(info, callback_data.tok, int(callback_data.id or 0))
+    if isinstance(call.message, Message):
+        if photo_url:
+            try:
+                await call.message.edit_media(InputMediaPhoto(media=photo_url, caption=cap[:1024]), reply_markup=markup)
+                return
+            except Exception:
+                pass
+        with contextlib.suppress(Exception):
+            await call.message.edit_caption(caption=cap[:1024], reply_markup=markup)
+
+
+@router.callback_query(AdlCB.filter(F.action == "ig_one"))
+async def cb_admin_ig_one(call: CallbackQuery, callback_data: AdlCB, app: App, bot: Bot) -> None:
+    info = _ADMIN_CACHE.get(callback_data.tok)
+    if info is None:
+        await call.answer("❗️ لینک منقضی شده؛ دوباره ارسال کنید.", show_alert=True)
+        return
+    if not info.slides:
+        await call.answer("❗️ اسلاید پیدا نشد.", show_alert=True)
+        return
+    idx = int(callback_data.id or 0) % len(info.slides)
+    slide = info.slides[idx]
+    fmt = dl_svc.FormatOption(
+        key="ig_one",
+        label=f"اسلاید {idx + 1} از {len(info.slides)}",
+        format_id="ig_slides",
+        est_mb=1.5,
+    )
+    await _admin_execute_download(call, app, bot, info, fmt, ig_slides=[slide])
 
 
 @router.callback_query(AdlCB.filter(F.action == "dl_pick"))
@@ -176,6 +256,19 @@ async def cb_admin_dl_pick(call: CallbackQuery, callback_data: AdlCB, app: App, 
     if fmt is None:
         await call.answer("❗️ کیفیت پیدا نشد.", show_alert=True)
         return
+    slides_arg = info.slides if (fmt.format_id == "ig_slides" and info.slides) else None
+    await _admin_execute_download(call, app, bot, info, fmt, ig_slides=slides_arg)
+
+
+async def _admin_execute_download(
+    call: CallbackQuery,
+    app: App,
+    bot: Bot,
+    info: dl_svc.MediaInfo,
+    fmt: dl_svc.FormatOption,
+    *,
+    ig_slides: list[dict] | None = None,
+) -> None:
     await call.answer("⏳ در حال دانلود...")
     uid = call.from_user.id
     header = f"⏬ در حال دانلود <b>{esc(fit(info.title, 45))}</b> ({esc(fmt.label)})"
@@ -188,7 +281,7 @@ async def cb_admin_dl_pick(call: CallbackQuery, callback_data: AdlCB, app: App, 
 
     try:
         media_list = await dl_svc.download_media_list(
-            app, info.url, fmt.format_id, is_audio=fmt.is_audio, bitrate=fmt.bitrate, on_progress=_on_progress
+            app, info.url, fmt.format_id, is_audio=fmt.is_audio, bitrate=fmt.bitrate, on_progress=_on_progress, ig_slides=ig_slides
         )
         uname = str(await app.settings.get(K.BOT_USERNAME) or "").strip().lstrip("@")
         tag = f"\n🤖 @{uname}" if uname else ""

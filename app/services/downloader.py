@@ -49,6 +49,7 @@ class MediaInfo:
     duration_sec: int
     thumbnail: str | None = None
     formats: list[FormatOption] = field(default_factory=list)
+    slides: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -306,19 +307,18 @@ def _extract_ig_slides(url: str, ig_cookies: str = "") -> tuple[str, str | None,
         seen_ids.add(pid)
         vids = pm.get("video_versions") or []
         cands = (pm.get("image_versions2") or {}).get("candidates") or []
+        best_i = max(cands, key=lambda c: int(c.get("width") or 0) * int(c.get("height") or 0)) if cands else None
+        thumb_url = (best_i or {}).get("url") or pm.get("display_url") or pm.get("display_uri")
         if vids:
             best_v = max(vids, key=lambda v: int(v.get("width") or 0) * int(v.get("height") or 0))
             if best_v.get("url"):
-                slides.append({"url": best_v["url"], "media_type": "video", "ext": "mp4"})
+                slides.append({"url": best_v["url"], "media_type": "video", "ext": "mp4", "thumb": thumb_url})
                 continue
-        if cands:
-            best_i = max(cands, key=lambda c: int(c.get("width") or 0) * int(c.get("height") or 0))
-            if best_i.get("url"):
-                slides.append({"url": best_i["url"], "media_type": "photo", "ext": "jpg"})
-                continue
-        fallback_img = pm.get("display_url") or pm.get("display_uri")
-        if fallback_img:
-            slides.append({"url": str(fallback_img), "media_type": "photo", "ext": "jpg"})
+        if best_i and best_i.get("url"):
+            slides.append({"url": best_i["url"], "media_type": "photo", "ext": "jpg", "thumb": best_i["url"]})
+            continue
+        if thumb_url:
+            slides.append({"url": str(thumb_url), "media_type": "photo", "ext": "jpg", "thumb": str(thumb_url)})
 
     title = str(info.get("title") or "Instagram Media")[:140]
     thumb = info.get("thumbnail") or next((s["url"] for s in slides if s["media_type"] == "photo"), None)
@@ -357,9 +357,9 @@ def _sync_fetch_info(platform: str, url: str, ig_cookies: str = "") -> MediaInfo
             raise RuntimeError("No media found in Instagram post")
         est = round(len(slides) * 1.5, 1)
         label = (
-            f"📥 دانلود همه اسلایدها ({len(slides)} فایل · ~{est:.1f}MB)"
+            f"📦 دانلود همه ({len(slides)} فایل)"
             if len(slides) > 1
-            else f"📥 دانلود تصویر (~{est:.1f}MB)"
+            else "📥 دانلود تصویر"
         )
         return MediaInfo(
             platform=platform,
@@ -368,6 +368,7 @@ def _sync_fetch_info(platform: str, url: str, ig_cookies: str = "") -> MediaInfo
             duration_sec=0,
             thumbnail=thumb,
             formats=[FormatOption(key="ig_best", label=label, format_id="ig_slides", est_mb=est)],
+            slides=slides,
         )
 
     entries = [e for e in (info.get("entries") or []) if e] if isinstance(info, dict) else []
@@ -380,6 +381,7 @@ def _sync_fetch_info(platform: str, url: str, ig_cookies: str = "") -> MediaInfo
     thumb = info.get("thumbnail") or (entries[0].get("thumbnail") if entries else None)
     formats_out: list[FormatOption] = []
 
+    ig_slides_out: list[dict[str, Any]] = []
     if platform == "youtube":
         raw_fmts = info.get("formats") or []
         best_audio = None
@@ -440,21 +442,25 @@ def _sync_fetch_info(platform: str, url: str, ig_cookies: str = "") -> MediaInfo
         formats_out.append(FormatOption(key="a320", label=f"🎵 320K · {mb_320:.0f}MB", format_id="bestaudio/best", est_mb=mb_320, is_audio=True, bitrate=320))
     else:
         if entries and len(entries) > 1:
+            _, _, ig_slides_out = _extract_ig_slides(url, ig_cookies)
+            n_files = len(ig_slides_out) if ig_slides_out else len(entries)
             est = sum(_estimate_size_mb(e, int(e.get("duration") or 0)) or 3.0 for e in entries)
             formats_out.append(
                 FormatOption(
                     key="ig_best",
-                    label=f"📥 دانلود همه اسلایدها ({len(entries)} فایل · ~{est:.1f}MB)",
-                    format_id="best",
+                    label=f"📦 دانلود همه ({n_files} فایل)",
+                    format_id="ig_slides" if ig_slides_out else "best",
                     est_mb=est,
                 )
             )
         else:
             target = entries[0] if entries else info
             est = _estimate_size_mb(target, duration) or 5.0
-            formats_out.append(FormatOption(key="ig_best", label=f"📥 دانلود با بهترین کیفیت ({est:.1f}MB)", format_id="best", est_mb=est))
+            formats_out.append(FormatOption(key="ig_best", label="📥 دانلود با بهترین کیفیت", format_id="best", est_mb=est))
 
-    return MediaInfo(platform=platform, url=url, title=title, duration_sec=duration, thumbnail=thumb, formats=formats_out)
+    return MediaInfo(
+        platform=platform, url=url, title=title, duration_sec=duration, thumbnail=thumb, formats=formats_out, slides=ig_slides_out
+    )
 
 
 async def fetch_info(app: App, platform: str, url: str) -> MediaInfo:
@@ -499,6 +505,7 @@ def _sync_download_list(
     loop: asyncio.AbstractEventLoop | None = None,
     on_progress: Callable[[float, float, float, str], Awaitable[None]] | None = None,
     ig_cookies: str = "",
+    ig_slides: list[dict[str, Any]] | None = None,
 ) -> list[DownloadedMedia]:
     import yt_dlp
 
@@ -550,7 +557,11 @@ def _sync_download_list(
             opts["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": str(bitrate or 192)}]
 
     if format_id == "ig_slides" and is_ig:
-        title, _, slides = _extract_ig_slides(url, ig_cookies)
+        if ig_slides:
+            title = "Instagram Media"
+            slides = ig_slides
+        else:
+            title, _, slides = _extract_ig_slides(url, ig_cookies)
         if not slides:
             shutil.rmtree(tmp_dir, ignore_errors=True)
             raise RuntimeError("No media found in Instagram post")
@@ -583,13 +594,14 @@ def _sync_download_list(
                     url, "ig_slides", is_audio=False, bitrate=bitrate, loop=loop, on_progress=on_progress, ig_cookies=ig_cookies
                 )
             if "403" in str(exc) and not is_ig:
-                # Retry YouTube with mobile player clients AND height-based format (old web format_id fails on mobile clients)
+                # Retry YouTube with native android_vr client (must drop desktop Chrome UA so GVS doesn't 403)
                 for part_f in tmp_dir.glob("*"):
                     with contextlib.suppress(OSError):
                         part_f.unlink()
                 h_match = re.search(r"height<=(\d+)", str(format_id or ""))
                 h_val = h_match.group(1) if h_match else "1080"
-                opts["extractor_args"] = {"youtube": {"player_client": ["android_vr", "ios"]}}
+                opts.pop("http_headers", None)
+                opts["extractor_args"] = {"youtube": {"player_client": ["android_vr"]}}
                 if not is_audio:
                     opts["format"] = f"bestvideo[height<={h_val}]+bestaudio/best[height<={h_val}]/best"
                 with yt_dlp.YoutubeDL(opts) as ydl:
@@ -617,11 +629,20 @@ async def download_media_list(
     is_audio: bool = False,
     bitrate: int = 192,
     on_progress: Callable[[float, float, float, str], Awaitable[None]] | None = None,
+    ig_slides: list[dict[str, Any]] | None = None,
 ) -> list[DownloadedMedia]:
     loop = asyncio.get_running_loop()
     ig_cookies = str(await app.settings.get(K.DL_IG_COOKIES) or "") if "instagram.com" in url.lower() else ""
     return await asyncio.to_thread(
-        _sync_download_list, url, format_id, is_audio=is_audio, bitrate=bitrate, loop=loop, on_progress=on_progress, ig_cookies=ig_cookies
+        _sync_download_list,
+        url,
+        format_id,
+        is_audio=is_audio,
+        bitrate=bitrate,
+        loop=loop,
+        on_progress=on_progress,
+        ig_cookies=ig_cookies,
+        ig_slides=ig_slides,
     )
 
 
