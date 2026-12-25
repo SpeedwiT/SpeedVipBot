@@ -707,7 +707,7 @@ def _remaining_days(expires_at: datetime | None) -> int | None:
 
 
 @router.get("/vpn/plans")
-async def vpn_plans(user: User = Depends(current_user),
+async def vpn_plans(user: User | None = Depends(optional_user),
                     session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
     rows = (
         await session.execute(
@@ -718,7 +718,7 @@ async def vpn_plans(user: User = Depends(current_user),
         )
     ).all()
     plans = [_plan_json(product, category) for product, category in rows]
-    return {"plans": plans, "subscription": await _subscription_payload(session, user.id)}
+    return {"plans": plans, "subscription": (await _subscription_payload(session, user.id)) if user else None}
 
 
 async def _subscription_payload(session: AsyncSession, user_id: int) -> dict[str, Any] | None:
@@ -922,14 +922,14 @@ async def vpn_renew(payload: dict[str, Any], user: User = Depends(current_user),
 # =====================================================================================
 
 @router.get("/wallet")
-async def wallet_get(user: User = Depends(current_user),
+async def wallet_get(user: User | None = Depends(optional_user),
                      session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
     rows = (
         await session.execute(
             select(WalletTransaction).where(WalletTransaction.user_id == user.id)
             .order_by(WalletTransaction.id.desc()).limit(50)
         )
-    ).scalars().all()
+    ).scalars().all() if user else []
     app = get_app()
     methods = await web_gateways.methods(session)
     coins = await web_gateways.coins() if "nowpayments" in methods else []
@@ -944,10 +944,12 @@ async def wallet_get(user: User = Depends(current_user),
                 Invoice.user_id == user.id, Invoice.status.in_(
                     [InvoiceStatus.PENDING.value, InvoiceStatus.REVIEW.value]))
         ) or 0
-    )
+    ) if user else 0
+    bal = user.balance if user else 0
     return {
-        "balance": user.balance,
-        "balance_label": f"{user.balance:,} تومان",
+        "balance": bal,
+        "balance_label": f"{bal:,} تومان",
+        "requires_login": user is None,
         "transactions": [_tx_json(t) for t in rows],
         "methods": methods,
         "coins": coins,
@@ -1372,7 +1374,7 @@ async def classifieds_favorite(ad_id: int, payload: dict[str, Any], user: User =
 @router.get("/hotels")
 async def hotels_list(city: str = "", check_in: str = "", check_out: str = "", guests: int = 0,
                        kind: str = "",
-                       user: User = Depends(current_user),
+                       user: User | None = Depends(optional_user),
                        session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
     conditions = [StayListing.status == "active"]
     if city:
@@ -1558,7 +1560,7 @@ FOREX_SYMBOLS = {"EUR": "یورو", "AED": "درهم امارات", "TRY": "لی
 
 
 @router.get("/rates")
-async def rates(user: User = Depends(current_user)) -> dict[str, Any]:
+async def rates(user: User | None = Depends(optional_user)) -> dict[str, Any]:
     """Live market rates: the dollar rate, crypto, gold and forex — all in Toman."""
     app = get_app()
     usd_rate = int(await app.settings.get(K.USD_RATE) or 0)
