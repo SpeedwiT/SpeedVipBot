@@ -261,6 +261,70 @@ def _yt_opts_base() -> dict[str, Any]:
     }
 
 
+def _extract_ig_slides(url: str, ig_cookies: str = "") -> tuple[str, str | None, list[dict[str, Any]]]:
+    """Extract all photo & video slide URLs from an Instagram post/carousel via yt-dlp's InstagramIE."""
+    import yt_dlp
+    from yt_dlp.extractor.instagram import InstagramIE
+
+    cookiefile = _write_ig_cookiefile(ig_cookies)
+    opts: dict[str, Any] = {
+        **_yt_opts_base(),
+        "skip_download": True,
+        "noplaylist": False,
+        "ignoreerrors": True,
+    }
+    if cookiefile:
+        opts["cookiefile"] = cookiefile
+
+    captured: list[dict[str, Any]] = []
+    orig = InstagramIE._extract_product_media
+
+    def _spy(self_ie: Any, pm: dict[str, Any]) -> Any:
+        if isinstance(pm, dict):
+            captured.append(pm)
+        return orig(self_ie, pm)
+
+    InstagramIE._extract_product_media = _spy  # type: ignore[method-assign]
+    info: dict[str, Any] = {}
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            res = ydl.extract_info(url, download=False)
+            if isinstance(res, dict):
+                info = res
+    finally:
+        InstagramIE._extract_product_media = orig  # type: ignore[method-assign]
+        if cookiefile:
+            with contextlib.suppress(OSError):
+                os.unlink(cookiefile)
+
+    slides: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for pm in captured:
+        pid = str(pm.get("pk") or pm.get("id") or pm.get("code") or len(slides))
+        if pid in seen_ids:
+            continue
+        seen_ids.add(pid)
+        vids = pm.get("video_versions") or []
+        cands = (pm.get("image_versions2") or {}).get("candidates") or []
+        if vids:
+            best_v = max(vids, key=lambda v: int(v.get("width") or 0) * int(v.get("height") or 0))
+            if best_v.get("url"):
+                slides.append({"url": best_v["url"], "media_type": "video", "ext": "mp4"})
+                continue
+        if cands:
+            best_i = max(cands, key=lambda c: int(c.get("width") or 0) * int(c.get("height") or 0))
+            if best_i.get("url"):
+                slides.append({"url": best_i["url"], "media_type": "photo", "ext": "jpg"})
+                continue
+        fallback_img = pm.get("display_url") or pm.get("display_uri")
+        if fallback_img:
+            slides.append({"url": str(fallback_img), "media_type": "photo", "ext": "jpg"})
+
+    title = str(info.get("title") or "Instagram Media")[:140]
+    thumb = info.get("thumbnail") or next((s["url"] for s in slides if s["media_type"] == "photo"), None)
+    return title, thumb, slides
+
+
 def _sync_fetch_info(platform: str, url: str, ig_cookies: str = "") -> MediaInfo:
     import yt_dlp
 
@@ -272,13 +336,39 @@ def _sync_fetch_info(platform: str, url: str, ig_cookies: str = "") -> MediaInfo
     }
     if cookiefile:
         opts["cookiefile"] = cookiefile
+    info: dict[str, Any] = {}
+    ig_photo_fallback = False
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+            info = ydl.extract_info(url, download=False) or {}
+    except Exception as exc:
+        if platform == "instagram" and "No video formats found" in str(exc):
+            ig_photo_fallback = True
+        else:
+            raise
     finally:
         if cookiefile:
             with contextlib.suppress(OSError):
                 os.unlink(cookiefile)
+
+    if ig_photo_fallback:
+        title, thumb, slides = _extract_ig_slides(url, ig_cookies)
+        if not slides:
+            raise RuntimeError("No media found in Instagram post")
+        est = round(len(slides) * 1.5, 1)
+        label = (
+            f"📥 دانلود همه اسلایدها ({len(slides)} فایل · ~{est:.1f}MB)"
+            if len(slides) > 1
+            else f"📥 دانلود تصویر (~{est:.1f}MB)"
+        )
+        return MediaInfo(
+            platform=platform,
+            url=url,
+            title=title,
+            duration_sec=0,
+            thumbnail=thumb,
+            formats=[FormatOption(key="ig_best", label=label, format_id="ig_slides", est_mb=est)],
+        )
 
     entries = [e for e in (info.get("entries") or []) if e] if isinstance(info, dict) else []
     if entries and platform == "youtube":
@@ -459,11 +549,39 @@ def _sync_download_list(
         if has_ffmpeg:
             opts["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": str(bitrate or 192)}]
 
+    if format_id == "ig_slides" and is_ig:
+        title, _, slides = _extract_ig_slides(url, ig_cookies)
+        if not slides:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            raise RuntimeError("No media found in Instagram post")
+        import urllib.request
+        total_slides = len(slides)
+        for idx_s, s in enumerate(slides, 1):
+            out_path = tmp_dir / f"{idx_s:02d}_ig.{s['ext']}"
+            req = urllib.request.Request(
+                s["url"],
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"},
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp, open(out_path, "wb") as fp:
+                fp.write(resp.read())
+            if on_progress is not None and loop is not None:
+                pct = idx_s / total_slides * 100.0
+                loop.call_soon_threadsafe(
+                    lambda p=pct: asyncio.create_task(on_progress(p, 0.0, 0.0, "downloading"))
+                )
+        files = sorted((p for p in tmp_dir.iterdir() if p.is_file()), key=lambda p: p.name)
+        return [_classify_path(p, is_audio=False, title=title[:120], tmp_dir=tmp_dir) for p in files]
+
     try:
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(url, download=True)
         except Exception as exc:
+            if is_ig and "No video formats found" in str(exc):
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+                return _sync_download_list(
+                    url, "ig_slides", is_audio=False, bitrate=bitrate, loop=loop, on_progress=on_progress, ig_cookies=ig_cookies
+                )
             if "403" in str(exc) and not is_ig:
                 # Retry YouTube with mobile player clients AND height-based format (old web format_id fails on mobile clients)
                 for part_f in tmp_dir.glob("*"):
