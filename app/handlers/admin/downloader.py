@@ -208,8 +208,11 @@ async def cb_admin_dl_pick(call: CallbackQuery, callback_data: AdlCB, app: App, 
                     return
                 await bot.send_message(
                     uid,
-                    f"🔗 <b>لینک دانلود مستقیم آماده شد!</b>\n\n{cap}",
-                    reply_markup=Kb().row(button(f"⬇️ دانلود مستقیم ({m.size_mb:.1f} MB)", url=dl_url)).markup(),
+                    f"🔗 <b>لینک دانلود و تماشای آنلاین آماده شد!</b>\n\n{cap}",
+                    reply_markup=Kb().row(
+                        button("▶️ تماشای آنلاین", web_app=dl_url),
+                        button(f"⬇️ دانلود ({m.size_mb:.1f} MB)", url=dl_url),
+                    ).markup(),
                 )
                 continue
             inp = FSInputFile(m.path)

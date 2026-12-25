@@ -386,8 +386,11 @@ async def cb_pick_quality(call: CallbackQuery, callback_data: DlCB, app: App, bo
                     return
                 await bot.send_message(
                     user.id,
-                    f"🔗 <b>لینک دانلود مستقیم آماده شد!</b>\n\n{cap}",
-                    reply_markup=Kb().row(button(f"⬇️ دانلود مستقیم ({m.size_mb:.1f} MB)", url=dl_url)).markup(),
+                    f"🔗 <b>لینک دانلود و تماشای آنلاین آماده شد!</b>\n\n{cap}",
+                    reply_markup=Kb().row(
+                        button("▶️ تماشای آنلاین", web_app=dl_url),
+                        button(f"⬇️ دانلود ({m.size_mb:.1f} MB)", url=dl_url),
+                    ).markup(),
                 )
                 sent_count += 1
                 continue
@@ -538,6 +541,9 @@ async def cb_to_link(call: CallbackQuery, callback_data: DlCB, app: App, bot: Bo
     tag = await _bot_tag(app, bot)
     with contextlib.suppress(Exception):
         await wait_msg.edit_text(
-            f"🔗 <b>لینک دانلود مستقیم آماده شد!</b>\n\n🎬 <b>{esc(title)}</b>{tag}",
-            reply_markup=Kb().row(button("⬇️ دانلود مستقیم فایل", url=dl_url)).markup(),
+            f"🔗 <b>لینک دانلود و تماشای آنلاین آماده شد!</b>\n\n🎬 <b>{esc(title)}</b>{tag}",
+            reply_markup=Kb().row(
+                button("▶️ تماشای آنلاین", web_app=dl_url),
+                button("⬇️ دانلود مستقیم", url=dl_url),
+            ).markup(),
         )
