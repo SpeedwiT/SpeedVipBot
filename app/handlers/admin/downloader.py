@@ -195,10 +195,12 @@ async def cb_admin_dl_pick(call: CallbackQuery, callback_data: AdlCB, app: App, 
                 f"⚠️ حجم فایل (<b>{media_list[0].size_mb:.1f} MB</b>) بیشتر از سقف ۵۰ مگابایت تلگرام است؛ کیفیت پایین‌تری انتخاب کنید."
             )
             return
+        uname = str(await app.settings.get(K.BOT_USERNAME) or "").strip().lstrip("@")
+        tag = f"\n🤖 @{uname}" if uname else ""
         for idx_m, m in enumerate(deliverable, 1):
             inp = FSInputFile(m.path)
             part = f" ({idx_m}/{len(deliverable)})" if len(deliverable) > 1 else ""
-            cap = f"📥 <b>{esc(m.title)}</b>{part}\n📦 حجم: <b>{m.size_mb:.1f} MB</b>"
+            cap = f"📥 <b>{esc(m.title)}</b>{part}\n📦 حجم: <b>{m.size_mb:.1f} MB</b>{tag}"
             if m.media_type == "audio":
                 await bot.send_audio(uid, inp, caption=cap[:1024])
             elif m.media_type == "photo":

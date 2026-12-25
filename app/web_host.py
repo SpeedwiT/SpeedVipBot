@@ -365,23 +365,23 @@ async def startup_host(config: Settings | None = None, *, sync_webhook: bool = T
     dp = create_dispatcher(app, runtime.storage)
 
     import asyncio as _asyncio
+    from app.services.settings import K as _K
 
     username = ""
-    try:
-        me = await bot.get_me()
-        username = me.username or ""
-        if username:
-            from app.services.settings import K as _K
-
-            with contextlib.suppress(Exception):
-                if (await app.settings.get(_K.BOT_USERNAME)) != username:
-                    await app.settings.set(_K.BOT_USERNAME, username)
-    except Exception:
-        logger.warning("Startup metadata fetch incomplete; HTTP host will still serve requests", exc_info=True)
+    with contextlib.suppress(Exception):
+        username = str(await app.settings.get(_K.BOT_USERNAME) or "").strip()
 
     host_app = HostApplication(config=cfg, runtime=runtime, app=app, bot=bot, dp=dp, vendor_bot=username)
 
     async def _post_startup() -> None:
+        nonlocal username
+        if not username:
+            with contextlib.suppress(Exception):
+                me = await bot.get_me()
+                username = me.username or ""
+                if username:
+                    host_app.vendor_bot = username
+                    await app.settings.set(_K.BOT_USERNAME, username)
         with contextlib.suppress(Exception):
             await bl.auto_activate(app, username)
         with contextlib.suppress(Exception):

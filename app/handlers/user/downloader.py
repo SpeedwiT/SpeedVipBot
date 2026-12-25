@@ -48,6 +48,17 @@ class DlStates(StatesGroup):
     wait_link = State()
 
 
+async def _bot_tag(app: App, bot: Bot) -> str:
+    uname = str(await app.settings.get(K.BOT_USERNAME) or "").strip().lstrip("@")
+    if not uname:
+        with contextlib.suppress(Exception):
+            me = await bot.get_me()
+            uname = (me.username or "").strip().lstrip("@")
+            if uname:
+                await app.settings.set(K.BOT_USERNAME, uname)
+    return f"\n🤖 @{uname}" if uname else ""
+
+
 def _home_kb(quota: dict[str, Any], *, test_enabled: bool, test_mb: int, hist_count: int = 0) -> InlineKeyboardMarkup:
     kb = Kb()
     kb.row(green("🔗 ارسال لینک دانلود", DlCB(action="send_link")))
@@ -364,10 +375,11 @@ async def cb_pick_quality(call: CallbackQuery, callback_data: DlCB, app: App, bo
                 return
 
         sent_count = 0
+        tag = await _bot_tag(app, bot)
         for idx_m, m in enumerate(deliverable, 1):
             inp = FSInputFile(m.path)
             part = f" ({idx_m}/{len(deliverable)})" if len(deliverable) > 1 else ""
-            cap = f"📥 <b>{esc(m.title)}</b>{part}\n📦 حجم: <b>{m.size_mb:.1f} MB</b>"
+            cap = f"📥 <b>{esc(m.title)}</b>{part}\n📦 حجم: <b>{m.size_mb:.1f} MB</b>{tag}"
             if m.media_type == "audio":
                 sent = await bot.send_audio(user.id, inp, caption=cap[:1024])
                 fid = sent.audio.file_id if sent.audio else ""
@@ -445,9 +457,10 @@ async def cb_history(call: CallbackQuery, callback_data: DlCB, app: App, bot: Bo
     if isinstance(call.message, Message):
         with contextlib.suppress(Exception):
             await call.message.delete()
+    tag = await _bot_tag(app, bot)
     cap = (
         f"🎬 <b>{esc(str(item.get('title') or 'Clip'))}</b>\n"
-        f"📦 حجم: <b>{float(item.get('size_mb') or 0):.1f} MB</b> · فایل <b>{idx + 1}</b> از <b>{total}</b>"
+        f"📦 حجم: <b>{float(item.get('size_mb') or 0):.1f} MB</b> · فایل <b>{idx + 1}</b> از <b>{total}</b>{tag}"
     )
     await _send_history_item(bot, user.id, item, cap, _history_markup(idx, total))
 
@@ -461,11 +474,12 @@ async def cb_share_clip(call: CallbackQuery, callback_data: DlCB, app: App, bot:
     ordered = list(reversed(hist))
     idx = max(0, min(int(callback_data.id or 0), len(ordered) - 1))
     item = ordered[idx]
+    tag = await _bot_tag(app, bot)
     await call.answer("📤 کلیپ برای اشتراک‌گذاری ارسال شد!")
     await _send_history_item(
         bot,
         user.id,
         item,
-        f"📤 <b>{esc(str(item.get('title') or 'Clip'))}</b>\n<i>برای ارسال به دیگران، روی فلش Forward کنار فایل بزنید ↗️</i>",
+        f"📤 <b>{esc(str(item.get('title') or 'Clip'))}</b>{tag}\n<i>برای ارسال به دیگران، روی فلش Forward کنار فایل بزنید ↗️</i>",
         None,
     )
