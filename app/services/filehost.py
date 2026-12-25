@@ -20,7 +20,7 @@ from aiogram.types import InlineKeyboardMarkup, Message
 logger = logging.getLogger(__name__)
 
 MAX_TELEGRAM_DOWNLOAD_BYTES = 20 * 1024 * 1024  # Bot API getFile limit
-UPLOAD_TIMEOUT = aiohttp.ClientTimeout(total=45)
+UPLOAD_TIMEOUT = aiohttp.ClientTimeout(total=180)
 
 FILE_KIND_LABELS = {
     "document": "فایل / سند",
