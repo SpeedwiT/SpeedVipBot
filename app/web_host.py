@@ -375,6 +375,9 @@ async def startup_host(config: Settings | None = None, *, sync_webhook: bool = T
 
     async def _post_startup() -> None:
         nonlocal username
+        import time as _time
+        from pathlib import Path as _Path
+
         if not username:
             with contextlib.suppress(Exception):
                 me = await bot.get_me()
@@ -382,13 +385,24 @@ async def startup_host(config: Settings | None = None, *, sync_webhook: bool = T
                 if username:
                     host_app.vendor_bot = username
                     await app.settings.set(_K.BOT_USERNAME, username)
-        with contextlib.suppress(Exception):
-            await bl.auto_activate(app, username)
-        with contextlib.suppress(Exception):
-            await set_commands(bot, app)
-        if sync_webhook and cfg.webhook_base_url:
+
+        stamp = _Path("tmp/.host_synced")
+        recently_synced = False
+        if stamp.is_file():
             with contextlib.suppress(Exception):
-                await host_app.sync_webhook()
+                recently_synced = (_time.time() - float(stamp.read_text().strip() or 0)) < 6 * 3600
+
+        if not recently_synced:
+            with contextlib.suppress(Exception):
+                await bl.auto_activate(app, username)
+            with contextlib.suppress(Exception):
+                await set_commands(bot, app)
+            if sync_webhook and cfg.webhook_base_url:
+                with contextlib.suppress(Exception):
+                    await host_app.sync_webhook()
+            with contextlib.suppress(Exception):
+                stamp.parent.mkdir(parents=True, exist_ok=True)
+                stamp.write_text(str(int(_time.time())), encoding="utf-8")
 
     _asyncio.create_task(_post_startup())
     return host_app

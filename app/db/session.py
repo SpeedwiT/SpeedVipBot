@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+
 import logging
 from pathlib import Path
 from typing import Any
@@ -59,13 +61,26 @@ def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSessi
 
 
 async def ensure_sqlite_schema(engine: AsyncEngine) -> None:
-    """Create any missing tables/columns cleanly for SQLite deployments."""
+    """Create any missing tables/columns cleanly for SQLite deployments (cached per app version)."""
+    from pathlib import Path
+    from app import __version__
+
+    stamp = Path("tmp/.schema_ok")
+    if stamp.is_file():
+        with contextlib.suppress(Exception):
+            if stamp.read_text(encoding="utf-8").strip() == __version__:
+                return
+
     import app.db.models  # noqa: F401
     from app.db.base import Base
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_sync_missing_columns)
+
+    with contextlib.suppress(Exception):
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.write_text(__version__, encoding="utf-8")
 
 
 async def ensure_kv_schema(engine: AsyncEngine) -> None:
