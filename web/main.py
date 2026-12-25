@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -58,6 +59,13 @@ async def load_context(request: Request) -> None:
 
 
 app = FastAPI(title="SpeedShop", lifespan=lifespan, debug=settings.debug)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 app.add_middleware(SessionMiddleware, secret_key=settings.effective_session_secret, https_only=False,
                    max_age=settings.session_days * 86400, same_site="lax")
 app.mount("/static", StaticFiles(directory="web/static"), name="static")
