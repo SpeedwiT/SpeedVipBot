@@ -37,7 +37,7 @@ _CACHE: dict[str, dict[str, Any]] = {}  # token -> {"url": ..., "platform": ...,
 
 
 class DlCB(CallbackData, prefix="udl"):
-    """action: home | send_link | pick | plans | plan | buy | test | history | share"""
+    """action: home | send_link | pick | plans | plan | buy | test | history | share | to_link"""
 
     action: str
     tok: str = ""
@@ -366,44 +366,40 @@ async def cb_pick_quality(call: CallbackQuery, callback_data: DlCB, app: App, bo
                 )
                 return
 
-        from app.ui.buttons import button
-
         sent_count = 0
         tag = await _bot_tag(app, bot)
         for idx_m, m in enumerate(media_list, 1):
+            if m.size_mb > max_mb and m.media_type == "video":
+                with contextlib.suppress(Exception):
+                    await status_msg.edit_text(
+                        f"⚙️ حجم فایل (<b>{m.size_mb:.1f} MB</b>) بالای ۵۰ مگابایت است؛ در حال بهینه‌سازی برای ارسال مستقیم ویدیو..."
+                    )
+                m = await dl_svc.compress_to_fit(m, 46.5)
+
             part = f" ({idx_m}/{len(media_list)})" if len(media_list) > 1 else ""
             cap = f"📥 <b>{esc(m.title)}</b>{part}\n📦 حجم: <b>{m.size_mb:.1f} MB</b>{tag}"
             if m.size_mb > max_mb:
-                with contextlib.suppress(Exception):
-                    await status_msg.edit_text(
-                        f"☁️ حجم فایل (<b>{m.size_mb:.1f} MB</b>) بیش از ۵۰ مگابایت است؛ در حال ساخت لینک دانلود مستقیم..."
-                    )
-                dl_url, _ = await filehost.upload_bytes(app.http, m.path.name, m.path.read_bytes())
-                if not dl_url:
-                    await status_msg.edit_text(
-                        f"⚠️ حجم فایل (<b>{m.size_mb:.1f} MB</b>) بیشتر از سقف ۵۰ مگابایت تلگرام است و آپلود لینک ناموفق بود؛ کیفیت پایین‌تری انتخاب کنید."
-                    )
-                    return
-                await bot.send_message(
-                    user.id,
-                    f"🔗 <b>لینک دانلود مستقیم آماده شد!</b>\n\n{cap}",
-                    reply_markup=Kb().row(button(f"⬇️ دانلود مستقیم ({m.size_mb:.1f} MB)", url=dl_url)).markup(),
+                await status_msg.edit_text(
+                    f"⚠️ حجم فایل (<b>{m.size_mb:.1f} MB</b>) بیشتر از سقف ۵۰ مگابایت تلگرام است؛ کیفیت پایین‌تری انتخاب کنید."
                 )
-                sent_count += 1
-                continue
+                return
 
+            link_btn_kb = Kb().row(blue("🔗 تبدیل به لینک دانلود", DlCB(action="to_link", id=0))).markup()
             inp = FSInputFile(m.path)
             if m.media_type == "audio":
-                sent = await bot.send_audio(user.id, inp, caption=cap[:1024])
+                sent = await bot.send_audio(user.id, inp, caption=cap[:1024], reply_markup=link_btn_kb)
                 fid = sent.audio.file_id if sent.audio else ""
             elif m.media_type == "photo":
-                sent = await bot.send_photo(user.id, inp, caption=cap[:1024])
+                sent = await bot.send_photo(user.id, inp, caption=cap[:1024], reply_markup=link_btn_kb)
                 fid = sent.photo[-1].file_id if sent.photo else ""
             else:
-                sent = await bot.send_video(user.id, inp, caption=cap[:1024], supports_streaming=True)
+                sent = await bot.send_video(user.id, inp, caption=cap[:1024], supports_streaming=True, reply_markup=link_btn_kb)
                 fid = sent.video.file_id if sent.video else ""
             if fid:
-                await dl_svc.add_history(app, user.id, file_id=fid, media_type=m.media_type, title=m.title, size_mb=m.size_mb)
+                await dl_svc.add_history(
+                    app, user.id, file_id=fid, media_type=m.media_type, title=m.title, size_mb=m.size_mb,
+                    url=info.url, format_id=fmt.format_id,
+                )
             sent_count += 1
 
         if use_free:
@@ -439,7 +435,10 @@ def _history_markup(idx: int, total: int) -> InlineKeyboardMarkup:
             blue(f"{idx + 1}/{total}", DlCB(action="history", id=idx)),
             blue("⏭", DlCB(action="history", id=next_idx)),
         )
-    kb.row(green("📤 ارسال برای اشتراک‌گذاری", DlCB(action="share", id=idx)))
+    kb.row(
+        green("📤 اشتراک‌گذاری", DlCB(action="share", id=idx)),
+        blue("🔗 تبدیل به لینک", DlCB(action="to_link", id=idx)),
+    )
     kb.back(DlCB(action="home"))
     return kb.markup()
 
@@ -496,3 +495,41 @@ async def cb_share_clip(call: CallbackQuery, callback_data: DlCB, app: App, bot:
         f"📤 <b>{esc(str(item.get('title') or 'Clip'))}</b>{tag}\n<i>برای ارسال به دیگران، روی فلش Forward کنار فایل بزنید ↗️</i>",
         None,
     )
+
+
+@router.callback_query(DlCB.filter(F.action == "to_link"))
+async def cb_to_link(call: CallbackQuery, callback_data: DlCB, app: App, bot: Bot, user: User) -> None:
+    from app.ui.buttons import button
+
+    hist = await dl_svc.get_history(app, user.id)
+    if not hist:
+        await call.answer("❗️ فایلی یافت نشد.", show_alert=True)
+        return
+    ordered = list(reversed(hist))
+    idx = max(0, min(int(callback_data.id or 0), len(ordered) - 1))
+    item = ordered[idx]
+    fid = str(item.get("file_id") or "")
+    title = str(item.get("title") or "video.mp4")
+    await call.answer("⏳ در حال ساخت لینک دانلود مستقیم...")
+    wait_msg = await bot.send_message(user.id, f"☁️ در حال تبدیل <b>{esc(fit(title, 40))}</b> به لینک دانلود...")
+    dl_url, _, err = await filehost.telegram_file_to_link(bot, app.http, fid, f"{fit(title, 40)}.mp4")
+    if not dl_url and item.get("url"):
+        media = None
+        try:
+            media = await dl_svc.download_media(app, str(item["url"]), str(item.get("format_id") or "best"))
+            dl_url, _ = await filehost.upload_bytes(app.http, media.path.name, media.path.read_bytes())
+        except Exception:
+            dl_url = None
+        finally:
+            dl_svc.cleanup_media(media)
+    if not dl_url:
+        msg = "⚠️ خطا در ساخت لینک دانلود (ممکن است حجم فایل بیشتر از سقف مجاز باشد)." if err == "too_large" else "❗️ خطا در ساخت لینک دانلود."
+        with contextlib.suppress(Exception):
+            await wait_msg.edit_text(msg)
+        return
+    tag = await _bot_tag(app, bot)
+    with contextlib.suppress(Exception):
+        await wait_msg.edit_text(
+            f"🔗 <b>لینک دانلود مستقیم آماده شد!</b>\n\n🎬 <b>{esc(title)}</b>{tag}",
+            reply_markup=Kb().row(button("⬇️ دانلود مستقیم فایل", url=dl_url)).markup(),
+        )

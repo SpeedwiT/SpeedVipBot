@@ -8,6 +8,7 @@ import contextlib
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 import uuid
@@ -494,6 +495,49 @@ async def download_media_list(
     )
 
 
+def _sync_compress_to_fit(media: DownloadedMedia, target_mb: float = 46.5) -> DownloadedMedia:
+    """Compress video with ffmpeg ultrafast so it fits cleanly under Telegram's 50 MB Bot API limit."""
+    if media.media_type != "video" or media.size_mb <= TG_MAX_UPLOAD_MB:
+        return media
+    if not shutil.which("ffmpeg"):
+        return media
+    dur = 0.0
+    if shutil.which("ffprobe"):
+        try:
+            out = subprocess.check_output(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(media.path)],
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+            ).decode().strip()
+            dur = float(out or 0)
+        except Exception:
+            dur = 0.0
+    if dur <= 1.0:
+        dur = max(30.0, media.size_mb * 2.5)
+    total_kbps = max(220, int((target_mb * 8 * 1024) / dur))
+    audio_kbps = 96 if total_kbps > 350 else 64
+    video_kbps = max(150, total_kbps - audio_kbps)
+    out_path = media.tmp_dir / f"tg_{media.path.stem}.mp4"
+    cmd = [
+        "ffmpeg", "-y", "-i", str(media.path),
+        "-c:v", "libx264", "-preset", "ultrafast",
+        "-b:v", f"{video_kbps}k", "-maxrate", f"{int(video_kbps * 1.25)}k", "-bufsize", f"{video_kbps * 2}k",
+        "-vf", "scale='min(1280,iw)':-2",
+        "-c:a", "aac", "-b:a", f"{audio_kbps}k",
+        "-movflags", "+faststart",
+        str(out_path),
+    ]
+    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=300)
+    if out_path.is_file() and out_path.stat().st_size > 0:
+        new_mb = round(out_path.stat().st_size / (1024 * 1024), 2)
+        return DownloadedMedia(path=out_path, tmp_dir=media.tmp_dir, size_mb=new_mb, media_type="video", title=media.title)
+    return media
+
+
+async def compress_to_fit(media: DownloadedMedia, target_mb: float = 46.5) -> DownloadedMedia:
+    return await asyncio.to_thread(_sync_compress_to_fit, media, target_mb)
+
+
 async def download_media(
     app: App,
     url: str,
@@ -527,10 +571,18 @@ async def get_history(app: App, user_id: int) -> list[dict[str, Any]]:
 
 
 async def add_history(
-    app: App, user_id: int, *, file_id: str, media_type: str, title: str, size_mb: float
-) -> None:
+    app: App,
+    user_id: int,
+    *,
+    file_id: str,
+    media_type: str,
+    title: str,
+    size_mb: float,
+    url: str = "",
+    format_id: str = "",
+) -> int:
     if not file_id:
-        return
+        return -1
     raw = await app.settings.get(K.DL_USER_HISTORY)
     data: dict[str, list[dict[str, Any]]] = dict(raw) if isinstance(raw, dict) else {}
     key = str(user_id)
@@ -540,10 +592,14 @@ async def add_history(
         "media_type": media_type,
         "title": title[:120],
         "size_mb": round(float(size_mb), 2),
+        "url": url[:400],
+        "format_id": format_id[:80],
         "ts": int(time.time()),
     })
-    data[key] = cur[-50:]  # keep latest 50 clips per user
+    cur = cur[-50:]
+    data[key] = cur
     await app.settings.set(K.DL_USER_HISTORY, data)
+    return 0  # index 0 in reversed (latest-first) list
 
 
 # ---- Instagram Interactive Login (Username / Password + 2FA / Challenge OTP) ----

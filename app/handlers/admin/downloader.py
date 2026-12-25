@@ -193,25 +193,19 @@ async def cb_admin_dl_pick(call: CallbackQuery, callback_data: AdlCB, app: App, 
         uname = str(await app.settings.get(K.BOT_USERNAME) or "").strip().lstrip("@")
         tag = f"\n🤖 @{uname}" if uname else ""
         for idx_m, m in enumerate(media_list, 1):
+            if m.size_mb > dl_svc.TG_MAX_UPLOAD_MB and m.media_type == "video":
+                with contextlib.suppress(Exception):
+                    await st.edit_text(
+                        f"⚙️ حجم فایل (<b>{m.size_mb:.1f} MB</b>) بالای ۵۰ مگابایت است؛ در حال بهینه‌سازی برای ارسال مستقیم ویدیو..."
+                    )
+                m = await dl_svc.compress_to_fit(m, 46.5)
             part = f" ({idx_m}/{len(media_list)})" if len(media_list) > 1 else ""
             cap = f"📥 <b>{esc(m.title)}</b>{part}\n📦 حجم: <b>{m.size_mb:.1f} MB</b>{tag}"
             if m.size_mb > dl_svc.TG_MAX_UPLOAD_MB:
-                with contextlib.suppress(Exception):
-                    await st.edit_text(
-                        f"☁️ حجم فایل (<b>{m.size_mb:.1f} MB</b>) بیش از ۵۰ مگابایت است؛ در حال ساخت لینک دانلود مستقیم..."
-                    )
-                dl_url, _ = await filehost.upload_bytes(app.http, m.path.name, m.path.read_bytes())
-                if not dl_url:
-                    await st.edit_text(
-                        f"⚠️ حجم فایل (<b>{m.size_mb:.1f} MB</b>) بیشتر از سقف ۵۰ مگابایت تلگرام است و آپلود لینک ناموفق بود؛ کیفیت پایین‌تری انتخاب کنید."
-                    )
-                    return
-                await bot.send_message(
-                    uid,
-                    f"🔗 <b>لینک دانلود مستقیم آماده شد!</b>\n\n{cap}",
-                    reply_markup=Kb().row(button(f"⬇️ دانلود مستقیم ({m.size_mb:.1f} MB)", url=dl_url)).markup(),
+                await st.edit_text(
+                    f"⚠️ حجم فایل (<b>{m.size_mb:.1f} MB</b>) بیشتر از سقف ۵۰ مگابایت تلگرام است؛ کیفیت پایین‌تری انتخاب کنید."
                 )
-                continue
+                return
             inp = FSInputFile(m.path)
             if m.media_type == "audio":
                 await bot.send_audio(uid, inp, caption=cap[:1024])
