@@ -149,7 +149,7 @@ async def _save_local_dl(http: aiohttp.ClientSession, filename: str, data: bytes
     backups_dir = Path(os.environ.get("BACKUP_DIR") or "/app/backups")
     if not backups_dir.is_dir():
         return None
-    base_url = (os.environ.get("DL_PUBLIC_BASE_URL") or "http://104.237.232.237:8081").rstrip("/")
+    base_url = (os.environ.get("DL_PUBLIC_BASE_URL") or "http://104.237.232.237:5050").rstrip("/")
     try:
         async with http.get(f"{base_url}/health", timeout=aiohttp.ClientTimeout(total=3)) as resp:
             if resp.status != 200:
