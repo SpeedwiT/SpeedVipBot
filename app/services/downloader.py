@@ -254,7 +254,6 @@ def _yt_opts_base() -> dict[str, Any]:
         "no_warnings": True,
         "retries": 5,
         "fragment_retries": 5,
-        "extractor_args": {"youtube": {"player_client": ["android_vr", "ios", "web"]}},
         "http_headers": {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         },
@@ -461,7 +460,7 @@ def _sync_download_list(
         except Exception as exc:
             if "403" in str(exc) and not is_ig:
                 # Retry YouTube with alternate mobile player clients on HTTP 403
-                opts["extractor_args"] = {"youtube": {"player_client": ["ios", "mweb"]}}
+                opts["extractor_args"] = {"youtube": {"player_client": ["android_vr", "ios", "mweb"]}}
                 with yt_dlp.YoutubeDL(opts) as ydl:
                     info = ydl.extract_info(url, download=True)
             else:
