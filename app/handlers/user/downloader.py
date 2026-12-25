@@ -384,14 +384,20 @@ async def cb_pick_quality(call: CallbackQuery, callback_data: DlCB, app: App, bo
                         f"⚠️ حجم فایل (<b>{m.size_mb:.1f} MB</b>) بیشتر از سقف ۵۰ مگابایت تلگرام است و آپلود لینک ناموفق بود؛ کیفیت پایین‌تری انتخاب کنید."
                     )
                     return
-                await bot.send_message(
-                    user.id,
-                    f"🔗 <b>لینک دانلود و تماشای آنلاین آماده شد!</b>\n\n{cap}",
-                    reply_markup=Kb().row(
-                        button("▶️ تماشای آنلاین", web_app=dl_url),
-                        button(f"⬇️ دانلود ({m.size_mb:.1f} MB)", url=dl_url),
-                    ).markup(),
-                )
+                link_cap = f"🔗 <b>لینک دانلود و تماشای آنلاین آماده شد!</b>\n\n{cap}"
+                link_kb = Kb().row(
+                    button("▶️ تماشای آنلاین", web_app=dl_url),
+                    button(f"⬇️ دانلود ({m.size_mb:.1f} MB)", url=dl_url),
+                ).markup()
+                sent_link = False
+                if info.thumbnail:
+                    try:
+                        await bot.send_photo(user.id, info.thumbnail, caption=link_cap[:1024], reply_markup=link_kb)
+                        sent_link = True
+                    except Exception:
+                        pass
+                if not sent_link:
+                    await bot.send_message(user.id, link_cap, reply_markup=link_kb)
                 sent_count += 1
                 continue
 

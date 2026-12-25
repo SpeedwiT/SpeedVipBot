@@ -206,14 +206,20 @@ async def cb_admin_dl_pick(call: CallbackQuery, callback_data: AdlCB, app: App, 
                         f"⚠️ حجم فایل (<b>{m.size_mb:.1f} MB</b>) بیشتر از سقف ۵۰ مگابایت تلگرام است و آپلود لینک ناموفق بود؛ کیفیت پایین‌تری انتخاب کنید."
                     )
                     return
-                await bot.send_message(
-                    uid,
-                    f"🔗 <b>لینک دانلود و تماشای آنلاین آماده شد!</b>\n\n{cap}",
-                    reply_markup=Kb().row(
-                        button("▶️ تماشای آنلاین", web_app=dl_url),
-                        button(f"⬇️ دانلود ({m.size_mb:.1f} MB)", url=dl_url),
-                    ).markup(),
-                )
+                link_cap = f"🔗 <b>لینک دانلود و تماشای آنلاین آماده شد!</b>\n\n{cap}"
+                link_kb = Kb().row(
+                    button("▶️ تماشای آنلاین", web_app=dl_url),
+                    button(f"⬇️ دانلود ({m.size_mb:.1f} MB)", url=dl_url),
+                ).markup()
+                sent_link = False
+                if info.thumbnail:
+                    try:
+                        await bot.send_photo(uid, info.thumbnail, caption=link_cap[:1024], reply_markup=link_kb)
+                        sent_link = True
+                    except Exception:
+                        pass
+                if not sent_link:
+                    await bot.send_message(uid, link_cap, reply_markup=link_kb)
                 continue
             inp = FSInputFile(m.path)
             if m.media_type == "audio":
