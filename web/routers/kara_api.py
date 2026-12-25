@@ -2957,17 +2957,29 @@ _ALLOWED_FIELD_TYPES = {
 }
 
 
+_KARA_DATA_DIR = Path(os.environ.get("BACKUP_DIR") or "/app/backups") / "kara_data" if "os" in globals() else Path("/app/backups/kara_data")
+
+
+def _kara_store_get(name: str, default: Any) -> Any:
+    p = _KARA_DATA_DIR / f"{name}.json"
+    if not p.is_file():
+        return default
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return default
+
+
+def _kara_store_set(name: str, data: Any) -> None:
+    _KARA_DATA_DIR.mkdir(parents=True, exist_ok=True)
+    p = _KARA_DATA_DIR / f"{name}.json"
+    p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 async def _load_forms(app: Any) -> dict[str, list[dict[str, Any]]]:
-    raw = await app.settings.get(_FORMS_SETTING_KEY)
+    raw = _kara_store_get("forms", None)
     if isinstance(raw, dict):
         return raw
-    if isinstance(raw, str) and raw.strip():
-        try:
-            data = json.loads(raw)
-            if isinstance(data, dict):
-                return data
-        except Exception:
-            pass
     return {
         "stay": [
             {"key": "guests", "label": "حداکثر ظرفیت (نفر)", "type": "number", "required": True, "unit": "نفر"},
@@ -2981,7 +2993,7 @@ async def _load_forms(app: Any) -> dict[str, list[dict[str, Any]]]:
 
 
 async def _save_forms(app: Any, data: dict[str, list[dict[str, Any]]]) -> None:
-    await app.settings.set(_FORMS_SETTING_KEY, json.dumps(data, ensure_ascii=False))
+    _kara_store_set("forms", data)
 
 
 @router.get("/forms/{scope}")
@@ -3084,39 +3096,25 @@ _MEDIA_SUBS_KEY = "kara_media_subs_json"
 
 
 async def _load_media_catalog(app: Any) -> dict[str, Any]:
-    raw = await app.settings.get(_MEDIA_CATALOG_KEY)
+    raw = _kara_store_get("media_catalog", None)
     if isinstance(raw, dict):
         return raw
-    if isinstance(raw, str) and raw.strip():
-        try:
-            data = json.loads(raw)
-            if isinstance(data, dict):
-                return data
-        except Exception:
-            pass
     return {"global_free": False, "monthly_price": 0, "categories": [], "items": []}
 
 
 async def _save_media_catalog(app: Any, data: dict[str, Any]) -> None:
-    await app.settings.set(_MEDIA_CATALOG_KEY, json.dumps(data, ensure_ascii=False))
+    _kara_store_set("media_catalog", data)
 
 
 async def _load_media_subs(app: Any) -> dict[str, Any]:
-    raw = await app.settings.get(_MEDIA_SUBS_KEY)
+    raw = _kara_store_get("media_subs", None)
     if isinstance(raw, dict):
         return raw
-    if isinstance(raw, str) and raw.strip():
-        try:
-            data = json.loads(raw)
-            if isinstance(data, dict):
-                return data
-        except Exception:
-            pass
     return {}
 
 
 async def _save_media_subs(app: Any, data: dict[str, Any]) -> None:
-    await app.settings.set(_MEDIA_SUBS_KEY, json.dumps(data, ensure_ascii=False))
+    _kara_store_set("media_subs", data)
 
 
 def _has_active_sub(subs: dict[str, Any], user_id: int, scope: str) -> tuple[bool, int]:
