@@ -366,23 +366,31 @@ async def cb_pick_quality(call: CallbackQuery, callback_data: DlCB, app: App, bo
                 )
                 return
 
+        from app.ui.buttons import button
+
         sent_count = 0
         tag = await _bot_tag(app, bot)
         for idx_m, m in enumerate(media_list, 1):
-            if m.size_mb > max_mb and m.media_type == "video":
-                with contextlib.suppress(Exception):
-                    await status_msg.edit_text(
-                        f"⚙️ حجم فایل (<b>{m.size_mb:.1f} MB</b>) بالای ۵۰ مگابایت است؛ در حال بهینه‌سازی برای ارسال مستقیم ویدیو..."
-                    )
-                m = await dl_svc.compress_to_fit(m, 46.5)
-
             part = f" ({idx_m}/{len(media_list)})" if len(media_list) > 1 else ""
             cap = f"📥 <b>{esc(m.title)}</b>{part}\n📦 حجم: <b>{m.size_mb:.1f} MB</b>{tag}"
             if m.size_mb > max_mb:
-                await status_msg.edit_text(
-                    f"⚠️ حجم فایل (<b>{m.size_mb:.1f} MB</b>) بیشتر از سقف ۵۰ مگابایت تلگرام است؛ کیفیت پایین‌تری انتخاب کنید."
+                with contextlib.suppress(Exception):
+                    await status_msg.edit_text(
+                        f"☁️ حجم فایل (<b>{m.size_mb:.1f} MB</b>) بیش از ۵۰ مگابایت است؛ در حال ساخت لینک دانلود مستقیم..."
+                    )
+                dl_url, _ = await filehost.upload_bytes(app.http, m.path.name, m.path.read_bytes())
+                if not dl_url:
+                    await status_msg.edit_text(
+                        f"⚠️ حجم فایل (<b>{m.size_mb:.1f} MB</b>) بیشتر از سقف ۵۰ مگابایت تلگرام است و آپلود لینک ناموفق بود؛ کیفیت پایین‌تری انتخاب کنید."
+                    )
+                    return
+                await bot.send_message(
+                    user.id,
+                    f"🔗 <b>لینک دانلود مستقیم آماده شد!</b>\n\n{cap}",
+                    reply_markup=Kb().row(button(f"⬇️ دانلود مستقیم ({m.size_mb:.1f} MB)", url=dl_url)).markup(),
                 )
-                return
+                sent_count += 1
+                continue
 
             link_btn_kb = Kb().row(blue("🔗 تبدیل به لینک دانلود", DlCB(action="to_link", id=0))).markup()
             inp = FSInputFile(m.path)
