@@ -460,8 +460,15 @@ def _sync_download_list(
                 info = ydl.extract_info(url, download=True)
         except Exception as exc:
             if "403" in str(exc) and not is_ig:
-                # Retry YouTube with alternate mobile player clients on HTTP 403
-                opts["extractor_args"] = {"youtube": {"player_client": ["android_vr", "ios", "mweb"]}}
+                # Retry YouTube with mobile player clients AND height-based format (old web format_id fails on mobile clients)
+                for part_f in tmp_dir.glob("*"):
+                    with contextlib.suppress(OSError):
+                        part_f.unlink()
+                h_match = re.search(r"height<=(\d+)", str(format_id or ""))
+                h_val = h_match.group(1) if h_match else "1080"
+                opts["extractor_args"] = {"youtube": {"player_client": ["android_vr", "ios"]}}
+                if not is_audio:
+                    opts["format"] = f"bestvideo[height<={h_val}]+bestaudio/best[height<={h_val}]/best"
                 with yt_dlp.YoutubeDL(opts) as ydl:
                     info = ydl.extract_info(url, download=True)
             else:
