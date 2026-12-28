@@ -188,10 +188,50 @@ def custom_amount(method: str) -> InlineKeyboardMarkup:
     return Kb().row(red(common.BTN_CANCEL, TopupMethodCB(method=method))).markup()
 
 
-def card_invoice(invoice: Invoice, card: PaymentCard) -> InlineKeyboardMarkup:
+TOPUP_PURPOSES: list[tuple[str, str]] = [
+    ("vpn", "🛡 قندشکن / VPN"),
+    ("virtual", "✨ محصولات مجازی"),
+    ("media", "🎬 مولتی‌مدیا"),
+    ("downloader", "📥 دانلودر"),
+    ("karapay", "🛍 کارا پی / فروشگاه"),
+    ("stay", "🏡 اقامتگاه‌ها"),
+    ("ads", "📢 آگهی‌ها"),
+    ("custom", "🎨 سفارش شخصی"),
+    ("other", "📦 سایر موارد"),
+]
+TOPUP_PURPOSE_MAP: dict[str, str] = {k: v for k, v in TOPUP_PURPOSES}
+
+
+class TopupPurposeCB(CallbackData, prefix="tpurp"):
+    method: str
+    amount: int
+    purpose: str
+
+
+def topup_purposes(method: str, amount: int) -> InlineKeyboardMarkup:
+    kb = Kb()
+    for i in range(0, len(TOPUP_PURPOSES), 2):
+        row_items = [blue(lbl, TopupPurposeCB(method=method, amount=amount, purpose=key)) for key, lbl in TOPUP_PURPOSES[i:i+2]]
+        kb.row(*row_items)
+    kb.row(red(texts.BTN_BACK_TO_WALLET, MenuCB(action="wallet")))
+    return kb.markup()
+
+
+def topup_note(method: str, amount: int) -> InlineKeyboardMarkup:
     return (
         Kb()
-        .row(blue(texts.BTN_COPY_CARD, copy_text=card_format(card.card_number).replace("-", "")))
+        .row(green(texts.BTN_SKIP_NOTE, TopupPurposeCB(method=method, amount=amount, purpose="__skip__")))
+        .row(red(texts.BTN_BACK_TO_WALLET, MenuCB(action="wallet")))
+        .markup()
+    )
+
+
+def card_invoice(invoice: Invoice, card: PaymentCard, *, sheba: str = "") -> InlineKeyboardMarkup:
+    kb = Kb().row(blue(texts.BTN_COPY_CARD, copy_text=card_format(card.card_number).replace("-", "")))
+    if sheba:
+        kb.row(blue(texts.BTN_COPY_SHEBA, copy_text=sheba))
+    return (
+        kb
         .row(blue(texts.BTN_KEEP_PENDING, InvoiceCB(id=invoice.id, action="keep")))
         .row(red(texts.BTN_CLOSE_INVOICE, InvoiceCB(id=invoice.id, action="close")))
         .markup()
@@ -390,6 +430,7 @@ def card_details(card: PaymentCard) -> InlineKeyboardMarkup:
         Kb()
         .row(toggle(card.is_active, texts.BTN_CARD_ENABLE, texts.BTN_CARD_DISABLE, PayAdminCB(action="card_tg", id=card.id)))
         .row(blue(texts.BTN_CARD_EDIT_HOLDER, PayAdminCB(action="card_holder", id=card.id)))
+        .row(blue(texts.BTN_CARD_EDIT_SHEBA, PayAdminCB(action="card_shb", id=card.id)))
         .row(red(texts.BTN_CARD_DELETE, PayAdminCB(action="card_del", id=card.id)))
         .row(red(texts.BTN_ADM_BACK_CARDS, PayAdminCB(action="cards")))
         .markup()

@@ -23,6 +23,7 @@ from app.db.models import Invoice, User
 from app.filters import IsPrivate
 from app.keyboards import wallet as kb
 from app.keyboards.common import MenuCB, TopupCB
+from app.handlers.admin.payments import get_card_sheba
 from app.services import kyc
 from app.services import wallet as wallet_service
 from app.services.payments import topup
@@ -216,8 +217,7 @@ async def cb_amount(
         await _alert(call, texts.AMOUNT_OUT_OF_RANGE.format(min=money(low), max=money(high)).replace("<b>", "").replace("</b>", ""))
         await show_amounts(call, app, method)
         return
-    await state.clear()
-    await start_topup(call, app, session, user, state, bot, method=method, amount=callback_data.amount)
+    await ask_topup_purpose(call, app, state, method=method, amount=callback_data.amount)
 
 
 @router.message(TopupStates.amount, F.text, NOT_COMMAND)
@@ -238,8 +238,7 @@ async def msg_custom_amount(
         error = texts.AMOUNT_OUT_OF_RANGE.format(min=money(low), max=money(high))
         await render(message, app, f"{error}\n\n{prompt}", kb.custom_amount(method))
         return
-    await state.clear()
-    await start_topup(message, app, session, user, state, bot, method=method, amount=value)
+    await ask_topup_purpose(message, app, state, method=method, amount=value)
 
 
 @router.message(TopupStates.amount, NOT_COMMAND)
@@ -270,6 +269,52 @@ async def _guard_new_invoice(event: Event, app: App, session: AsyncSession, user
     return True
 
 
+async def ask_topup_purpose(event: Event, app: App, state: FSMContext, *, method: str, amount: int) -> None:
+    await state.set_state(TopupStates.purpose)
+    await state.update_data(method=method, amount=amount)
+    await render(event, app, texts.TOPUP_ASK_PURPOSE.format(amount=money(amount)), kb.topup_purposes(method, amount))
+
+
+@router.callback_query(kb.TopupPurposeCB.filter())
+async def cb_topup_purpose(
+    call: CallbackQuery,
+    callback_data: kb.TopupPurposeCB,
+    app: App,
+    session: AsyncSession,
+    user: User,
+    state: FSMContext,
+    bot: Bot,
+) -> None:
+    if callback_data.purpose == "__skip__":
+        data = await state.get_data()
+        purpose = str(data.get("purpose") or "")
+        await state.clear()
+        await start_topup(call, app, session, user, state, bot, method=callback_data.method, amount=callback_data.amount, purpose=purpose, user_note="")
+        return
+    purpose_lbl = kb.TOPUP_PURPOSE_MAP.get(callback_data.purpose, "سایر موارد")
+    await state.set_state(TopupStates.note)
+    await state.update_data(method=callback_data.method, amount=callback_data.amount, purpose=purpose_lbl)
+    await render(
+        call,
+        app,
+        texts.TOPUP_ASK_NOTE.format(amount=money(callback_data.amount), purpose=esc(purpose_lbl)),
+        kb.topup_note(callback_data.method, callback_data.amount),
+    )
+
+
+@router.message(TopupStates.note, F.text, NOT_COMMAND)
+async def msg_topup_note(
+    message: Message, app: App, session: AsyncSession, user: User, state: FSMContext, bot: Bot
+) -> None:
+    data = await state.get_data()
+    method = str(data.get("method") or PaymentMethod.CARD.value)
+    amount = int(data.get("amount") or 0)
+    purpose = str(data.get("purpose") or "")
+    user_note = (message.text or "").strip()[:400]
+    await state.clear()
+    await start_topup(message, app, session, user, state, bot, method=method, amount=amount, purpose=purpose, user_note=user_note)
+
+
 async def start_topup(
     event: Event,
     app: App,
@@ -280,6 +325,8 @@ async def start_topup(
     *,
     method: str,
     amount: int,
+    purpose: str = "",
+    user_note: str = "",
 ) -> None:
     if method == PaymentMethod.NOWPAYMENTS:
         coin_list = await topup.coins(app)
@@ -326,6 +373,14 @@ async def start_topup(
             if invoice is None:
                 await render(event, app, texts.CARD_UNAVAILABLE, kb.retry_topup())
                 return
+            if purpose or user_note:
+                gd = dict(invoice.gateway_data or {})
+                if purpose:
+                    gd["purpose"] = purpose
+                    invoice.description = f"شارژ کیف‌پول — {purpose}"
+                if user_note:
+                    gd["user_note"] = user_note
+                invoice.gateway_data = gd
             await session.commit()
             await show_card_invoice(event, app, session, state, invoice)
         elif method == PaymentMethod.CUBEPAY:
@@ -436,18 +491,25 @@ async def show_card_invoice(
         return
     await state.set_state(TopupStates.receipt)
     await state.update_data(invoice_id=invoice.id)
+    sheba = await get_card_sheba(session, card.id)
+    gd = invoice.gateway_data or {}
+    purpose_val = str(gd.get("purpose") or "").strip()
+    note_val = str(gd.get("user_note") or "").strip()
     text = error + texts.CARD_INVOICE.format(
         code=invoice.code,
         amount=money(invoice.amount),
+        purpose_line=texts.DETAIL_PURPOSE.format(value=esc(purpose_val)) if purpose_val else "",
+        user_note_line=texts.DETAIL_USER_NOTE.format(value=esc(note_val)) if note_val else "",
         card=card_format(card.card_number),
         holder=esc(card.holder_name),
         bank_line=texts.CARD_BANK_LINE.format(bank=esc(card.bank_name)) if card.bank_name else "",
+        sheba_line=texts.CARD_SHEBA_LINE.format(sheba=sheba) if sheba else "",
         deadline=jdatetime_str(invoice.expires_at, app.config.tz),
     )
     verified = await kyc.approved(session, invoice.user_id) if await kyc.threshold(app) is not None else None
     if verified is not None:
         text += kyc_texts.INVOICE_CARD_RULE.format(card=kyc.masked(verified.card_last4))
-    await render(event, app, text, kb.card_invoice(invoice, card))
+    await render(event, app, text, kb.card_invoice(invoice, card, sheba=sheba))
 
 
 async def show_cubepay_invoice(event: Event, app: App, invoice: Invoice, *, note: str = "", back_to_list: bool = False) -> None:
@@ -674,6 +736,10 @@ async def show_invoice(event: Event, app: App, session: AsyncSession, invoice: I
         extra += texts.DETAIL_PAID_AT.format(value=jdatetime_str(invoice.paid_at, tz))
     if invoice.status == InvoiceStatus.PENDING and invoice.expires_at:
         extra += texts.DETAIL_EXPIRES_AT.format(value=jdatetime_str(invoice.expires_at, tz))
+    if data.get("purpose"):
+        extra += "\n" + texts.DETAIL_PURPOSE.format(value=esc(str(data["purpose"]))).rstrip("\n")
+    if data.get("user_note"):
+        extra += "\n" + texts.DETAIL_USER_NOTE.format(value=esc(str(data["user_note"]))).rstrip("\n")
     if data.get("ref_id"):
         extra += texts.DETAIL_REF.format(value=esc(data["ref_id"]))
     if invoice.method == PaymentMethod.NOWPAYMENTS and data.get("coin"):

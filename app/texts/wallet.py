@@ -25,6 +25,8 @@ BTN_METHOD_TG_WALLET = "ولت تلگرام (Gram) 💎"
 BTN_CUSTOM_AMOUNT = "مبلغ دلخواه ✏️"
 
 BTN_COPY_CARD = "کپی شماره کارت 📋"
+BTN_COPY_SHEBA = "کپی شماره شبا 🏛"
+BTN_SKIP_NOTE = "رد کردن توضیحات ⏭"
 BTN_KEEP_PENDING = "در انتظار گذاشتن فاکتور ⏳"
 BTN_CLOSE_INVOICE = "بستن فاکتور ❌"
 BTN_SEND_RECEIPT = "ارسال رسید 📤"
@@ -90,15 +92,32 @@ PROCESSING = "⏳ در حال پردازش… لطفاً چند لحظه صبر 
 CARD_INVOICE = (
     "💳 <b>فاکتور شارژ</b>\n\n"
     "🔖 کد پیگیری: <code>{code}</code>\n"
-    "💰 مبلغ: <b>{amount}</b>\n\n"
+    "💰 مبلغ: <b>{amount}</b>\n"
+    "{purpose_line}"
+    "{user_note_line}\n"
     "💳 شماره کارت: <code>{card}</code>\n"
     "👤 نام صاحب کارت: {holder}\n"
     "{bank_line}"
+    "{sheba_line}"
     "⏱ مهلت پرداخت: تا {deadline}\n\n"
     "⚠️ لطفاً دقیقاً مبلغ بالا را به این کارت واریز کنید.\n"
     "📸 پس از واریز، <b>تصویر رسید</b> را همین‌جا ارسال کنید:"
 )
 CARD_BANK_LINE = "🏦 بانک: {bank}\n"
+CARD_SHEBA_LINE = "🏛 شماره شبا: <code>{sheba}</code>\n"
+DETAIL_PURPOSE = "🎯 بخش: <b>{value}</b>\n"
+DETAIL_USER_NOTE = "📝 توضیحات: {value}\n"
+TOPUP_ASK_PURPOSE = (
+    "🎯 <b>هدف شارژ کیف‌پول</b>\n\n"
+    "💰 مبلغ انتخابی: <b>{amount}</b>\n\n"
+    "لطفاً مشخص کنید این شارژ برای کدام بخش است:"
+)
+TOPUP_ASK_NOTE = (
+    "📝 <b>توضیحات احتمالی (اختیاری)</b>\n\n"
+    "💰 مبلغ: <b>{amount}</b>\n"
+    "🎯 بخش: <b>{purpose}</b>\n\n"
+    "اگر توضیحی برای این پرداخت یا سفارش شخصی دارید بنویسید؛ در غیر این صورت روی «رد کردن توضیحات» بزنید:"
+)
 CARD_UNAVAILABLE = (
     "⚠️ در حال حاضر کارتی برای واریز فعال نیست.\n"
     "لطفاً از روش دیگری استفاده کنید یا با پشتیبانی در تماس باشید."
@@ -508,6 +527,7 @@ BTN_ADD_CARD = "افزودن کارت ➕"
 BTN_CARD_ENABLE = "فعال کردن کارت ✅"
 BTN_CARD_DISABLE = "غیرفعال کردن کارت ⏸"
 BTN_CARD_EDIT_HOLDER = "ویرایش نام صاحب کارت ✏️"
+BTN_CARD_EDIT_SHEBA = "تنظیم / ویرایش شماره شبا 🏛"
 BTN_CARD_DELETE = "حذف کارت 🗑"
 BTN_YES_DELETE = "بله، حذف شود ✅"
 BTN_LUHN_CONTINUE = "مطمئنم، ادامه بده ✅"
@@ -569,10 +589,21 @@ CARD_DETAILS = (
     "🔢 شماره کارت: <code>{number}</code>\n"
     "👤 نام صاحب کارت: {holder}\n"
     "🏦 بانک: {bank}\n"
+    "🏛 شماره شبا: <code>{sheba}</code>\n"
     "📌 وضعیت: {status}\n"
     "🧾 فاکتورهای پرداخت‌شده با این کارت: {paid_count} ({paid_sum})\n"
     "📅 تاریخ ثبت: {created}"
 )
+CARD_SHEBA_ASK = (
+    "🏛 <b>تنظیم شماره شبا</b>\n\n"
+    "کارت: <code>{number}</code> ({holder})\n"
+    "شبا فعلی: <code>{sheba}</code>\n\n"
+    "شماره شبای ۲۴ رقمی (با یا بدون IR) را ارسال کنید.\n"
+    "برای حذف شماره شبا، عبارت <code>حذف</code> یا <code>-</code> بفرستید:"
+)
+CARD_SHEBA_INVALID = "❗️ شماره شبا نامعتبر است. باید شامل IR و ۲۴ رقم باشد (مثال: <code>IR120170000000123456789012</code>)."
+CARD_SHEBA_SAVED = "✅ شماره شبا با موفقیت ذخیره شد."
+CARD_SHEBA_CLEARED = "🗑 شماره شبا این کارت حذف شد."
 CARD_DELETE_CONFIRM = (
     "🗑 <b>حذف کارت</b>\n\n"
     "آیا از حذف کارت <code>{number}</code> ({holder}) مطمئن هستید؟\n"

@@ -7,6 +7,8 @@ from aiogram.fsm.state import State, StatesGroup
 
 class TopupStates(StatesGroup):
     amount = State()  # data: method
+    purpose = State()  # data: method, amount
+    note = State()  # data: method, amount, purpose
     receipt = State()  # data: invoice_id
 
 
@@ -17,6 +19,7 @@ class CardForm(StatesGroup):
     bank = State()
     confirm = State()
     edit_holder = State()  # data: card_id
+    edit_sheba = State()  # data: card_id
 
 
 class PaymentSettingsForm(StatesGroup):

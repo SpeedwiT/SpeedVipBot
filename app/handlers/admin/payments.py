@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.context import App
 from app.db.enums import InvoiceKind, InvoiceStatus, PaymentMethod
-from app.db.models import DiscountCode, Invoice, PaymentCard, User, WalletTransaction
+from app.db.models import DiscountCode, Invoice, PaymentCard, Setting, User, WalletTransaction
 from app.filters import IsAdmin
 from app.keyboards import wallet as kb
 from app.keyboards.common import AdminCB, AdminListCB
@@ -81,6 +81,38 @@ def luhn_ok(number: str) -> bool:
                 digit -= 9
         total += digit
     return total % 10 == 0
+
+
+def clean_sheba(text: str) -> str:
+    tr = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+    raw = re.sub(r"[^A-Za-z0-9]", "", str(text or "").translate(tr)).upper()
+    if not raw:
+        return ""
+    if raw.isdigit() and len(raw) == 24:
+        raw = "IR" + raw
+    if len(raw) == 26 and raw.startswith("IR") and raw[2:].isdigit():
+        return raw
+    return ""
+
+
+async def get_card_sheba(session: AsyncSession, card_id: int) -> str:
+    row = await session.get(Setting, "card_sheba_map")
+    data = row.value if (row is not None and isinstance(row.value, dict)) else {}
+    return str(data.get(str(card_id)) or "").strip()
+
+
+async def set_card_sheba(session: AsyncSession, card_id: int, sheba: str) -> None:
+    row = await session.get(Setting, "card_sheba_map")
+    data = dict(row.value) if (row is not None and isinstance(row.value, dict)) else {}
+    if sheba:
+        data[str(card_id)] = sheba
+    else:
+        data.pop(str(card_id), None)
+    if row is None:
+        session.add(Setting(key="card_sheba_map", value=data))
+    else:
+        row.value = data
+    await session.commit()
 
 
 def clean_card_number(text: str) -> str:
@@ -194,10 +226,12 @@ async def show_card(event: Event, app: App, session: AsyncSession, card_id: int,
             )
         )
     ).one()
+    sheba = await get_card_sheba(session, card.id)
     text = texts.CARD_DETAILS.format(
         number=card_format(card.card_number),
         holder=esc(card.holder_name),
         bank=esc(card.bank_name or "—"),
+        sheba=sheba or "تنظیم نشده",
         status=texts.ON if card.is_active else texts.OFF,
         paid_count=paid_count,
         paid_sum=money(int(paid_sum)),
@@ -216,6 +250,46 @@ async def cb_cards(call: CallbackQuery, app: App, session: AsyncSession, state: 
 async def cb_card(call: CallbackQuery, callback_data: kb.PayAdminCB, app: App, session: AsyncSession, state: FSMContext) -> None:
     await state.clear()
     await show_card(call, app, session, callback_data.id)
+
+
+@router.callback_query(kb.PayAdminCB.filter(F.action == "card_shb"))
+async def cb_card_sheba(call: CallbackQuery, callback_data: kb.PayAdminCB, app: App, session: AsyncSession, state: FSMContext) -> None:
+    card = await session.get(PaymentCard, callback_data.id)
+    if card is None:
+        await _alert(call, common.NOT_FOUND)
+        await show_cards(call, app, session)
+        return
+    sheba = await get_card_sheba(session, card.id)
+    await state.set_state(CardForm.edit_sheba)
+    await state.update_data(card_id=card.id)
+    text = texts.CARD_SHEBA_ASK.format(number=card_format(card.card_number), holder=esc(card.holder_name), sheba=sheba or "تنظیم نشده")
+    markup = Kb().row(red(common.BTN_CANCEL, kb.PayAdminCB(action="card", id=card.id))).markup()
+    await render(call, app, text, markup)
+
+
+@router.message(CardForm.edit_sheba, F.text)
+async def msg_card_sheba(message: Message, app: App, session: AsyncSession, state: FSMContext) -> None:
+    data = await state.get_data()
+    card_id = int(data.get("card_id") or 0)
+    card = await session.get(PaymentCard, card_id)
+    if card is None:
+        await state.clear()
+        await show_cards(message, app, session)
+        return
+    raw = (message.text or "").strip()
+    if raw in ("-", "حذف", "پاک"):
+        await set_card_sheba(session, card.id, "")
+        await state.clear()
+        await show_card(message, app, session, card.id, note=texts.CARD_SHEBA_CLEARED)
+        return
+    sheba = clean_sheba(raw)
+    if not sheba:
+        markup = Kb().row(red(common.BTN_CANCEL, kb.PayAdminCB(action="card", id=card.id))).markup()
+        await render(message, app, texts.CARD_SHEBA_INVALID, markup)
+        return
+    await set_card_sheba(session, card.id, sheba)
+    await state.clear()
+    await show_card(message, app, session, card.id, note=texts.CARD_SHEBA_SAVED)
 
 
 @router.callback_query(kb.PayAdminCB.filter(F.action == "card_tg"))
@@ -1065,6 +1139,10 @@ async def admin_invoice_text(app: App, session: AsyncSession, invoice: Invoice) 
         extra += texts.ADM_REF_ID.format(value=esc(data["ref_id"]))
     if invoice.method == PaymentMethod.NOWPAYMENTS and data.get("coin"):
         extra += texts.DETAIL_COIN.format(value=esc(kb.coin_name(str(data["coin"]))))
+    if data.get("purpose"):
+        extra += "\n" + texts.DETAIL_PURPOSE.format(value=esc(str(data["purpose"]))).rstrip("\n")
+    if data.get("user_note"):
+        extra += "\n" + texts.DETAIL_USER_NOTE.format(value=esc(fit(str(data["user_note"]), 300))).rstrip("\n")
     if invoice.description:
         extra += texts.ADM_DESCRIPTION.format(value=esc(fit(invoice.description, 120)))
     if invoice.admin_note:
