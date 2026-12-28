@@ -463,27 +463,68 @@ async def msg_edit_emoji(message: Message, app: App, state: FSMContext) -> None:
     await show_card(message, app, node_id, "✅ ایموجی بروزرسانی شد.")
 
 
-async def _render_content_menu(event: CallbackQuery | Message, app: App, node_id: int, note: str = "") -> None:
+async def _render_content_menu(
+    event: CallbackQuery | Message,
+    app: App,
+    node_id: int,
+    note: str = "",
+    selected_idx: int = 0,
+) -> None:
     node = await cb_svc.get_node(app, node_id)
     if node is None:
         await show_list(event, app, 0)
         return
     contents = cb_svc.node_contents(node)
-    lines = [f"📄 <b>محتواهای «{esc(node['title'])}»</b> — <b>{len(contents)} مورد</b>\n"]
-    for idx, c in enumerate(contents[-10:], start=max(1, len(contents) - 9)):
-        mt = cb_svc.MEDIA_LABELS.get(str(c.get("media_type") or ""), "فایل")
-        fn = f" ({esc(fit(c['file_name'], 22))})" if c.get("file_name") else ""
-        lines.append(f"• {idx}. {mt}{fn}")
+    total = len(contents)
+    sel = max(0, min(selected_idx, total - 1)) if total else 0
+
+    lines = [f"📄 <b>محتواهای «{esc(node['title'])}»</b> — <b>{total} مورد</b>\n"]
     if not contents:
         lines.append("هنوز محتوایی ثبت نشده است.")
+    else:
+        # Show a sliding window of up to 10 items centered around the selected item.
+        win = 10
+        start = max(0, sel - win // 2)
+        end = min(total, start + win)
+        if end - start < win:
+            start = max(0, end - win)
+        if start > 0:
+            lines.append("<i>... موارد قبلی ...</i>")
+        for i in range(start, end):
+            c = contents[i]
+            mt = cb_svc.MEDIA_LABELS.get(str(c.get("media_type") or ""), "متن" if c.get("text") else "فایل")
+            fn = f" ({esc(fit(c['file_name'], 20))})" if c.get("file_name") else ""
+            txt_prev = ""
+            if c.get("text"):
+                txt_prev = f" — «{esc(fit(str(c['text']).replace(chr(10), ' '), 24))}»"
+            marker = "👉 <b>" if i == sel else "• "
+            end_tag = "</b> ◀️" if i == sel else ""
+            lines.append(f"{marker}{i + 1}. {mt}{fn}{txt_prev}{end_tag}")
+        if end < total:
+            lines.append("<i>... موارد بعدی ...</i>")
+
+        cur = contents[sel]
+        cur_mt = cb_svc.MEDIA_LABELS.get(str(cur.get("media_type") or ""), "متن" if cur.get("text") else "فایل")
+        cur_fn = f" ({esc(fit(cur['file_name'], 28))})" if cur.get("file_name") else ""
+        lines.append(f"\n🎯 مورد انتخاب‌شده: <b>#{sel + 1} — {cur_mt}{cur_fn}</b>")
+
     if note:
         lines.insert(0, note + "\n")
-    kb = Kb().row(green("➕ افزودن محتوا (به ادامه لیست)", CmbCB(action="content_add", id=node_id)))
-    if contents:
+
+    kb = Kb()
+    if total:
+        prev_idx = (sel - 1) % total
+        next_idx = (sel + 1) % total
         kb.row(
-            red("🗑 حذف آخرین مورد", CmbCB(action="content_pop", id=node_id)),
+            blue("⏮", CmbCB(action="content_nav", id=node_id, sub=prev_idx)),
+            blue(f"{sel + 1} / {total}", CmbCB(action="content_nav", id=node_id, sub=sel)),
+            blue("⏭", CmbCB(action="content_nav", id=node_id, sub=next_idx)),
+        )
+        kb.row(
+            red(f"🗑 حذف مورد #{sel + 1}", CmbCB(action="content_del", id=node_id, sub=sel)),
             red("🧹 پاک کردن همه", CmbCB(action="content_clear", id=node_id)),
         )
+    kb.row(green("➕ افزودن محتوا (به ادامه لیست)", CmbCB(action="content_add", id=node_id)))
     kb.back(CmbCB(action="view", id=node_id))
     await render(event, app, "\n".join(lines), kb.markup())
 
@@ -491,7 +532,24 @@ async def _render_content_menu(event: CallbackQuery | Message, app: App, node_id
 @router.callback_query(CmbCB.filter(F.action == "content"))
 async def cb_content(call: CallbackQuery, callback_data: CmbCB, app: App, state: FSMContext) -> None:
     await state.clear()
-    await _render_content_menu(call, app, int(callback_data.id or 0))
+    await _render_content_menu(call, app, int(callback_data.id or 0), selected_idx=int(callback_data.sub or 0))
+
+
+@router.callback_query(CmbCB.filter(F.action == "content_nav"))
+async def cb_content_nav(call: CallbackQuery, callback_data: CmbCB, app: App, state: FSMContext) -> None:
+    await state.clear()
+    await _render_content_menu(call, app, int(callback_data.id or 0), selected_idx=int(callback_data.sub or 0))
+
+
+@router.callback_query(CmbCB.filter(F.action == "content_del"))
+async def cb_content_del(call: CallbackQuery, callback_data: CmbCB, app: App, state: FSMContext) -> None:
+    await state.clear()
+    node_id = int(callback_data.id or 0)
+    idx = int(callback_data.sub or 0)
+    deleted, new_len = await cb_svc.delete_content_at(app, node_id, idx)
+    next_sel = max(0, min(idx, new_len - 1)) if new_len else 0
+    note = f"🗑 محتوای شماره <b>{idx + 1}</b> حذف شد." if deleted else "❗️ این مورد پیدا نشد."
+    await _render_content_menu(call, app, node_id, note, selected_idx=next_sel)
 
 
 @router.callback_query(CmbCB.filter(F.action == "content_add"))
@@ -515,8 +573,8 @@ async def cb_content_add(call: CallbackQuery, callback_data: CmbCB, app: App, st
 async def cb_content_pop(call: CallbackQuery, callback_data: CmbCB, app: App, state: FSMContext) -> None:
     await state.clear()
     node_id = int(callback_data.id or 0)
-    await cb_svc.pop_content(app, node_id)
-    await _render_content_menu(call, app, node_id, "🗑 آخرین محتوا حذف شد.")
+    new_len = await cb_svc.pop_content(app, node_id)
+    await _render_content_menu(call, app, node_id, "🗑 آخرین محتوا حذف شد.", selected_idx=max(0, new_len - 1))
 
 
 @router.callback_query(CmbCB.filter(F.action == "content_clear"))
@@ -524,7 +582,7 @@ async def cb_content_clear(call: CallbackQuery, callback_data: CmbCB, app: App, 
     await state.clear()
     node_id = int(callback_data.id or 0)
     await cb_svc.clear_contents(app, node_id)
-    await _render_content_menu(call, app, node_id, "🧹 تمام محتواهای این بخش پاک شدند.")
+    await _render_content_menu(call, app, node_id, "🧹 تمام محتواهای این بخش پاک شدند.", selected_idx=0)
 
 
 @router.message(CmbStates.edit_content, NOT_COMMAND)

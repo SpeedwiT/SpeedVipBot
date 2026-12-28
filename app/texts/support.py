@@ -34,6 +34,7 @@ BTN_DEPT_BOTLIC = "خرید و لایسنس ربات 🤖"
 BTN_DEPT_WALLET = "کیف پول و مالی 💳"
 BTN_DEPT_REFERRAL = "زیرمجموعه‌گیری 👥"
 BTN_DEPT_SITE = "وب‌سایت 🌐"
+BTN_DEPT_MULTIMEDIA = "درخواستی محتوای بخش مولتی‌مدیا 🎬"
 BTN_DEPT_GENERAL = "سایر 💬"
 
 # =====================================================================================
@@ -140,6 +141,7 @@ DEPARTMENT_LABELS = {
     "wallet": BTN_DEPT_WALLET,
     "referral": BTN_DEPT_REFERRAL,
     "site": BTN_DEPT_SITE,
+    "multimedia": BTN_DEPT_MULTIMEDIA,
     "ai": BTN_AI,
     "general": BTN_DEPT_GENERAL,
 }

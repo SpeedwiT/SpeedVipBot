@@ -195,6 +195,22 @@ async def pop_content(app: App, node_id: int) -> int:
     return 0
 
 
+async def delete_content_at(app: App, node_id: int, index: int) -> tuple[bool, int]:
+    """Delete a single content item at 0-based `index`. Returns `(deleted, new_len)`."""
+    items = await load_all(app)
+    for item in items:
+        if int(item.get("id") or 0) == int(node_id):
+            lst = node_contents(item)
+            if not (0 <= int(index) < len(lst)):
+                return False, len(lst)
+            lst.pop(int(index))
+            item["contents"] = lst
+            item["content"] = lst[0] if lst else {}
+            await save_all(app, items)
+            return True, len(lst)
+    return False, 0
+
+
 async def clear_contents(app: App, node_id: int) -> None:
     await update_node(app, node_id, contents=[], content={})
 

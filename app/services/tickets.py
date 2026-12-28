@@ -190,6 +190,7 @@ async def active_departments(app: App, session: AsyncSession) -> list[Department
         ("wallet", texts.BTN_DEPT_WALLET, "wallet" not in off),
         ("referral", texts.BTN_DEPT_REFERRAL, ("referral" not in off) and referral_enabled),
         ("site", texts.BTN_DEPT_SITE, bool(site_url and site_on)),
+        ("multimedia", texts.BTN_DEPT_MULTIMEDIA, True),
         ("general", texts.BTN_DEPT_GENERAL, True),
     )
     return [Department(key, label) for key, label, enabled in candidates if enabled]

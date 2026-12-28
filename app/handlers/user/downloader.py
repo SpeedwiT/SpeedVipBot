@@ -479,7 +479,11 @@ async def _execute_user_download(
                         f"⚠️ حجم فایل (<b>{m.size_mb:.1f} MB</b>) بیشتر از سقف ۵۰ مگابایت تلگرام است و آپلود لینک ناموفق بود؛ کیفیت پایین‌تری انتخاب کنید."
                     )
                     return
-                link_cap = f"🔗 <b>لینک دانلود مستقیم آماده شد!</b>\n\n{cap}"
+                link_cap = (
+                    f"🔗 <b>لینک دانلود مستقیم آماده شد!</b>\n\n"
+                    f"{cap}\n\n"
+                    f"⏳ <i>توجه: این لینک تا <b>۲۴ ساعت</b> فعال است و پس از آن به‌صورت خودکار از سرور پاک می‌شود.</i>"
+                )
                 link_kb = Kb().row(
                     button(f"⬇️ دانلود مستقیم ({m.size_mb:.1f} MB)", url=dl_url),
                 ).markup()
@@ -641,7 +645,9 @@ async def cb_to_link(call: CallbackQuery, callback_data: DlCB, app: App, bot: Bo
     tag = await _bot_tag(app, bot)
     with contextlib.suppress(Exception):
         await wait_msg.edit_text(
-            f"🔗 <b>لینک دانلود مستقیم آماده شد!</b>\n\n🎬 <b>{esc(title)}</b>{tag}",
+            f"🔗 <b>لینک دانلود مستقیم آماده شد!</b>\n\n"
+            f"🎬 <b>{esc(title)}</b>{tag}\n\n"
+            f"⏳ <i>توجه: این لینک تا <b>۲۴ ساعت</b> فعال است و پس از آن به‌صورت خودکار از سرور پاک می‌شود.</i>",
             reply_markup=Kb().row(
                 button("⬇️ دانلود مستقیم", url=dl_url),
             ).markup(),
