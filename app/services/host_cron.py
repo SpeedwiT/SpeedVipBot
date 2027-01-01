@@ -87,20 +87,20 @@ def _tasks() -> tuple[CronTask, ...]:
     from app.jobs import backup, botlicense as bl_job, broadcast, diagnostics, expiry, force_join, payments, rates, updater, vpn
 
     return (
-        CronTask("force_join", 60, True, force_join.check_force_join, timeout_seconds=12.0),
+        CronTask("force_join", 600, True, force_join.check_force_join, timeout_seconds=8.0),
         CronTask("gateway_payments", 60, True, payments.check_gateway_payments, timeout_seconds=10.0),
         CronTask("relay_poll", 60, True, _poll_pending_relays, timeout_seconds=8.0),
         CronTask("broadcast_chunk", 60, True, _run_pending_broadcast, timeout_seconds=BROADCAST_CHUNK_SECONDS + 2.0),
         CronTask("expire_invoices", 300, True, payments.expire_invoices, timeout_seconds=10.0),
-        CronTask("usd_rates", 300, True, rates.refresh_usd_rate, timeout_seconds=8.0),
+        CronTask("usd_rates", 1800, True, rates.refresh_usd_rate, timeout_seconds=6.0),
         CronTask("daily_report", 300, True, broadcast.daily_report, timeout_seconds=8.0),
-        CronTask("license_online", 120, False, bl_job.bot_license_online_check, timeout_seconds=8.0),
+        CronTask("license_online", 600, False, bl_job.bot_license_online_check, timeout_seconds=6.0),
         CronTask("auto_backup", 600, False, backup.auto_backup, timeout_seconds=15.0),
         CronTask("diagnostics", 900, False, diagnostics.auto_heal, timeout_seconds=10.0),
         CronTask("vpn_sync", 900, True, vpn.sync_vpn_services, timeout_seconds=12.0),
         CronTask("expiry_reminders", 900, True, expiry.expiry_reminders, timeout_seconds=10.0),
         CronTask("license_check", 3600, False, bl_job.bot_license_check, timeout_seconds=8.0),
-        CronTask("update_check", 55, False, updater.auto_check, timeout_seconds=12.0),
+        CronTask("update_check", 1800, False, updater.auto_check, timeout_seconds=8.0),
     )
 
 

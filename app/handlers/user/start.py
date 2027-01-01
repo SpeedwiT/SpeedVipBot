@@ -95,25 +95,8 @@ async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> I
         for n in custom_top
         if str(n.get("layout") or "half") == "full"
     ]
-    shop_buttons.extend(custom_half)
-    kb.rows(shop_buttons, width=2)
-    for btn in custom_full:
-        kb.row(btn)
-    kb.row(red(common.BTN_MY_SERVICES, MenuCB(action="services")) if on("services") else None)
-    kb.row(
-        blue(common.BTN_RENEW, MenuCB(action="renew")) if on("renew") else None,
-        blue(common.BTN_WALLET, MenuCB(action="wallet")) if on("wallet") else None,
-    )
-    kb.row(
-        blue(common.BTN_REFERRAL, MenuCB(action="referral")) if on("referral", extra=referral_enabled) else None,
-        blue(common.BTN_ACCOUNT, MenuCB(action="account")) if on("account") else None,
-    )
-    kb.row(
-        green(common.BTN_TUTORIALS, MenuCB(action="tutorials")) if on("tutorials") else None,
-        green(common.BTN_SUPPORT, MenuCB(action="support")) if on("support") else None,
-    )
-    # Bot shop and "open website" sit side by side on one row.
     from app.ui.buttons import button
+
     bot_shop_btn = None
     if await session.scalar(
         select(BotLicensePlan.id).where(BotLicensePlan.is_active.is_(True)).limit(1)
@@ -124,9 +107,35 @@ async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> I
     vendor_site_on = True if site_raw is None else bool(site_raw)
     site_on = vendor_site_on if botlicense.is_vendor(app) else bool(await app.settings.get(K.BOT_SITE_ENABLED))
     site_btn = button(common.BTN_OPEN_SITE, url=site_url) if (site_url and site_on) else None
-    kb.row(bot_shop_btn, site_btn)
-    if bool(await app.settings.get(K.LIVE_RATES_ENABLED)) and on("rates"):
-        kb.row(blue("💱 نرخ لحظه‌ای ارز و طلا", MenuCB(action="rates")))
+    rates_btn = (
+        blue("💱 نرخ لحظه‌ای ارز و طلا", MenuCB(action="rates"))
+        if bool(await app.settings.get(K.LIVE_RATES_ENABLED)) and on("rates")
+        else None
+    )
+
+    # Auto-pack ALL enabled menu buttons 2-per-row so adding/removing buttons never leaves
+    # lonely single-column gaps. Only explicit full-width custom buttons and Admin Panel stay full-width.
+    grid_buttons = [
+        btn
+        for btn in (
+            *shop_buttons,
+            *custom_half,
+            red(common.BTN_MY_SERVICES, MenuCB(action="services")) if on("services") else None,
+            blue(common.BTN_RENEW, MenuCB(action="renew")) if on("renew") else None,
+            blue(common.BTN_WALLET, MenuCB(action="wallet")) if on("wallet") else None,
+            blue(common.BTN_REFERRAL, MenuCB(action="referral")) if on("referral", extra=referral_enabled) else None,
+            blue(common.BTN_ACCOUNT, MenuCB(action="account")) if on("account") else None,
+            green(common.BTN_TUTORIALS, MenuCB(action="tutorials")) if on("tutorials") else None,
+            green(common.BTN_SUPPORT, MenuCB(action="support")) if on("support") else None,
+            bot_shop_btn,
+            site_btn,
+            rates_btn,
+        )
+        if btn is not None
+    ]
+    kb.rows(grid_buttons, width=2)
+    for btn in custom_full:
+        kb.row(btn)
     if is_admin:
         kb.row(blue(common.BTN_ADMIN, AdminCB(section="home")))
     return kb.markup()
