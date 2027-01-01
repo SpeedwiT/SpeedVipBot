@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 SEND_INTERVAL = 0.045  # seconds between two messages (~22/s, below Telegram's ~30/s global limit)
 BATCH_SIZE = 500  # user ids loaded per query
-PERSIST_EVERY = 50  # save counters / check for "stop" every N sends
+PERSIST_EVERY = 10  # save counters / check for "stop" every N sends
 MAX_ATTEMPTS = 5
 RETRY_MARGIN = 0.5
 REPORT_HOUR = 23

@@ -321,11 +321,55 @@ async def _show_category(value: Any, ctx: Ctx) -> str:
 
 
 async def _show_setting_gb(value: Any, ctx: Ctx) -> str:
-    return f"{int(value):,} گیگ"
+    return vpn.fmt_volume(float(value or 0))
 
 
 async def _show_setting_days(value: Any, ctx: Ctx) -> str:
-    return t.DAYS_FMT.format(days=f"{int(value):,}")
+    return vpn.fmt_duration(float(value or 0))
+
+
+def _norm_num_text(text: str) -> str:
+    return (
+        text.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩٫،", "01234567890123456789.."))
+        .strip()
+        .lower()
+    )
+
+
+async def _parse_test_gb(text: str, ctx: Ctx) -> float:
+    import re
+    raw = _norm_num_text(text)
+    m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(mb|m|مگ|مگابایت|gb|g|گیگ|گیگابایت)?", raw)
+    if not m:
+        raise ValueError(t.ERR_TEST_GB)
+    num = float(m.group(1))
+    unit = m.group(2) or ""
+    if unit in ("mb", "m", "مگ", "مگابایت"):
+        if num < 50 or num > 100 * 1024:
+            raise ValueError(t.ERR_TEST_GB)
+        return num / 1024.0
+    if abs(num - 0.05) < 1e-6:
+        return 50.0 / 1024.0
+    if num < (50.0 / 1024.0) - 1e-6 or num > 100.0:
+        raise ValueError(t.ERR_TEST_GB)
+    return num
+
+
+async def _parse_test_days(text: str, ctx: Ctx) -> float:
+    import re
+    raw = _norm_num_text(text)
+    m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(h|hr|hrs|hour|hours|ساعت|d|day|days|روز)?", raw)
+    if not m:
+        raise ValueError(t.ERR_TEST_DAYS)
+    num = float(m.group(1))
+    unit = m.group(2) or ""
+    if unit in ("h", "hr", "hrs", "hour", "hours", "ساعت"):
+        if num < 1 or num > 30 * 24:
+            raise ValueError(t.ERR_TEST_DAYS)
+        return num / 24.0
+    if num < (1.0 / 24.0) - 1e-6 or num > 30.0:
+        raise ValueError(t.ERR_TEST_DAYS)
+    return num
 
 
 # ---- parsers ----
@@ -538,11 +582,11 @@ SETTING_FIELDS: dict[str, Field] = {
     ),
     K.TEST_DATA_GB: Field(
         K.TEST_DATA_GB, t.SETTING_LABELS[K.TEST_DATA_GB], t.ASK_TEST_GB, _show_setting_gb,
-        parse=_int_parser(1, 100, t.ERR_TEST_GB),
+        parse=_parse_test_gb,
     ),
     K.TEST_DAYS: Field(
         K.TEST_DAYS, t.SETTING_LABELS[K.TEST_DAYS], t.ASK_TEST_DAYS, _show_setting_days,
-        parse=_int_parser(1, 30, t.ERR_TEST_DAYS),
+        parse=_parse_test_days,
     ),
 }
 
@@ -1881,8 +1925,8 @@ async def show_test(event: Message | CallbackQuery, app: App, session: AsyncSess
     names = "، ".join(esc(c.title) for c in test_categories[:6]) + ("، …" if len(test_categories) > 6 else "")
     text = t.TEST_SCREEN.format(
         status=t.ON if enabled else t.OFF,
-        gb=f"{int(data_gb):,}",
-        days=f"{int(days):,}",
+        gb=vpn.fmt_volume(float(data_gb or 0)),
+        days=vpn.fmt_duration(float(days or 0)),
         categories=f"{len(test_categories)} ({names})" if test_categories else "0",
         used=f"{used:,}",
         total=f"{total:,}",

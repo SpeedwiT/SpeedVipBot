@@ -81,12 +81,41 @@ def short_error(exc: BaseException) -> str:
 # ---------------------------------------------------------------- formatting
 
 
-def fmt_volume(gb: int) -> str:
-    return texts.GB.format(n=gb) if gb else texts.UNLIMITED
+def _float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
 
 
-def fmt_duration(days: int) -> str:
-    return texts.DAYS.format(n=days) if days else texts.UNLIMITED
+def fmt_volume(gb: int | float) -> str:
+    val = float(gb or 0)
+    if val <= 0:
+        return texts.UNLIMITED
+    if val < 1:
+        mb = max(1, round(val * 1024))
+        return f"{mb:,} مگابایت"
+    if abs(val - round(val)) < 1e-6:
+        return texts.GB.format(n=int(round(val)))
+    return f"{val:g} گیگابایت"
+
+
+def fmt_duration(days: int | float) -> str:
+    val = float(days or 0)
+    if val <= 0:
+        return texts.UNLIMITED
+    if val < 1:
+        hours = max(1, round(val * 24))
+        return f"{hours:,} ساعت"
+    if abs(val - round(val)) < 1e-6:
+        return texts.DAYS.format(n=int(round(val)))
+    total_hours = max(1, round(val * 24))
+    d, h = divmod(total_hours, 24)
+    if h == 0:
+        return texts.DAYS.format(n=d)
+    if d == 0:
+        return f"{h:,} ساعت"
+    return f"{d:,} روز و {h:,} ساعت"
 
 
 def fmt_used(account: VpnAccount) -> str:
@@ -97,7 +126,7 @@ def fmt_remaining(account: VpnAccount) -> str:
     """Remaining quota in human form. Unlimited plans report '∞'."""
     if not account.data_limit_gb:
         return texts.UNLIMITED
-    total = int(account.data_limit_gb) * (1024 ** 3)
+    total = int(float(account.data_limit_gb) * (1024 ** 3))
     used = int(getattr(account, "used_bytes", 0) or 0)
     return fmt_bytes(max(0, total - used))
 
@@ -189,12 +218,12 @@ def custom_breakdown(cfg: CustomConfig, gb: int, days: int) -> str:
     )
 
 
-async def test_config(app: App) -> tuple[bool, int, int]:
-    """(enabled, GB, days) of test accounts."""
+async def test_config(app: App) -> tuple[bool, float, float]:
+    """(enabled, GB (supports fractional MB >= 50MB), days (supports fractional hours >= 1h)) of test accounts."""
     return (
         bool(await app.settings.get(K.TEST_ENABLED)),
-        max(0, _int(await app.settings.get(K.TEST_DATA_GB), 1)),
-        max(0, _int(await app.settings.get(K.TEST_DAYS), 1)),
+        max(0.0, _float(await app.settings.get(K.TEST_DATA_GB), 1.0)),
+        max(0.0, _float(await app.settings.get(K.TEST_DAYS), 1.0)),
     )
 
 
@@ -370,8 +399,8 @@ class Order:
     flow: str  # buy | custom | test | renew
     plan_title: str
     category_title: str | None
-    gb: int
-    days: int
+    gb: int | float
+    days: int | float
     user_limit: int
     base_price: int
     product_id: int | None = None
@@ -674,8 +703,8 @@ async def place_order(
                 service_id=service.id,
                 panel_id=order.panel_id,
                 username=order.username,
-                data_limit_gb=order.gb,
-                days=order.days,
+                data_limit_gb=int(order.gb) if float(order.gb) >= 1 else 0,
+                days=int(order.days) if float(order.days) >= 1 else 0,
                 user_limit=order.user_limit,
                 is_test=order.is_test,
                 custom=order.custom,
@@ -766,10 +795,19 @@ async def provision(
             product = await session.get(Product, service.product_id)
             mode = ((product.specs or {}).get("nova_delivery") if product else None) or "xray"
             extras["nova_delivery"] = str(mode).lower()
+    eff_gb: float = float(account.data_limit_gb or 0)
+    eff_days: float = float(account.days or 0)
+    if account.is_test:
+        # Sub-1GB / sub-1day test accounts store fractional values in settings (VpnAccount columns are INT).
+        _, t_gb, t_days = await test_config(app)
+        if t_gb > 0 and (eff_gb == 0 or (t_gb < 1 and eff_gb <= 1)):
+            eff_gb = t_gb
+        if t_days > 0 and (eff_days == 0 or (t_days < 1 and eff_days <= 1)):
+            eff_days = t_days
     spec = VpnUserSpec(
         username=account.username,
-        data_limit_bytes=gb_to_bytes(account.data_limit_gb) if account.data_limit_gb else None,
-        expire_at=now + timedelta(days=account.days) if account.days else None,
+        data_limit_bytes=gb_to_bytes(eff_gb) if eff_gb > 0 else None,
+        expire_at=now + timedelta(days=eff_days) if eff_days > 0 else None,
         user_limit=account.user_limit or 0,
         note=f"SpeedVipBot tg:{service.user_id} #{service.id}",
         extras=extras,
@@ -1226,12 +1264,20 @@ async def build_delivery(
             document=document,
         )
 
+    disp_gb: float = float(account.data_limit_gb or 0)
+    disp_days: float = float(account.days or 0)
+    if account.is_test and (disp_gb == 0 or disp_days == 0):
+        _, t_gb, t_days = await test_config(app)
+        if disp_gb == 0 and t_gb > 0:
+            disp_gb = t_gb
+        if disp_days == 0 and t_days > 0:
+            disp_days = t_days
     values = {
         "title": texts.DELIVERY_TITLE_TEST if account.is_test else texts.DELIVERY_TITLE,
         "username": esc(account.username),
         "plan": esc(plan_label(plan, category)),
-        "volume": fmt_volume(account.data_limit_gb),
-        "duration": fmt_duration(account.days),
+        "volume": fmt_volume(disp_gb),
+        "duration": fmt_duration(disp_days),
         "expiry": expiry,
         "extra": extra,
         "link_block": texts.DELIVERY_LINK.format(link=esc(link)) if link else texts.DELIVERY_NO_LINK,

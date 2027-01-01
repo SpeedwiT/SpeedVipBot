@@ -19,6 +19,7 @@ from sqlalchemy import select
 from app.core.context import App
 from app.db.enums import ProductKind
 from app.db.models import Category, DomainTld, PaymentCard, Product, Tutorial
+from app.services import vpn
 from app.services.settings import K
 from app.utils.jalali import jdate_long
 from app.utils.text import money
@@ -271,7 +272,7 @@ async def generate(app: App) -> str:
     out.append("\n### اکانت تست")
     if s[K.TEST_ENABLED]:
         out.append(
-            f"- رایگان و فقط یک‌بار برای هر کاربر: {_gb(int(s[K.TEST_DATA_GB]))} حجم و {_days(int(s[K.TEST_DAYS]))} اعتبار، "
+            f"- رایگان و فقط یک‌بار برای هر کاربر: {vpn.fmt_volume(float(s[K.TEST_DATA_GB] or 0))} حجم و {vpn.fmt_duration(float(s[K.TEST_DAYS] or 0))} اعتبار، "
             "از منوی «اکانت تست 🔑»."
         )
     else:

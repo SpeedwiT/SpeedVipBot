@@ -6,7 +6,9 @@ Owner: feature F.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import logging
 from datetime import datetime, timezone
 
 from aiogram import Bot, F, Router
@@ -21,7 +23,7 @@ from app.db.enums import BroadcastStatus
 from app.db.models import Broadcast, User
 from app.filters import IsAdmin, IsPrivate
 from app.handlers.admin.home import claim_once, new_token
-from app.jobs.broadcast import SEND_INTERVAL
+from app.jobs.broadcast import SEND_INTERVAL, run_broadcast
 from app.keyboards import admin as kb
 from app.keyboards.admin import BroadcastCB
 from app.keyboards.common import AdminCB
@@ -34,6 +36,9 @@ from app.ui.buttons import Kb, blue, green, red
 from app.ui.screen import render
 from app.utils.jalali import jdatetime_str
 from app.utils.text import esc
+
+logger = logging.getLogger(__name__)
+_INPROCESS_TASKS: set[asyncio.Task[object]] = set()
 
 router = Router(name="admin.broadcast")
 router.message.filter(IsAdmin(), IsPrivate())
@@ -356,11 +361,58 @@ async def broadcast_send(
     session.add(broadcast)
     await session.commit()
     if not await app.enqueue("broadcast_job", broadcast.id):
-        broadcast.status = BroadcastStatus.CANCELLED.value
-        broadcast.finished_at = datetime.now(timezone.utc)
-        await session.commit()
-        await render(call, app, t.BROADCAST_QUEUE_DOWN, kb.back_only(AdminCB(section="broadcast")))
-        return
+        # Shared hosting / REDIS_MODE=db: run directly on the persistent asyncio loop
+        # with an executor-free DNS resolver (avoids Passenger ThreadPoolExecutor shutdown errors).
+        bc_id = broadcast.id
+
+        async def _run_inprocess() -> None:
+            import socket
+            from aiogram.client.session.aiohttp import AiohttpSession
+            from aiohttp.abc import AbstractResolver
+
+            class _DirectResolver(AbstractResolver):
+                async def resolve(
+                    self,
+                    host: str,
+                    port: int = 0,
+                    family: socket.AddressFamily = socket.AF_UNSPEC,
+                ) -> list[dict[str, object]]:
+                    infos = socket.getaddrinfo(host, port, family=family, type=socket.SOCK_STREAM)
+                    return [
+                        {
+                            "hostname": host,
+                            "host": sockaddr[0],
+                            "port": sockaddr[1],
+                            "family": fam,
+                            "proto": proto,
+                            "flags": socket.AI_NUMERICHOST,
+                        }
+                        for fam, _typ, proto, _canon, sockaddr in infos
+                    ]
+
+                async def close(self) -> None:
+                    return None
+
+            bc_session = AiohttpSession(limit=20)
+            bc_session._connector_init["resolver"] = _DirectResolver()
+            bc_bot = Bot(token=bot.token, session=bc_session, default=bot.default)
+            try:
+                await run_broadcast(app, bc_bot, bc_id)
+            except Exception:
+                logger.exception("In-process broadcast %s failed", bc_id)
+                async with app.session_factory() as err_session:
+                    row = await err_session.get(Broadcast, bc_id)
+                    if row is not None and row.status in ACTIVE:
+                        row.status = BroadcastStatus.CANCELLED.value
+                        row.finished_at = datetime.now(timezone.utc)
+                        await err_session.commit()
+            finally:
+                with contextlib.suppress(Exception):
+                    await bc_session.close()
+
+        task = asyncio.create_task(_run_inprocess(), name=f"broadcast-{bc_id}")
+        _INPROCESS_TASKS.add(task)
+        task.add_done_callback(_INPROCESS_TASKS.discard)
     await session.refresh(broadcast)
     await render(call, app, progress_text(app, broadcast), kb.broadcast_progress(broadcast.id, True))
 

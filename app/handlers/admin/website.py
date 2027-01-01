@@ -152,9 +152,11 @@ async def show_home(event: Event, app: App, note: str = "") -> None:
     if url:
         kb.row(blue(t.BTN_OPEN, url=url), blue(t.BTN_PANEL, WebCB(action="panel")))
     if vendor:
+        site_raw = await app.settings.get(K.SITE_ENABLED)
+        site_on = True if site_raw is None else bool(site_raw)
         price = int(await app.settings.get(K.SITE_LICENSE_PRICE) or 0)
         text = t.HOME_SELLER.format(
-            state=t.STATE_VENDOR, url=esc(url) or t.NONE,
+            state=t.STATE_VENDOR if site_on else t.STATE_OFF, url=esc(url) or t.NONE,
             price=money(price) if price else t.NOT_SET,
             code=esc(code) or t.NOT_SET,
             install=esc(licserver.install_command(app) or t.INSTALL_DEFAULT),
@@ -162,6 +164,7 @@ async def show_home(event: Event, app: App, note: str = "") -> None:
         kb.row(blue(t.BTN_PRICE, WebCB(action="price")), blue(t.BTN_INFO, WebCB(action="info")))
         kb.row(blue(t.BTN_CODE, WebCB(action="code")), blue(t.BTN_URL, WebCB(action="url")))
         kb.row(blue(t.BTN_GOOGLE, WebCB(action="google")))
+        kb.row(green(t.BTN_SITE_ON, WebCB(action="sitetoggle")) if site_on else blue(t.BTN_SITE_OFF, WebCB(action="sitetoggle")))
     elif enabled:
         text = t.HOME_CUSTOMER_ON.format(url=esc(url) or t.NONE, code=esc(code) or t.NOT_SET, install=t.INSTALL_DEFAULT) + t.AI_NOTE
         kb.row(blue(t.BTN_CODE, WebCB(action="code")), blue(t.BTN_URL, WebCB(action="url")))
@@ -308,6 +311,20 @@ async def cb_bottomnav(call: CallbackQuery, app: App, state: FSMContext) -> None
     current = True if current is None else bool(current)
     await app.settings.set(K.SITE_BOTTOM_NAV, not current)
     await show_home(call, app, note=t.BOTTOMNAV_SAVED)
+
+
+@router.callback_query(WebCB.filter(F.action == "sitetoggle"))
+async def cb_sitetoggle(call: CallbackQuery, app: App, state: FSMContext) -> None:
+    """Creator/vendor master toggle to enable or disable the website section."""
+    await state.clear()
+    if not bl.is_vendor(app):
+        await call.answer(t.SITE_ONLY_VENDOR, show_alert=True)
+        return
+    current = await app.settings.get(K.SITE_ENABLED)
+    current = True if current is None else bool(current)
+    new_val = not current
+    await app.settings.set(K.SITE_ENABLED, new_val)
+    await show_home(call, app, note=t.SITE_TOGGLED_ON if new_val else t.SITE_TOGGLED_OFF)
 
 
 @router.callback_query(WebCB.filter(F.action == "price"))

@@ -197,6 +197,7 @@ class K:
     SERVICE_TRANSFERS = "service_transfers"  # pending service transfers: {code: {service_id, kind, from, at}}
     SITE_STATS = "site_stats"  # website hero stats: {"uptime": "99.9", "orders": 0, "users": 0, "auto": true}
     SITE_BOTTOM_NAV = "site_bottom_nav"  # website: show the glassy mobile bottom navigation bar
+    SITE_ENABLED = "site_enabled"  # seller/creator: master enable/disable toggle for the website section
     MONITOR_CARD_STYLE = "monitor_card_style"  # monitoring image style: intel | cyber | mono | pro
     KEYBOARD_MODE = "keyboard_mode"  # main-menu buttons: inline (glass) | reply (persistent under keyboard)
     KEYBOARD_PERSISTENT = "keyboard_persistent"  # reply mode: keep the keyboard open (True) or let users collapse it (False)
@@ -522,6 +523,7 @@ DEFAULTS: dict[str, Any] = {
     K.BOT_USERNAME: "",
     K.SITE_STATS: {"uptime": "99.9", "orders": 0, "users": 0, "auto": True},
     K.SITE_BOTTOM_NAV: True,
+    K.SITE_ENABLED: True,
     K.MONITOR_CARD_STYLE: "intel",
     K.KEYBOARD_MODE: "inline",
     K.KEYBOARD_PERSISTENT: False,  # collapsible by default, so users can hide the keyboard and type freely
