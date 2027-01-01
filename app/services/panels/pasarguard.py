@@ -91,7 +91,11 @@ class PasarguardClient(BearerPanelClient):
         return self._expect(resp, action)
 
     async def _groups(self) -> list[dict[str, Any]]:
-        data = self._expect(await self._call("GET", "/api/groups"), "list groups")
+        resp = await self._call("GET", "/api/groups")
+        if resp.status == 403:
+            # Non-superadmin / reseller accounts lack groups.read, but can read /api/groups/simple.
+            resp = await self._call("GET", "/api/groups/simple")
+        data = self._expect(resp, "list groups")
         groups = data.get("groups") if isinstance(data, dict) else data
         if not isinstance(groups, list):
             raise PanelError("unexpected groups payload from Pasarguard")
