@@ -48,6 +48,7 @@ from app.keyboards.admin_vpn import (
 from app.keyboards.common import AdminCB
 from app.services import rates
 from app.services.notify import safe_send
+from app.services import vpn
 from app.services.settings import K
 from app.states.admin_vpn import CategoryForm, FieldEdit, ManualDeliver, PlanForm, TestReset
 from app.texts import admin_vpn as t
