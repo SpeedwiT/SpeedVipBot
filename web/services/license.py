@@ -29,7 +29,9 @@ async def status() -> SiteLicense:
     # The seller's own installation holds the license signing key and is always licensed.
     vendor = bool(app.config.license_signing_key and app.config.license_signing_key.get_secret_value())
     if vendor:
-        return SiteLicense(enabled=True, vendor=True, verified_at=0)
+        raw = await app.settings.get(K.SITE_ENABLED)
+        enabled = True if raw is None else bool(raw)
+        return SiteLicense(enabled=enabled, vendor=True, verified_at=0)
     enabled = bool(await app.settings.get(K.BOT_SITE_ENABLED))
     verified_at = int(await app.settings.get(K.BOT_SITE_VERIFIED_AT) or 0)
     return SiteLicense(enabled=enabled, vendor=False, verified_at=verified_at)
