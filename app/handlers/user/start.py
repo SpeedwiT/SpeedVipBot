@@ -120,7 +120,9 @@ async def main_menu_markup(app: App, session: AsyncSession, is_admin: bool) -> I
     ):
         bot_shop_btn = green(botlicense_texts.BTN_SHOP_MENU, MenuCB(action="botlic"))
     site_url = str(await app.settings.get(K.SITE_URL) or "").strip()
-    site_on = botlicense.is_vendor(app) or bool(await app.settings.get(K.BOT_SITE_ENABLED))
+    site_raw = await app.settings.get(K.SITE_ENABLED)
+    vendor_site_on = True if site_raw is None else bool(site_raw)
+    site_on = vendor_site_on if botlicense.is_vendor(app) else bool(await app.settings.get(K.BOT_SITE_ENABLED))
     site_btn = button(common.BTN_OPEN_SITE, url=site_url) if (site_url and site_on) else None
     kb.row(bot_shop_btn, site_btn)
     if bool(await app.settings.get(K.LIVE_RATES_ENABLED)) and on("rates"):
